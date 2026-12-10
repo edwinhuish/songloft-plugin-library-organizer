@@ -1,0 +1,20 @@
+{
+  "name": "library-organizer",
+  "version": "0.1.0",
+  "description": "曲库整理，元数据刮削",
+  "private": true,
+  "scripts": {
+    "dev:frontend": "cd frontend && npm run dev",
+    "build:frontend": "cd frontend && npm run build",
+    "build:plugin": "songloft-plugin build",
+    "build": "rm -rf dist && npm run build:frontend && npm run build:plugin",
+    "dev": "songloft-plugin dev",
+    "validate": "songloft-plugin validate",
+    "publish:release": "songloft-plugin publish"
+  },
+  "devDependencies": {
+    "@songloft/plugin-builder": "^2.28.0",
+    "@songloft/plugin-sdk": "^2.28.0",
+    "typescript": "^5.9.3"
+  }
+}

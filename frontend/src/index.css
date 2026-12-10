@@ -1,0 +1,219 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@custom-variant dark (&:is(.dark *));
+
+/* ============================================================
+   Material 3 设计令牌（浅色）
+   ============================================================ */
+:root {
+  --radius: 0.75rem;
+
+  --background: #fbf8ff;
+  --foreground: #1b1b20;
+
+  --surface: #fbf8ff;
+  --surface-container-lowest: #ffffff;
+  --surface-container-low: #f5f2fb;
+  --surface-container: #efedf6;
+  --surface-container-high: #e9e7f0;
+  --surface-container-highest: #e3e1eb;
+
+  --card: #ffffff;
+  --card-foreground: #1b1b20;
+  --popover: #ffffff;
+  --popover-foreground: #1b1b20;
+
+  --primary: #4b57c8;
+  --primary-foreground: #ffffff;
+  --primary-container: #dee0ff;
+  --on-primary-container: #00105c;
+
+  --secondary: #e3e1ec;
+  --secondary-foreground: #1a1b23;
+
+  --muted: #efedf6;
+  --muted-foreground: #5a5a65;
+
+  --accent: #e7e4f7;
+  --accent-foreground: #1b1b20;
+
+  --destructive: #ba1a1a;
+  --destructive-foreground: #ffffff;
+
+  --border: #dcd9e6;
+  --outline: #767680;
+  --outline-variant: #c9c6d4;
+  --input: #dcd9e6;
+  --ring: #4b57c8;
+
+  /* Material 状态层 */
+  --state-hover: rgb(75 87 200 / 0.08);
+  --state-pressed: rgb(75 87 200 / 0.12);
+
+  /* Material 高度（elevation） */
+  --elevation-1: 0 1px 2px 0 rgb(27 27 32 / 0.18), 0 1px 3px 1px rgb(27 27 32 / 0.08);
+  --elevation-2: 0 1px 2px 0 rgb(27 27 32 / 0.16), 0 2px 6px 2px rgb(27 27 32 / 0.1);
+  --elevation-3: 0 4px 8px 3px rgb(27 27 32 / 0.1), 0 1px 3px 0 rgb(27 27 32 / 0.2);
+}
+
+/* ============================================================
+   Material 3 设计令牌（深色）
+   ============================================================ */
+.dark {
+  --background: #131318;
+  --foreground: #e5e1e9;
+
+  --surface: #131318;
+  --surface-container-lowest: #0e0e13;
+  --surface-container-low: #1b1b21;
+  --surface-container: #1f1f25;
+  --surface-container-high: #2a2930;
+  --surface-container-highest: #35343b;
+
+  --card: #1b1b21;
+  --card-foreground: #e5e1e9;
+  --popover: #24242b;
+  --popover-foreground: #e5e1e9;
+
+  --primary: #bcc2ff;
+  --primary-foreground: #17257a;
+  --primary-container: #333ea3;
+  --on-primary-container: #dee0ff;
+
+  --secondary: #33343c;
+  --secondary-foreground: #e5e1e9;
+
+  --muted: #26262d;
+  --muted-foreground: #a3a1ad;
+
+  --accent: #302f3a;
+  --accent-foreground: #e5e1e9;
+
+  --destructive: #ffb4ab;
+  --destructive-foreground: #690005;
+
+  --border: #35343c;
+  --outline: #918f9a;
+  --outline-variant: #46464f;
+  --input: #46464f;
+  --ring: #bcc2ff;
+
+  --state-hover: rgb(188 194 255 / 0.08);
+  --state-pressed: rgb(188 194 255 / 0.12);
+
+  --elevation-1: 0 1px 2px 0 rgb(0 0 0 / 0.5), 0 1px 3px 1px rgb(0 0 0 / 0.3);
+  --elevation-2: 0 2px 6px 2px rgb(0 0 0 / 0.32), 0 1px 2px 0 rgb(0 0 0 / 0.5);
+  --elevation-3: 0 6px 14px 4px rgb(0 0 0 / 0.36), 0 1px 3px 0 rgb(0 0 0 / 0.5);
+}
+
+@theme inline {
+  --font-sans: 'Roboto', 'Noto Sans SC', system-ui, -apple-system, 'PingFang SC',
+    'Microsoft YaHei', sans-serif;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+
+  --color-surface: var(--surface);
+  --color-surface-lowest: var(--surface-container-lowest);
+  --color-surface-low: var(--surface-container-low);
+  --color-surface-container: var(--surface-container);
+  --color-surface-high: var(--surface-container-high);
+  --color-surface-highest: var(--surface-container-highest);
+
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-container: var(--primary-container);
+  --color-on-primary-container: var(--on-primary-container);
+
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+
+  --color-border: var(--border);
+  --color-outline: var(--outline);
+  --color-outline-variant: var(--outline-variant);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 10px);
+}
+
+@utility elevation-1 {
+  box-shadow: var(--elevation-1);
+}
+@utility elevation-2 {
+  box-shadow: var(--elevation-2);
+}
+@utility elevation-3 {
+  box-shadow: var(--elevation-3);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: var(--primary-container);
+    color: var(--on-primary-container);
+  }
+
+  /* Material 滚动条 */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--outline-variant);
+    border: 3px solid transparent;
+    background-clip: content-box;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--outline);
+    background-clip: content-box;
+  }
+}
+
+/* 主题切换的柔和过渡 */
+@layer base {
+  .theme-transition * {
+    transition: background-color 220ms ease, border-color 220ms ease, color 220ms ease,
+      box-shadow 220ms ease;
+  }
+}

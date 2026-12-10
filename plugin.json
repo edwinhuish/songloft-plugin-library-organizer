@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/songloft-org/plugin-toolchain/main/schemas/plugin.schema.json",
+  "name": "曲库整理",
+  "version": "0.1.0",
+  "description": "曲库整理，元数据刮削",
+  "author": "edwinhuish",
+  "homepage": "",
+  "license": "Apache-2.0",
+  "entryPath": "library-organizer",
+  "main": "main.js",
+  "minHostVersion": "1.3.0",
+  "permissions": ["storage","persistent-storage","songs.read","songs.write","command","fs:music"],
+  "updateUrl": "",
+  "download_url": "",
+  "entryHash": "",
+  "zipHash": ""
+}
