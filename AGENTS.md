@@ -181,17 +181,18 @@
 - 任务状态持久化到 `localStorage['media-library-tasks']`，`loadTasks()` 解析失败或空数组时回退 `initialTasks`。
 - 删除操作为二次确认 `Dialog`，编辑/新建共用 `TaskDialog`。
 - 周期选项来自 `CYCLE_OPTIONS`，子任务来自 `SUBTASK_CATALOG`，图标映射在 `lib/subtask-icons.ts`（`SUBTASK_ICONS`）。
+- **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。入口三处——行内「更多操作」菜单项、子任务 chip 点击（直达对应子任务）、任务名旁 `SettingsBadge` 自定义计数徽标。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（select/text/number/switch），新增设置项只改 schema，不改对话框。
 - 页面容器 `max-w-[1280px]` 居中。
 
 ### 4.6 `data/mock-data.ts`
 
 全部 mock 的唯一来源，导出：
 
-- 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskMeta`、`ScheduleTask`
-- 数据：`LIBRARY_ROOT`、`folderTree`、`tracks`、`SUBTASK_CATALOG`、`CYCLE_OPTIONS`、`initialTasks`
+- 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskMeta`、`SettingField`、`SubtaskSettings`、`ScheduleTask`
+- 数据：`LIBRARY_ROOT`、`folderTree`、`tracks`、`SUBTASK_CATALOG`、`SUBTASK_SETTINGS`、`CYCLE_OPTIONS`、`initialTasks`
 - 工具：`subtaskLabel(type)`
 
-`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。
+`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。`ScheduleTask.subtaskSettings` 按子任务 type 分组存字段值，键必须与 `SUBTASK_SETTINGS` 的 `key` 一致。
 
 ### 4.7 `lib/library.ts`
 
