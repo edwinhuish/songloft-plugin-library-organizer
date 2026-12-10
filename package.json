@@ -10,11 +10,24 @@
     "build": "rm -rf dist && npm run build:frontend && npm run build:plugin",
     "dev": "songloft-plugin dev",
     "validate": "songloft-plugin validate",
-    "publish:release": "songloft-plugin publish"
+    "publish:release": "songloft-plugin publish",
+    "lint": "eslint src frontend/src",
+    "lint:fix": "eslint src frontend/src --fix",
+    "format": "prettier --write \"{src,frontend/src}/**/*.{ts,tsx,css}\"",
+    "format:check": "prettier --check \"{src,frontend/src}/**/*.{ts,tsx,css}\""
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@songloft/plugin-builder": "^2.28.0",
     "@songloft/plugin-sdk": "^2.28.0",
-    "typescript": "^5.9.3"
+    "eslint": "^9.39.4",
+    "eslint-import-resolver-typescript": "^4.4.6",
+    "eslint-plugin-import": "^2.32.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^16.5.0",
+    "prettier": "^3.10.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.75.0"
   }
 }
