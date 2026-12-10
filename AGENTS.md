@@ -8,7 +8,7 @@
 | --- | --- |
 | §1 项目核心概述 | 项目是什么、边界在哪 |
 | §2 技术栈说明 | 依赖与版本、什么不存在 |
-| §3 代码架构规范 | 目录、分层、命名、TS、样式、断点 |
+| §3 代码架构规范 | 目录、分层、命名、TS、ESLint/Prettier、样式、断点 |
 | §4 关键模块说明 | 10 个核心模块的行为不变量 |
 | §5 开发工作流 | 命令、验证清单、常见任务步骤 |
 | §6 代码提交规范 | 提交信息、粒度、发布 |
@@ -49,18 +49,22 @@
 | 动效 | tw-animate-css | 1.4 | `animate-in` / `slide-in-from-*` 等工具类 |
 | 提示 | sonner | 2.0 | `toast.success(...)` |
 | 字体 | Roboto + Noto Sans SC | — | **本地自托管** woff2 子集，见 §4.10 |
+| 代码检查 | ESLint | 9.x | flat config，配置在仓库根 `eslint.config.mjs` |
+| 代码格式化 | Prettier | 3.x | 配置在仓库根 `.prettierrc.json` |
 
 ### 2.2 后端与工具链
 
 - `@songloft/plugin-sdk`（`createRouter`、`jsonResponse`、全局 `songloft`）
 - `@songloft/plugin-builder`（提供 `songloft-plugin` CLI）
 - 包管理：仓库含 `pnpm-workspace.yaml`（`packages: [frontend]`）与 `pnpm-lock.yaml`；根 `package.json` 脚本用 `npm run` 形式书写，两者均可工作，**优先沿用现有 `npm run` 脚本**。
+- 代码质量工具链（**配置与依赖均在仓库根目录**）：ESLint 9 flat config（`eslint.config.mjs`）+ Prettier 3（`.prettierrc.json` / `.prettierignore`）。`frontend/` 下不再有独立 lint/format 配置与脚本。
 
 ### 2.3 缺失项（不要假设其存在）
 
 - ❌ 无测试框架（无 vitest / jest / playwright 配置）
-- ❌ 无 ESLint / Prettier 配置（靠 TS 编译器与代码风格约束）
 - ❌ 无前端路由（页面切换靠 `useState<PageKey>`）
+
+> ESLint / Prettier 已配置，见 §2.2 与 §5.2；**不要**新增路由库或测试框架，这是刻意的精简决策。
 
 ---
 
@@ -72,6 +76,9 @@
 .
 ├── src/main.ts                  # 插件后端入口（QuickJS）
 ├── plugin.json                  # 插件清单：权限、入口、版本、哈希
+├── eslint.config.mjs            # ESLint 9 flat config（全仓库，含前后端）
+├── .prettierrc.json             # Prettier 规则
+├── .prettierignore
 ├── static/                      # 前端构建产物（git 忽略，仅保留 .keep）
 ├── frontend/
 │   ├── index.html
@@ -119,6 +126,24 @@
 - `noUnusedLocals` / `noUnusedParameters: true` → 删除改动后未使用的 import 与变量，**不留 `_unused` 占位**。
 - 严格模式：禁止隐式 `any`；事件处理器用 `React.ChangeEvent<HTMLInputElement>` 等显式类型。
 - 联合类型穷尽处理；`Record<UnionKey, T>` 用于状态映射（参考 `disabledReason`）。
+
+### 3.4.1 ESLint / Prettier 约束（违反即 `npm run lint` 失败）
+
+配置在仓库根，**不要**在 `frontend/` 内重建配置。关键规则：
+
+| 规则 | 级别 | 说明 |
+| --- | --- | --- |
+| `@typescript-eslint/no-explicit-any` | error | 禁止 `any`，用真实类型或泛型 |
+| `@typescript-eslint/no-unused-vars` | error | 允许 `_` 前缀的形参 |
+| `react-hooks/rules-of-hooks` | error | Hooks 只能顶层调用 |
+| `react-hooks/exhaustive-deps` | error | 依赖数组必须完整 |
+| `react-hooks/set-state-in-effect` | error | **禁止在 `useEffect` 内同步 setState** |
+| `import/order` | warn | react → lucide → 其他外部 → `@/**`，组间不空行 |
+
+- **`set-state-in-effect` 是本仓库最容易踩的规则**。需要「props/开关变化时重置本地表单状态」时，用**渲染期状态调整**模式（对比上一次的值，在渲染中直接 `setState`），不要写 `useEffect` + `setState`；需要在其它派生场景失效状态时，把状态绑定到来源（如 `{ owner, ids }`）并在渲染期判断失效，参考 `library-workbench.tsx` 的 `trackSelection`。
+- `src/**/*.ts`（插件后端）单独放宽：关闭 React 相关规则，并允许 triple-slash 引用（SDK 以全局声明注入 `songloft`）。
+- Prettier：无分号、单引号、`printWidth: 100`、`trailingComma: all`。格式化与逻辑改动**分开提交**。
+- 少数既有约定已在 `allowExportNames` 中放行与组件同文件的导出（`buttonVariants`、`useTheme`、`parseSizeToMb`）；新增类似工具导出时应复用现有文件位置，而非改规则。
 
 ### 3.5 样式规范（Material 3 令牌体系）
 
@@ -247,18 +272,24 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 | 插件清单校验 | `npm run validate` | 仓库根 |
 | 本地插件联调 | `npm run dev` | 仓库根（watch + 上传到本地 Songloft） |
 | **类型检查（改动后必跑）** | `cd frontend && npx tsc -p tsconfig.app.json --noEmit` | `frontend/` |
+| **Lint（改动后必跑）** | `npm run lint` | 仓库根（`eslint src frontend/src`） |
+| Lint 自动修复 | `npm run lint:fix` | 仓库根 |
+| 格式化写入 | `npm run format` | 仓库根 |
+| 格式化校验（CI 用） | `npm run format:check` | 仓库根 |
 | 单页生产预览 | `cd frontend && npm run preview` | `frontend/` |
 
-> 前端开发服务器端口默认 5173。
+> 前端开发服务器端口默认 5173。lint / format 只在仓库根执行，`frontend/` 内无对应脚本。
 
 ### 5.3 修改后的验证清单（按顺序执行）
 
-1. `cd frontend && npx tsc -p tsconfig.app.json --noEmit` —— **必须零输出**。这是唯一自动化质量门禁。
-2. 打开 `http://localhost:5173`，确认改动页面渲染正常、无控制台 error。
-3. 若涉及布局/响应式，在 **1440×900** 与 **<1024px** 两个宽度各看一次（顶部导航会折叠为汉堡菜单）。
-4. 若涉及深浅色，两种主题各看一次（桌面端 header 分段控件 / 移动端下拉菜单）。
-5. 若涉及 `SelectionToolbar` 的宽度逻辑，额外在窄窗口（约 700px 宽）验证 ⋯ 折叠与展开。
-6. 若改动影响构建产物（`vite.config.ts`、`index.html`、依赖），追加 `npm run build` 确认 `static/` 生成成功。
+1. `cd frontend && npx tsc -p tsconfig.app.json --noEmit` —— **必须零输出**。
+2. `npm run lint` —— **必须 0 error、0 warning**（仓库根执行）。import 排序等可自动修复的问题先用 `npm run lint:fix`。
+3. `npm run format:check` —— 提交前格式化必须通过，不符时跑 `npm run format`。
+4. 打开 `http://localhost:5173`，确认改动页面渲染正常、无控制台 error。
+5. 若涉及布局/响应式，在 **1440×900** 与 **<1024px** 两个宽度各看一次（顶部导航会折叠为汉堡菜单）。
+6. 若涉及深浅色，两种主题各看一次（桌面端 header 分段控件 / 移动端下拉菜单）。
+7. 若涉及 `SelectionToolbar` 的宽度逻辑，额外在窄窗口（约 700px 宽）验证 ⋯ 折叠与展开。
+8. 若改动影响构建产物（`vite.config.ts`、`index.html`、依赖），追加 `npm run build` 确认 `static/` 生成成功。
 
 ### 5.4 常见任务操作步骤
 
@@ -322,7 +353,7 @@ Conventional Commits，**描述用中文**：
 
 - **每个任务完成（含验证通过）后必须立即提交**，不必等待用户提醒。
 - 一次提交只做一件事；格式化/重排与逻辑改动分开。
-- 提交前必须通过 5.3 的第 1 项（类型检查）。
+- 提交前必须通过 5.3 的第 1、2、3 项：类型检查、`npm run lint`（0 error 0 warning）、`npm run format:check`。
 - **不得**提交：`dist/`、`static/` 构建产物（除 `.keep`）、`node_modules/`、日志文件；`.uploads/`（用户拖入的临时文件，未被 gitignore）同样不得入库。
 - `plugin.json` 的 `version` / `download_url` / `entryHash` / `zipHash` 由 CI 与构建工具维护，**手工改动前先征询用户**。
 
@@ -345,6 +376,10 @@ Conventional Commits，**描述用中文**：
 | `tsc` 报 `'X' is declared but its value is never read` | `noUnusedLocals` 生效 | 删除未使用的 import/变量，不要加下划线前缀规避 |
 | 报 `... is a type and must be imported using a type-only import` | `verbatimModuleSyntax` | 改为 `import type { X }` |
 | `Cannot find module '@/...'` | 别名只在 `tsconfig.app.json` 与 `vite.config.ts` 中定义 | 确认导入路径以 `@/` 开头且文件存在；不要用 `../../` 穿越到别名外 |
+| `npm run lint` 报 `set-state-in-effect` | 在 `useEffect` 内同步重置 state | 改为渲染期状态调整模式，见 §3.4.1；不要加 `eslint-disable` |
+| `npm run lint` 报 import 顺序 warning | `import/order` 按组排序 | 跑 `npm run lint:fix` 自动修复 |
+| `npm run lint` 报 `Only export components` | 同文件导出了非组件值 | 已有约定在根配置 `allowExportNames` 放行；新工具函数放 `lib/`，勿改规则 |
+| 根目录执行 `npx eslint` 找不到 `@eslint/js` | 依赖装在了 `frontend/` 而非根 | 在仓库根 `pnpm add -D -w` 安装；配置与依赖都归属根目录 |
 | 修改后页面无变化 | Vite HMR 失联或端口被占 | 查看控制台是否 `[vite] server connection lost`；重启 `npm run dev:frontend` |
 | 构建后 `static/` 为空或路径 404 | `vite.config.ts` 的 `base` 必须为 `'./'`（插件以相对路径加载） | 保持 `base: './'`，勿改为 `'/'` |
 | 插件加载失败 / 清单校验不通过 | `plugin.json` 哈希或 `entryPath` 与实际产物不符 | 跑 `npm run validate`；哈希由 `songloft-plugin build` 生成，勿手填 |
@@ -364,16 +399,19 @@ Conventional Commits，**描述用中文**：
 **必须做**
 
 - 改代码前先读目标文件；改动限定在任务范围内。
-- 每次代码改动后执行类型检查（5.3 第 1 项），报告结果。
+- 每次代码改动后依次执行类型检查（5.3 第 1 项）与 `npm run lint`（第 2 项），报告结果。
 - **每个任务完成（改动已验证）后立即 `git commit`**，无需用户提醒；粒度与信息格式遵循 §6。
 - UI 相关改动在浏览器中实测（至少桌面 + 窄屏各一次）。
 - 新增依赖前先确认现有依赖能否满足；能复用 `components/ui/` 基元就不要自造。
+- lint 配置与脚本只维护在仓库根；`frontend/package.json` 不承载 lint / format 脚本。
 
 **禁止做**
 
 - 不要为「将来可能用到」新增抽象、配置项或封装层。
 - 不要给未改动代码补注释、类型或格式化。
-- 不要引入路由库、状态管理库、测试框架或 ESLint（本项目刻意精简）。
+- 不要引入路由库、状态管理库或测试框架（本项目刻意精简，lint/format 已就位）。
+- 不要在 `frontend/` 下新建 `eslint.config.*` / `.prettierrc*` / `.eslintignore`，避免配置分叉。
+- 不要用 `eslint-disable` 注释压制规则来「修好」问题；应调整代码或（确有既有约定时）在根配置里显式放行。
 - 不要手动编辑 `static/`、`dist/`、`node_modules/`。
 - 不要执行 `git push` / `git reset --hard` / `git rebase` 等写操作，除非用户明确要求；`git commit` 属于任务收尾的必需动作，不受此限。
 - 不要用 `any`、`@ts-ignore`、`@ts-expect-error` 绕过类型错误；应修正类型本身。
