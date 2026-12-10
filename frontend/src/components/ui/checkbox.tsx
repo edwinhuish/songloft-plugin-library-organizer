@@ -1,6 +1,6 @@
 import * as React from 'react'
-import { Check, Minus } from 'lucide-react'
 import * as CheckboxPrimitive from '@radix-ui/react-checkbox'
+import { Check, Minus } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 function Checkbox({ className, ...props }: React.ComponentProps<typeof CheckboxPrimitive.Root>) {

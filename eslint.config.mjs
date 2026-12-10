@@ -41,11 +41,7 @@ export default tseslint.config(
         'warn',
         {
           groups: ['builtin', 'external', 'internal', 'parent', 'sibling', 'index'],
-          pathGroups: [
-            { pattern: 'react', group: 'external', position: 'before' },
-            { pattern: 'lucide-react', group: 'external', position: 'before' },
-            { pattern: '@/**', group: 'internal' },
-          ],
+          pathGroups: [{ pattern: 'react', group: 'external', position: 'before' }],
           pathGroupsExcludedImportTypes: [],
           'newlines-between': 'never',
           alphabetize: { order: 'asc', caseInsensitive: true },
@@ -60,8 +56,6 @@ export default tseslint.config(
       'react-refresh/only-export-components': 'off',
       'react-hooks/rules-of-hooks': 'off',
       'react-hooks/exhaustive-deps': 'off',
-      // SDK 以全局声明形式注入 songloft，必须用 triple-slash 引入类型
-      '@typescript-eslint/triple-slash-reference': 'off',
     },
   },
 )
