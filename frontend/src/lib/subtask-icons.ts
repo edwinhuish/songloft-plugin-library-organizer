@@ -6,8 +6,8 @@ import {
   Languages,
   Scissors,
   Sparkles,
-  type LucideIcon,
 } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import type { SubtaskType } from '@/data/mock-data'
 
 export const SUBTASK_ICONS: Record<SubtaskType, LucideIcon> = {

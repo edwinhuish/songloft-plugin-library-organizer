@@ -19,14 +19,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import {
-  SUBTASK_SETTINGS,
-  subtaskLabel,
-  type ScheduleTask,
-  type SettingField,
-  type SubtaskSettings,
-  type SubtaskType,
-} from '@/data/mock-data'
+import { SUBTASK_SETTINGS, subtaskLabel } from '@/data/mock-data'
+import type { ScheduleTask, SettingField, SubtaskSettings, SubtaskType } from '@/data/mock-data'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
 import { cn } from '@/lib/utils'
 

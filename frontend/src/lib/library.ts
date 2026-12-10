@@ -1,4 +1,5 @@
-import { tracks, type FolderNode, type Track } from '@/data/mock-data'
+import { tracks } from '@/data/mock-data'
+import type { FolderNode, Track } from '@/data/mock-data'
 
 /** 深度优先展开为数组 */
 export function flattenFolders(node: FolderNode): FolderNode[] {

@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
+import type { ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, FolderOpen, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -18,13 +19,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  CYCLE_OPTIONS,
-  SUBTASK_CATALOG,
-  subtaskLabel,
-  type ScheduleTask,
-  type SubtaskType,
-} from '@/data/mock-data'
+import { CYCLE_OPTIONS, SUBTASK_CATALOG, subtaskLabel } from '@/data/mock-data'
+import type { ScheduleTask, SubtaskType } from '@/data/mock-data'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
 import { cn } from '@/lib/utils'
 

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ComponentType } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import type { ComponentType } from 'react'
 import {
   CalendarClock,
   CalendarPlus,
@@ -32,14 +33,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
-import {
-  CYCLE_OPTIONS,
-  initialTasks,
-  subtaskLabel,
-  type ScheduleTask,
-  type SubtaskSettings,
-  type SubtaskType,
-} from '@/data/mock-data'
+import { CYCLE_OPTIONS, initialTasks, subtaskLabel } from '@/data/mock-data'
+import type { ScheduleTask, SubtaskSettings, SubtaskType } from '@/data/mock-data'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
 import { cn } from '@/lib/utils'
 

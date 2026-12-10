@@ -14,8 +14,8 @@ import {
   Scissors,
   Sparkles,
   X,
-  type LucideIcon,
 } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
