@@ -9,7 +9,7 @@
 | §1 项目核心概述 | 项目是什么、边界在哪 |
 | §2 技术栈说明 | 依赖与版本、什么不存在 |
 | §3 代码架构规范 | 目录、分层、命名、TS、样式、断点 |
-| §4 关键模块说明 | 9 个核心模块的行为不变量 |
+| §4 关键模块说明 | 10 个核心模块的行为不变量 |
 | §5 开发工作流 | 命令、验证清单、常见任务步骤 |
 | §6 代码提交规范 | 提交信息、粒度、发布 |
 | §7 常见问题排查 | 现象 → 原因 → 处理 |
@@ -48,7 +48,7 @@
 | 图标 | lucide-react | 0.544 | 唯一图标来源 |
 | 动效 | tw-animate-css | 1.4 | `animate-in` / `slide-in-from-*` 等工具类 |
 | 提示 | sonner | 2.0 | `toast.success(...)` |
-| 字体 | Roboto + Noto Sans SC | — | `index.html` 外链 CDN |
+| 字体 | Roboto + Noto Sans SC | — | **本地自托管** woff2 子集，见 §4.10 |
 
 ### 2.2 后端与工具链
 
@@ -207,6 +207,22 @@
 - 所有 `songloft.*` 调用**必须 `await`**。
 - 现有路由为 SDK 示例：`GET /api/hello`、`GET|POST /api/config`、`GET /api/songs`。
 
+### 4.10 字体（`src/assets/fonts/` + `index.css`）
+
+字体**全部本地自托管**，运行时无任何外部 CDN 请求。
+
+| 文件 | 内容 | 体积 |
+| --- | --- | --- |
+| `roboto-var.woff2` | Roboto 可变字重（wght 100–900），拉丁字母、数字、常用符号子集 | ~75 KB |
+| `noto-sans-sc-var.woff2` | Noto Sans SC 可变字重（wght 100–900），GB2312 全量汉字 + 中文标点子集 | ~2.0 MB |
+
+- `@font-face` 声明位于 [index.css](file:///home/edwin/Code/songloft/songloft-plugin-library-organizer/frontend/src/index.css#L10-L31)，`src` 用相对路径 `url('./assets/fonts/...')`，由 Vite 处理为带哈希的产物。
+- 通过 `unicode-range` 分工：拉丁走 Roboto，CJK 走 Noto Sans SC，浏览器按需下载。
+- `--font-sans` 的回退链为 `system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif`。
+- **禁止**在 `index.html` 重新引入外链字体（`fonts.googleapis.com`、`miaoda.feishu.cn` 等）；离线性是硬性要求。
+- **禁止**直接放入未经子集化的完整字体（Noto Sans SC 全量约 17 MB）。新增字符集需重新子集化，做法见 §5.4「更新字体子集」。
+- 仅使用 400 / 500 / 700 三档字重（`font-normal` / `font-medium` / `font-bold`）；可变字体已覆盖 100–900，无需按字重拆文件。
+
 ---
 
 ## 5. 开发工作流
@@ -269,6 +285,18 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 1. 只改 `data/mock-data.ts` 的类型与数据，保持 `id` 唯一、`Track.folderId` 指向已存在的叶子 `FolderNode.id`。
 2. 若字段参与统计（如 `size`、`garbled`），检查 `library-workbench.tsx` 与 `selection-toolbar.tsx` 中的派生逻辑。
 
+**更新字体子集（新增大量生僻字/新字符时）**
+
+1. 收集项目实际用到的字符集（含 GB2312 全量表），导出为 UTF-8 文本文件。
+2. 用 `fonttools` 对上游可变字体做子集化：
+   ```bash
+   pyftsubset NotoSansSC.ttf --text-file=chars.txt --flavor=woff2 \
+     --layout-features='*' --desubroutinize --output-file=noto-sans-sc-var.woff2
+   ```
+3. 覆盖 `frontend/src/assets/fonts/` 下同名文件，确认 `@font-face` 的 `unicode-range` 仍覆盖目标码位。
+4. `npm run build` 确认产物中字体以带哈希文件名生成，体积无明显膨胀。
+5. 校验渲染：页面中文无豆腐块，拉丁字符仍为 Roboto 字形。
+
 ---
 
 ## 6. 代码提交规范
@@ -322,6 +350,9 @@ Conventional Commits，**描述用中文**：
 | 深色模式下局部颜色不跟随 | 使用了硬编码颜色而非令牌 | 替换为 `bg-surface-*` / `text-muted-foreground` / `border-outline-variant` 等 |
 | 批量操作栏换行或撑满整行 | 误加了 `w-full` 或 `flex-wrap` | 保持 `w-fit max-w-full flex-nowrap`，折叠交给 `recalc()` |
 | 窄屏看不到菜单入口 | 移动端菜单条被页面内容覆盖 | 菜单条为 `lg:hidden` 的 56px 区块，位于 `main` 之上；不要给 `main` 加负 margin |
+| 中文显示为豆腐块/方框 | 字符不在字体子集内（超出 GB2312） | 按 §5.4「更新字体子集」重新裁剪 `noto-sans-sc-var.woff2`，并确认 `unicode-range` 覆盖该码位 |
+| 字体请求 404 或页面用系统字体 | `index.css` 中 `url('./assets/fonts/...')` 路径错误，或字体文件被删除 | 确认两文件存在于 `frontend/src/assets/fonts/`；路径是相对 `index.css` 的 |
+| 首屏字体加载慢 | `noto-sans-sc-var.woff2` 约 2 MB 且无预加载 | 可加 `<link rel="preload" as="font" type="font/woff2" crossorigin>`；不要删 `unicode-range` 分工 |
 
 ---
 
