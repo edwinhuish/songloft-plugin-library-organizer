@@ -1,0 +1,344 @@
+# AGENTS.md
+
+本文件面向 AI 编码代理，提供本仓库的结构事实与可直接执行的约束。人类贡献者同样适用。
+
+**阅读顺序建议**：新增/修改前端页面前读 §2、§3；改动批量操作栏前读 §4.4；提交前读 §5.3 与 §6。
+
+| 章节 | 内容 |
+| --- | --- |
+| §1 项目核心概述 | 项目是什么、边界在哪 |
+| §2 技术栈说明 | 依赖与版本、什么不存在 |
+| §3 代码架构规范 | 目录、分层、命名、TS、样式、断点 |
+| §4 关键模块说明 | 9 个核心模块的行为不变量 |
+| §5 开发工作流 | 命令、验证清单、常见任务步骤 |
+| §6 代码提交规范 | 提交信息、粒度、发布 |
+| §7 常见问题排查 | 现象 → 原因 → 处理 |
+| §8 给 AI 代理的执行约束 | 必须做 / 禁止做 |
+
+---
+
+## 1. 项目核心概述
+
+- **项目性质**：Songloft 平台的 JS 插件（宿主内运行于 QuickJS 沙箱），插件名为「曲库整理」，用于音乐曲库的文件夹整理、元数据刮削与周期性批量处理。
+- **当前阶段**：`frontend/` 为**纯前端原型**，全部数据来自 mock（`frontend/src/data/mock-data.ts`），未接入 `src/main.ts` 的任何接口。后端仅有 SDK 示例路由。
+- **交付物**：`dist/library-organizer.jsplugin.zip`（由 `songloft-plugin build` 生成）。
+
+**两个入口，职责分离**
+
+| 层 | 路径 | 运行时 | 职责 |
+| --- | --- | --- | --- |
+| 插件后端 | `src/main.ts` | QuickJS | 路由、`songloft.storage` / `songloft.songs` 等宿主能力 |
+| 插件前端 | `frontend/src/` | 浏览器 | React SPA，构建产物进入 `static/` |
+
+> 除非任务明确要求，**不要**改动 `src/main.ts`、`plugin.json` 的版本/哈希字段，或试图把前端接到真实接口。
+
+---
+
+## 2. 技术栈说明
+
+### 2.1 前端（主要工作面）
+
+| 类别 | 选型 | 版本 | 备注 |
+| --- | --- | --- | --- |
+| 框架 | React | 19.2 | 函数组件 + Hooks，无路由库 |
+| 构建 | Vite | 7.1 | `@vitejs/plugin-react`，`base: './'` |
+| 语言 | TypeScript | 5.9 | `strict` + `noUnusedLocals` + `noUnusedParameters` |
+| 样式 | Tailwind CSS | 4.1 | 通过 `@tailwindcss/vite`，**无 `tailwind.config.*`** |
+| 组件基元 | shadcn/ui (new-york) + Radix | — | 源码在 `frontend/src/components/ui/` |
+| 图标 | lucide-react | 0.544 | 唯一图标来源 |
+| 动效 | tw-animate-css | 1.4 | `animate-in` / `slide-in-from-*` 等工具类 |
+| 提示 | sonner | 2.0 | `toast.success(...)` |
+| 字体 | Roboto + Noto Sans SC | — | `index.html` 外链 CDN |
+
+### 2.2 后端与工具链
+
+- `@songloft/plugin-sdk`（`createRouter`、`jsonResponse`、全局 `songloft`）
+- `@songloft/plugin-builder`（提供 `songloft-plugin` CLI）
+- 包管理：仓库含 `pnpm-workspace.yaml`（`packages: [frontend]`）与 `pnpm-lock.yaml`；根 `package.json` 脚本用 `npm run` 形式书写，两者均可工作，**优先沿用现有 `npm run` 脚本**。
+
+### 2.3 缺失项（不要假设其存在）
+
+- ❌ 无测试框架（无 vitest / jest / playwright 配置）
+- ❌ 无 ESLint / Prettier 配置（靠 TS 编译器与代码风格约束）
+- ❌ 无前端路由（页面切换靠 `useState<PageKey>`）
+
+---
+
+## 3. 代码架构规范
+
+### 3.1 目录结构
+
+```
+.
+├── src/main.ts                  # 插件后端入口（QuickJS）
+├── plugin.json                  # 插件清单：权限、入口、版本、哈希
+├── static/                      # 前端构建产物（git 忽略，仅保留 .keep）
+├── frontend/
+│   ├── index.html
+│   ├── vite.config.ts           # outDir 指向 ../static
+│   ├── components.json          # shadcn/ui 配置
+│   ├── tsconfig.app.json        # 主 tsconfig（路径别名在此）
+│   └── src/
+│       ├── App.tsx              # 顶层组合：ThemeProvider + AppShell + 页面
+│       ├── main.tsx             # React 挂载
+│       ├── index.css            # 设计令牌 + 全局样式（唯一 CSS 文件）
+│       ├── pages/               # 页面级组件（每个 PageKey 一个文件）
+│       ├── components/
+│       │   ├── layout/          # 布局骨架（app-shell.tsx）
+│       │   ├── ui/              # shadcn 基元，勿写业务逻辑
+│       │   └── *.tsx            # 业务组件（扁平，不建子目录）
+│       ├── data/mock-data.ts    # 全部演示数据与相关类型
+│       └── lib/                 # 纯函数工具（无 React 依赖）
+```
+
+### 3.2 分层与边界（强制）
+
+1. `components/ui/*` **只**放 shadcn 基元与变体定义，不引入 `@/data`。
+2. `lib/*` 必须是**纯函数或纯类型**，不得 import React、不得访问 `window`。
+3. 业务数据与类型**统一**放在 `data/mock-data.ts`；新增实体类型也放这里。
+4. 页面不直接实现通用交互，抽到 `components/` 下的业务组件。
+5. 所有跨目录引用使用 `@/` 别名；禁止 `../../` 相对路径穿越（同目录相对导入允许）。
+
+### 3.3 命名约定
+
+| 对象 | 规则 | 示例 |
+| --- | --- | --- |
+| 文件 | kebab-case | `selection-toolbar.tsx`、`folder-tree.tsx` |
+| 组件 | PascalCase，具名导出 | `export function SelectionToolbar()` |
+| Hook / 工具 | camelCase | `useTheme`、`tracksUnderFolders` |
+| 类型 | PascalCase；联合类型可用 `type` | `type Track`、`type AudioFormat` |
+| 常量表 | SCREAMING_SNAKE_CASE | `NAV_ITEMS`、`ACTIONS`、`CYCLE_OPTIONS` |
+| 页面文件 | `<page>-<role>.tsx` | `library-workbench.tsx` |
+
+- **默认具名导出**；仅 `App.tsx` 使用 `export default`。
+- 界面文案、注释统一使用**简体中文**；代码标识符使用英文。
+
+### 3.4 TypeScript 约束（违反即构建失败）
+
+- `verbatimModuleSyntax: true` → 类型导入必须写 `import type { X } from '...'` 或 `import { type X }`。
+- `noUnusedLocals` / `noUnusedParameters: true` → 删除改动后未使用的 import 与变量，**不留 `_unused` 占位**。
+- 严格模式：禁止隐式 `any`；事件处理器用 `React.ChangeEvent<HTMLInputElement>` 等显式类型。
+- 联合类型穷尽处理；`Record<UnionKey, T>` 用于状态映射（参考 `disabledReason`）。
+
+### 3.5 样式规范（Material 3 令牌体系）
+
+`index.css` 定义 Light/Dark 双套 CSS 变量，并在 `@theme inline` 中映射为 Tailwind 颜色。
+
+- **优先使用语义令牌类**：`bg-surface-lowest`、`bg-surface-container`、`text-muted-foreground`、`border-outline-variant/50`、`bg-primary-container`、`text-on-primary-container`。
+- 高度（阴影）用 `elevation-1` / `elevation-2` / `elevation-3`，不要手写 `shadow-*`。
+- 圆角：容器 `rounded-2xl`，胶囊 `rounded-full`，浮动条 `rounded-[28px]`。
+- 字号用**半像素精度**字面量：`text-[13px]`、`text-[11.5px]`、`text-[10.5px]`。
+- 深色模式：依赖 `.dark` class（由 `theme-provider` 切换），**不要**写 `dark:` 前缀以外的媒体查询。
+- **唯一例外**：底部批量操作栏按产品要求固定为白色（`bg-white` + `text-neutral-*`），不随主题变化。
+- 禁止新增 `*.css` 文件；新增令牌写进 `index.css` 的 `:root` 与 `.dark`。
+
+### 3.6 响应式断点
+
+- 桌面断点统一用 `lg:`（1024px）：侧边栏 `lg:block`、移动抽屉 `lg:hidden`。
+- 移动端（`< lg`）保留 56px 高的顶部菜单条（仅汉堡按钮），桌面端无顶栏。
+- 双列布局用 `md:flex-row`，面板高度限制用 `max-h-[46vh]` / `min-h-[58vh]`。
+
+---
+
+## 4. 关键模块说明
+
+### 4.1 `frontend/src/App.tsx`
+
+顶层组合。持有 `page: PageKey` 与 `mobileOpen` 两个状态，按 `page` 渲染 `LibraryWorkbenchPage` / `ScheduledTasksPage`。新增页面：扩展 `PageKey` → 加 `NAV_ITEMS` 项 → 在 `App.tsx` 增加分支。
+
+### 4.2 `components/layout/app-shell.tsx`
+
+布局骨架，接收 `page` / `onPageChange` / `mobileOpen` / `onMobileOpenChange` / `children`。
+
+- 侧边栏 244px 固定宽度，桌面常驻、移动端为抽屉。
+- 侧边栏自上而下：品牌 → 导航（`NAV_ITEMS`）→ 弹性留白 → 容量条 → 明亮/暗黑切换。
+- **顶部无 header**（已按其产品要求移除面包屑、主题按钮、用户信息块）。
+- 主区域为 `main`，`overflow-hidden`，子页面自行滚动。
+
+### 4.3 `pages/library-workbench.tsx`（曲库工作台）
+
+- 状态：`selectedFolderIds`、`selectedTrackIds`、`query`。
+- 派生：`visibleTracks`（选中文件夹含子目录的曲目）→ `filteredTracks`（搜索）→ `selectedTracks`。
+- `selectedFolders` 只保留**顶层**选中项，避免父子重复统计。
+- 文件夹切换时通过 `useEffect` 清空曲目选择。
+- 选中曲目非空时挂载 `SelectionToolbar`（固定定位，不占文档流）。
+
+### 4.4 `components/selection-toolbar.tsx`（批量操作栏）
+
+关键交互，改动时保持以下不变量：
+
+1. 外层 `fixed inset-x-0 bottom-0 z-40`，桌面 `lg:left-[244px]` 避开侧边栏，`pointer-events-none` + 内层 `pointer-events-auto`。
+2. 栏体 `w-fit max-w-full` + `flex-nowrap` + 白色背景：**宽度自适应内容，永不换行**。
+3. 折叠逻辑：`ResizeObserver` 监听外层与栏体，`recalc()` 中按 `rest = bar.scrollWidth - actions.offsetWidth` 与 `42px` 单按钮宽度推算可容纳数量，放不下的尾部 `ACTIONS` 收进 ⋯「更多操作」`DropdownMenu`（向上展开）。
+4. 重算触发依赖：容器尺寸、栏体尺寸、`selectedCount`、`selectedFolders.length`。
+5. `disabledReason: Record<ActionKey, string | null>` 是按钮可用性的唯一来源；`null` = 可用，字符串 = 禁用原因（同时作为 tooltip / 菜单副标题）。新增操作须同步补 `ActionKey`、`ACTIONS`、`disabledReason` 三处。
+6. `parseSizeToMb` 为共享尺寸换算工具，改尺寸格式时一并更新。
+
+### 4.5 `pages/scheduled-tasks.tsx`（定时任务）
+
+- 任务状态持久化到 `localStorage['media-library-tasks']`，`loadTasks()` 解析失败或空数组时回退 `initialTasks`。
+- 删除操作为二次确认 `Dialog`，编辑/新建共用 `TaskDialog`。
+- 周期选项来自 `CYCLE_OPTIONS`，子任务来自 `SUBTASK_CATALOG`，图标映射在 `lib/subtask-icons.ts`（`SUBTASK_ICONS`）。
+- 页面容器 `max-w-[1280px]` 居中。
+
+### 4.6 `data/mock-data.ts`
+
+全部 mock 的唯一来源，导出：
+
+- 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskMeta`、`ScheduleTask`
+- 数据：`LIBRARY_ROOT`、`folderTree`、`tracks`、`SUBTASK_CATALOG`、`CYCLE_OPTIONS`、`initialTasks`
+- 工具：`subtaskLabel(type)`
+
+`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。
+
+### 4.7 `lib/library.ts`
+
+纯函数集合：`flattenFolders`、`collectFolderIds`、`findFolder`、`tracksUnderFolders`、`countTracks`、`isFolderEmpty`。所有文件夹与曲目的关联计算必须走这里，**不要在组件内重写递归**。
+
+### 4.8 `components/theme-provider.tsx`
+
+- `localStorage['media-library-theme']` 持久化；缺省读 `prefers-color-scheme`。
+- 切换时给 `documentElement` 加 `theme-transition` class 260ms，实现颜色过渡。
+- `useTheme()` 在 Provider 外调用会抛错——组合根必须是 `ThemeProvider`。
+
+### 4.9 `src/main.ts`（插件后端）
+
+- `createRouter()` + `router.handle(req)`，挂载 `onInit` / `onDeinit` / `onHTTPRequest` 到 `globalThis`（QuickJS 必须显式暴露）。
+- 所有 `songloft.*` 调用**必须 `await`**。
+- 现有路由为 SDK 示例：`GET /api/hello`、`GET|POST /api/config`、`GET /api/songs`。
+
+---
+
+## 5. 开发工作流
+
+### 5.1 环境准备
+
+```bash
+npm install                      # 根依赖（plugin-builder / plugin-sdk）
+cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
+```
+
+### 5.2 常用命令
+
+| 目的 | 命令 | 位置 |
+| --- | --- | --- |
+| 前端热更新开发 | `npm run dev:frontend` | 仓库根（等价 `cd frontend && npm run dev`） |
+| 仅构建前端 | `npm run build:frontend` | 仓库根 |
+| 完整发布构建 | `npm run build` | 仓库根（清 `dist` → 构建前端 → 构建插件） |
+| 插件清单校验 | `npm run validate` | 仓库根 |
+| 本地插件联调 | `npm run dev` | 仓库根（watch + 上传到本地 Songloft） |
+| **类型检查（改动后必跑）** | `cd frontend && npx tsc -p tsconfig.app.json --noEmit` | `frontend/` |
+| 单页生产预览 | `cd frontend && npm run preview` | `frontend/` |
+
+> 前端开发服务器端口默认 5173。
+
+### 5.3 修改后的验证清单（按顺序执行）
+
+1. `cd frontend && npx tsc -p tsconfig.app.json --noEmit` —— **必须零输出**。这是唯一自动化质量门禁。
+2. 打开 `http://localhost:5173`，确认改动页面渲染正常、无控制台 error。
+3. 若涉及布局/响应式，在 **1440×900** 与 **<1024px** 两个宽度各看一次（侧边栏会切换为抽屉）。
+4. 若涉及深浅色，两种主题各看一次（侧边栏底部切换）。
+5. 若涉及 `SelectionToolbar` 的宽度逻辑，额外在窄窗口（约 700px 宽）验证 ⋯ 折叠与展开。
+6. 若改动影响构建产物（`vite.config.ts`、`index.html`、依赖），追加 `npm run build` 确认 `static/` 生成成功。
+
+### 5.4 常见任务操作步骤
+
+**新增业务组件**
+
+1. 在 `frontend/src/components/` 建 kebab-case 文件，PascalCase 具名导出。
+2. 类型从 `@/data/mock-data` 导入（`import type`）。
+3. 样式只用令牌类；移动端优先写 `md:` / `lg:` 覆盖。
+
+**新增页面**
+
+1. `pages/<name>.tsx` 导出 `export function XxxPage()`。
+2. `App.tsx` 扩展 `PageKey` 联合类型。
+3. `app-shell.tsx` 的 `NAV_ITEMS` 追加 `{ key, label, hint, icon }`。
+4. `App.tsx` 的条件渲染补分支。
+5. 页面根容器需 `h-full` 且自带滚动（`overflow-y-auto`）。
+
+**新增批量操作**
+
+1. `SelectionToolbar` 的 `ActionKey` 加 key。
+2. `ACTIONS` 加 `{ key, label, icon, hint }`（icon 取自 lucide-react）。
+3. `disabledReason` 返回值加同名 key（可用写 `null`）。
+4. 文案为中文短语，`hint` 说明该操作做什么。
+
+**新增 mock 数据字段**
+
+1. 只改 `data/mock-data.ts` 的类型与数据，保持 `id` 唯一、`Track.folderId` 指向已存在的叶子 `FolderNode.id`。
+2. 若字段参与统计（如 `size`、`garbled`），检查 `library-workbench.tsx` 与 `selection-toolbar.tsx` 中的派生逻辑。
+
+---
+
+## 6. 代码提交规范
+
+### 6.1 提交信息格式
+
+Conventional Commits，**描述用中文**：
+
+```
+<type>(<scope>): <简述>
+
+[可选正文]
+```
+
+- `type` 取值：`feat` `fix` `refactor` `style` `build` `chore` `docs` `perf` `test`
+- `scope` 建议：`frontend`、`toolbar`、`layout`、`plugin`、`deps`、`release`
+- 示例（与仓库历史风格一致）：`build: 配置 Vite 构建输出到 static 目录并调整相关设置`、`feat(toolbar): 溢出操作折叠进更多菜单`
+
+### 6.2 提交粒度
+
+- 一次提交只做一件事；格式化/重排与逻辑改动分开。
+- 提交前必须通过 5.3 的第 1 项（类型检查）。
+- **不得**提交：`dist/`、`static/` 构建产物（除 `.keep`）、`node_modules/`、日志文件；`.uploads/`（用户拖入的临时文件，未被 gitignore）同样不得入库。
+- `plugin.json` 的 `version` / `download_url` / `entryHash` / `zipHash` 由 CI 与构建工具维护，**手工改动前先征询用户**。
+
+### 6.3 发布流程
+
+`.github/workflows/release.yml`（手动 `workflow_dispatch`）：
+
+1. 解析版本号（入参或 `plugin.json`）。
+2. 写回 `plugin.json` 与 `package.json`。
+3. `npm run build` → 产出 `dist/<entryPath>.jsplugin.zip`。
+4. 创建/覆盖 GitHub Release 与 tag `v<version>`。
+5. 回写 `download_url` 并提交 `chore(release): bump to v<version>`。
+
+---
+
+## 7. 常见问题排查
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| `tsc` 报 `'X' is declared but its value is never read` | `noUnusedLocals` 生效 | 删除未使用的 import/变量，不要加下划线前缀规避 |
+| 报 `... is a type and must be imported using a type-only import` | `verbatimModuleSyntax` | 改为 `import type { X }` |
+| `Cannot find module '@/...'` | 别名只在 `tsconfig.app.json` 与 `vite.config.ts` 中定义 | 确认导入路径以 `@/` 开头且文件存在；不要用 `../../` 穿越到别名外 |
+| 修改后页面无变化 | Vite HMR 失联或端口被占 | 查看控制台是否 `[vite] server connection lost`；重启 `npm run dev:frontend` |
+| 构建后 `static/` 为空或路径 404 | `vite.config.ts` 的 `base` 必须为 `'./'`（插件以相对路径加载） | 保持 `base: './'`，勿改为 `'/'` |
+| 插件加载失败 / 清单校验不通过 | `plugin.json` 哈希或 `entryPath` 与实际产物不符 | 跑 `npm run validate`；哈希由 `songloft-plugin build` 生成，勿手填 |
+| 前端请求接口 404 | 前端目前**未接**后端，仅有 mock | 期望行为；如需接入，先确认 `src/main.ts` 已实现对应路由并同步改 mock 层 |
+| 定时任务刷新后丢失/异常 | `localStorage['media-library-tasks']` 内容非法 | `loadTasks()` 会回退 `initialTasks`；排查时清空该 key 即可复位 |
+| 深色模式下局部颜色不跟随 | 使用了硬编码颜色而非令牌 | 替换为 `bg-surface-*` / `text-muted-foreground` / `border-outline-variant` 等 |
+| 批量操作栏换行或撑满整行 | 误加了 `w-full` 或 `flex-wrap` | 保持 `w-fit max-w-full flex-nowrap`，折叠交给 `recalc()` |
+| 窄屏看不到菜单入口 | 移动端菜单条被页面内容覆盖 | 菜单条为 `lg:hidden` 的 56px 区块，位于 `main` 之上；不要给 `main` 加负 margin |
+
+---
+
+## 8. 给 AI 代理的执行约束
+
+**必须做**
+
+- 改代码前先读目标文件；改动限定在任务范围内。
+- 每次代码改动后执行类型检查（5.3 第 1 项），报告结果。
+- UI 相关改动在浏览器中实测（至少桌面 + 窄屏各一次）。
+- 新增依赖前先确认现有依赖能否满足；能复用 `components/ui/` 基元就不要自造。
+
+**禁止做**
+
+- 不要为「将来可能用到」新增抽象、配置项或封装层。
+- 不要给未改动代码补注释、类型或格式化。
+- 不要引入路由库、状态管理库、测试框架或 ESLint（本项目刻意精简）。
+- 不要手动编辑 `static/`、`dist/`、`node_modules/`。
+- 不要执行 `git commit` / `git push` / `git reset --hard` 等写操作，除非用户明确要求。
+- 不要用 `any`、`@ts-ignore`、`@ts-expect-error` 绕过类型错误；应修正类型本身。
+- 不要改 `plugin.json` 的权限列表或哈希字段（`permissions` 影响宿主授权）。
