@@ -1,0 +1,12 @@
+#!/bin/sh
+# 提交前质量门禁：Prettier → ESLint → tsc
+# 由 git core.hooksPath 指向本目录后自动生效（pnpm install 时通过 prepare 脚本配置）
+set -e
+
+if ! command -v npm >/dev/null 2>&1; then
+  echo "pre-commit: 未找到 npm，跳过检查" >&2
+  exit 0
+fi
+
+echo "pre-commit: 运行 Prettier / ESLint / tsc 检查…"
+npm run --silent verify

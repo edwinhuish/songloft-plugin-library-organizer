@@ -14,7 +14,10 @@
     "lint": "eslint src frontend/src",
     "lint:fix": "eslint src frontend/src --fix",
     "format": "prettier --write \"{src,frontend/src}/**/*.{ts,tsx,css}\"",
-    "format:check": "prettier --check \"{src,frontend/src}/**/*.{ts,tsx,css}\""
+    "format:check": "prettier --check \"{src,frontend/src}/**/*.{ts,tsx,css}\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p frontend/tsconfig.app.json --noEmit",
+    "verify": "npm run --silent format:check && npm run --silent lint && npm run --silent typecheck",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
     "@songloft/plugin-builder": "^2.28.0",
