@@ -1,5 +1,9 @@
-/// <reference types="@songloft/plugin-sdk" />
-import { jsonResponse, createRouter } from '@songloft/plugin-sdk'
+import {
+  jsonResponse,
+  createRouter,
+  type HTTPRequest,
+  type HTTPResponse,
+} from '@songloft/plugin-sdk'
 
 // Router 支持 async handler。所有 songloft.* / fetch 调用必须 await。
 
