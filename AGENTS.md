@@ -141,7 +141,7 @@
 | `import/order` | warn | react → lucide → 其他外部 → `@/**`，组间不空行 |
 
 - **`set-state-in-effect` 是本仓库最容易踩的规则**。需要「props/开关变化时重置本地表单状态」时，用**渲染期状态调整**模式（对比上一次的值，在渲染中直接 `setState`），不要写 `useEffect` + `setState`；需要在其它派生场景失效状态时，把状态绑定到来源（如 `{ owner, ids }`）并在渲染期判断失效，参考 `library-workbench.tsx` 的 `trackSelection`。
-- `src/**/*.ts`（插件后端）单独放宽：关闭 React 相关规则，并允许 triple-slash 引用（SDK 以全局声明注入 `songloft`）。
+- `src/**/*.ts`（插件后端）单独放宽：关闭 React 相关规则。SDK 类型通过 `tsconfig.json` 的 `types` 注入（全局声明）+ 显式 `import type`（模块作用域类型）获得，**不需要** triple-slash 引用。
 - Prettier：无分号、单引号、`printWidth: 100`、`trailingComma: all`。格式化与逻辑改动**分开提交**。
 - 少数既有约定已在 `allowExportNames` 中放行与组件同文件的导出（`buttonVariants`、`useTheme`、`parseSizeToMb`）；新增类似工具导出时应复用现有文件位置，而非改规则。
 
@@ -234,6 +234,9 @@
 - `createRouter()` + `router.handle(req)`，挂载 `onInit` / `onDeinit` / `onHTTPRequest` 到 `globalThis`（QuickJS 必须显式暴露）。
 - 所有 `songloft.*` 调用**必须 `await`**。
 - 现有路由为 SDK 示例：`GET /api/hello`、`GET|POST /api/config`、`GET /api/songs`。
+- **类型来源分两类，不要混淆**：
+  - `Songloft`、生命周期函数签名等由 SDK 的 `declare global` 提供，靠 `tsconfig.json` 的 `types: ["@songloft/plugin-sdk"]` 自动注入，可直接使用。
+  - `HTTPRequest`、`HTTPResponse`、`Router`、`RouteHandler` 等位于 SDK 的**模块作用域**，仅在文件末尾 `export`，**必须显式 `import type`**。`tsconfig.json` 的 `types` 对它们无效，加 `/// <reference types="@songloft/plugin-sdk" />` 也无效（已实测）。
 
 ### 4.10 字体（`src/assets/fonts/` + `index.css`）
 
@@ -373,6 +376,7 @@ Conventional Commits，**描述用中文**：
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
+| `tsc` 报 `Cannot find name 'HTTPRequest'` / `'HTTPResponse'` | 这两个类型在 SDK 的**模块作用域**，不是全局声明；`tsconfig.json` 的 `types` 与 triple-slash 均无效 | 改为 `import { type HTTPRequest, type HTTPResponse } from '@songloft/plugin-sdk'`，见 §4.9 |
 | `tsc` 报 `'X' is declared but its value is never read` | `noUnusedLocals` 生效 | 删除未使用的 import/变量，不要加下划线前缀规避 |
 | 报 `... is a type and must be imported using a type-only import` | `verbatimModuleSyntax` | 改为 `import type { X }` |
 | `Cannot find module '@/...'` | 别名只在 `tsconfig.app.json` 与 `vite.config.ts` 中定义 | 确认导入路径以 `@/` 开头且文件存在；不要用 `../../` 穿越到别名外 |
