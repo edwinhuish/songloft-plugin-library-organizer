@@ -152,7 +152,7 @@ export function SelectionToolbar({
   return (
     <div
       ref={wrapperRef}
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-4 sm:pb-6 lg:left-[244px]"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-4 sm:pb-6"
     >
       <div
         ref={barRef}
