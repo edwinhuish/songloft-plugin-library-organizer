@@ -1,0 +1,279 @@
+import { useState, useEffect } from 'react'
+import { RotateCcw, Settings2 } from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
+import { cn } from '@/lib/utils'
+import {
+  SUBTASK_SETTINGS,
+  subtaskLabel,
+  type ScheduleTask,
+  type SettingField,
+  type SubtaskSettings,
+  type SubtaskType,
+} from '@/data/mock-data'
+import { SUBTASK_ICONS } from '@/lib/subtask-icons'
+
+type SubtaskSettingsDialogProps = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  task: ScheduleTask | null
+  /** 打开时默认展开的子任务（例如从任务行某个子任务 chip 点进来） */
+  initialSubtask?: SubtaskType | null
+  onSubmit: (subtaskSettings: SubtaskSettings) => void
+}
+
+/** 设置对话框：左侧为该任务包含的子任务列表，右侧展示所选子任务的设置项 */
+export function SubtaskSettingsDialog({
+  open,
+  onOpenChange,
+  task,
+  initialSubtask,
+  onSubmit,
+}: SubtaskSettingsDialogProps) {
+  const subtasks = task?.subtasks ?? []
+  const [active, setActive] = useState<SubtaskType | null>(subtasks[0] ?? null)
+  const [draft, setDraft] = useState<SubtaskSettings>({})
+
+  useEffect(() => {
+    if (!open) return
+    const valid = initialSubtask && subtasks.includes(initialSubtask)
+    setActive(valid ? initialSubtask : (subtasks[0] ?? null))
+    setDraft(task?.subtaskSettings ?? {})
+  }, [open, task, initialSubtask, subtasks])
+
+  const values = (type: SubtaskType): Record<string, string | number | boolean> => ({
+    ...(draft[type] ?? {}),
+  })
+
+  const setValue = (type: SubtaskType, key: string, value: string | number | boolean) => {
+    setDraft((prev) => ({ ...prev, [type]: { ...values(type), [key]: value } }))
+  }
+
+  const resetSubtask = (type: SubtaskType) => {
+    setDraft((prev) => {
+      const next = { ...prev }
+      delete next[type]
+      return next
+    })
+  }
+
+  const handleSubmit = () => {
+    if (!task) return
+    onSubmit(draft)
+  }
+
+  if (!task) return null
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[85dvh] max-w-[640px] flex-col overflow-hidden">
+        <DialogHeader>
+          <DialogTitle>子任务设置</DialogTitle>
+          <DialogDescription>为「{task.name}」的各子任务单独配置执行细节</DialogDescription>
+        </DialogHeader>
+
+        <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
+          {/* 左侧：子任务列表（手风琴索引） */}
+          <div className="flex shrink-0 flex-col gap-1 md:w-[172px]">
+            {subtasks.map((type, index) => {
+              const Icon = SUBTASK_ICONS[type]
+              const selected = type === active
+              const configured = Boolean(draft[type])
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => setActive(type)}
+                  className={cn(
+                    'flex items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors',
+                    selected ? 'bg-primary-container text-on-primary-container' : 'hover:bg-accent',
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-medium tabular-nums',
+                      selected
+                        ? 'bg-surface-lowest text-on-primary-container'
+                        : 'bg-surface-container text-muted-foreground',
+                    )}
+                  >
+                    {index + 1}
+                  </span>
+                  <Icon
+                    className={cn('size-4 shrink-0', selected ? 'text-primary' : 'text-muted-foreground')}
+                    strokeWidth={1.9}
+                  />
+                  <span className="flex-1 truncate text-[12.5px] font-medium">
+                    {subtaskLabel(type)}
+                  </span>
+                  {configured && !selected && (
+                    <span className="size-1.5 shrink-0 rounded-full bg-primary" />
+                  )}
+                </button>
+              )
+            })}
+          </div>
+
+          {/* 右侧：当前子任务的设置项 */}
+          <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-outline-variant/50 bg-surface-low p-3.5">
+            {active ? (
+              <div className="flex flex-col gap-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[13.5px] font-medium">{subtaskLabel(active)}</p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {draft[active] ? '已自定义，修改后立即生效于本任务' : '使用默认值，可按需调整'}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="gap-1.5"
+                    disabled={!draft[active]}
+                    onClick={() => resetSubtask(active)}
+                  >
+                    <RotateCcw className="size-3.5" />
+                    恢复默认
+                  </Button>
+                </div>
+
+                {SUBTASK_SETTINGS[active].map((field) => (
+                  <SettingRow
+                    key={field.key}
+                    field={field}
+                    value={values(active)[field.key]}
+                    onChange={(value) => setValue(active, field.key, value)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <p className="py-10 text-center text-[12.5px] text-muted-foreground">
+                该任务还没有子任务
+              </p>
+            )}
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            取消
+          </Button>
+          <Button onClick={handleSubmit}>保存设置</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function SettingRow({
+  field,
+  value,
+  onChange,
+}: {
+  field: SettingField
+  value: string | number | boolean | undefined
+  onChange: (value: string | number | boolean) => void
+}) {
+  return (
+    <div
+      className={cn(
+        'flex items-start gap-3 rounded-xl bg-surface-lowest px-3 py-2.5 elevation-1',
+        field.kind === 'switch' ? 'items-center' : 'flex-col gap-2 sm:flex-row sm:items-center sm:gap-3',
+      )}
+    >
+      <div className="min-w-0 flex-1">
+        <Label className="text-[12.5px] text-foreground">{field.label}</Label>
+        {field.hint && (
+          <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{field.hint}</p>
+        )}
+      </div>
+
+      <div className={cn('shrink-0', field.kind === 'switch' ? 'w-auto' : 'w-full sm:w-[210px]')}>
+        {field.kind === 'select' && (
+          <Select
+            value={typeof value === 'string' ? value : field.options[0]}
+            onValueChange={onChange}
+          >
+            <SelectTrigger className="h-9 text-[12.5px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {field.options.map((option) => (
+                <SelectItem key={option} value={option}>
+                  {option}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+
+        {field.kind === 'text' && (
+          <Input
+            value={typeof value === 'string' ? value : ''}
+            onChange={(event) => onChange(event.target.value)}
+            placeholder={field.placeholder}
+            className="h-9 rounded-lg font-mono text-[12px]"
+          />
+        )}
+
+        {field.kind === 'number' && (
+          <div className="relative">
+            <Input
+              type="number"
+              min={field.min}
+              max={field.max}
+              value={typeof value === 'number' ? value : (field.min ?? 0)}
+              onChange={(event) => {
+                const next = Number(event.target.value)
+                onChange(Number.isFinite(next) ? next : (field.min ?? 0))
+              }}
+              className="h-9 rounded-lg pr-12 text-[12.5px] tabular-nums"
+            />
+            {field.suffix && (
+              <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[11px] text-muted-foreground">
+                {field.suffix}
+              </span>
+            )}
+          </div>
+        )}
+
+        {field.kind === 'switch' && (
+          <Switch
+            checked={Boolean(value)}
+            onCheckedChange={onChange}
+            aria-label={field.label}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** 任务行内「N 项已自定义」小徽标，提示该任务存在子任务级设置 */
+export function SettingsBadge({ count }: { count: number }) {
+  if (count === 0) return null
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-px text-[10px] text-primary">
+      <Settings2 className="size-3" strokeWidth={2} />
+      {count}
+    </span>
+  )
+}

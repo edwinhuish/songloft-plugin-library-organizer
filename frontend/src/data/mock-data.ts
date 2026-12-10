@@ -369,6 +369,60 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
   { type: 'organize', label: '文件整理', description: '按「歌手/专辑/音轨」规则重命名并归类' },
 ]
 
+/* ------------------------------------------------------------
+   子任务设置：字段 schema 驱动（设置项由 SUBTASK_SETTINGS 描述，
+   值按子任务 type 分组存储在 ScheduleTask.subtaskSettings）
+   ------------------------------------------------------------ */
+
+export type SettingField =
+  | { kind: 'select'; key: string; label: string; hint?: string; options: string[] }
+  | { kind: 'text'; key: string; label: string; hint?: string; placeholder?: string }
+  | { kind: 'number'; key: string; label: string; hint?: string; min?: number; max?: number; suffix?: string }
+  | { kind: 'switch'; key: string; label: string; hint?: string }
+
+export type SubtaskSettingsMeta = SubtaskMeta & {
+  /** 该子任务的设置项描述（空数组表示无可配置项） */
+  fields: SettingField[]
+}
+
+export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
+  copy: [
+    { kind: 'text', key: 'targetDir', label: '目标目录', placeholder: '/volume1/backup/music' },
+    { kind: 'select', key: 'onConflict', label: '同名文件', options: ['跳过', '覆盖', '重命名追加序号'] },
+    { kind: 'switch', key: 'preserveStructure', label: '保留目录结构', hint: '按源目录层级复制' },
+  ],
+  'split-cue': [
+    { kind: 'select', key: 'outputFormat', label: '输出格式', options: ['保持原格式', 'FLAC', 'WAV'] },
+    { kind: 'number', key: 'fadeMs', label: '轨间淡入淡出', min: 0, max: 2000, suffix: 'ms' },
+    { kind: 'switch', key: 'deleteSource', label: '切割后删除整轨', hint: '校验全部音轨成功后才删除' },
+  ],
+  voiceprint: [
+    { kind: 'number', key: 'threshold', label: '相似度阈值', min: 50, max: 100, suffix: '%' },
+    { kind: 'switch', key: 'onlyUnknown', label: '仅处理未知曲目', hint: '跳过已有完整标签的文件' },
+  ],
+  scrape: [
+    { kind: 'select', key: 'source', label: '数据源优先级', options: ['MusicBrainz 优先', '本地缓存优先'] },
+    { kind: 'select', key: 'coverQuality', label: '封面分辨率', options: ['300×300', '500×500', '1000×1000'] },
+    { kind: 'switch', key: 'overwrite', label: '覆盖已有标签', hint: '关闭时仅补全缺失字段' },
+  ],
+  garbled: [
+    { kind: 'select', key: 'encoding', label: '推测编码', options: ['GBK', 'Big5', '自动检测'] },
+    { kind: 'switch', key: 'renameFiles', label: '同时修复标签', hint: '文件名与内嵌标签一起改' },
+  ],
+  'zh-convert': [
+    { kind: 'select', key: 'target', label: '目标写法', options: ['简体', '繁体'] },
+    { kind: 'switch', key: 'includeTags', label: '包含内嵌标签', hint: '文件名始终参与转换' },
+  ],
+  organize: [
+    { kind: 'text', key: 'template', label: '目录模板', placeholder: '{artist}/{album}/{track}' },
+    { kind: 'number', key: 'trackPad', label: '音轨序号位数', min: 1, max: 4, suffix: '位' },
+    { kind: 'switch', key: 'dryRun', label: '演练模式', hint: '只生成移动计划，不实际改动' },
+  ],
+}
+
+/** 子任务设置值的形状：type → 字段键值对 */
+export type SubtaskSettings = Partial<Record<SubtaskType, Record<string, string | number | boolean>>>
+
 export type ScheduleTask = {
   id: string
   name: string
@@ -379,6 +433,8 @@ export type ScheduleTask = {
   /** cron 表达式，便于展示细节 */
   cron: string
   subtasks: SubtaskType[]
+  /** 各子任务的设置值，键为子任务 type；未配置的字段在 UI 中回退默认值 */
+  subtaskSettings?: SubtaskSettings
   lastRun: string
 }
 
@@ -399,6 +455,12 @@ export const initialTasks: ScheduleTask[] = [
     cycle: '每天 02:00',
     cron: '0 2 * * *',
     subtasks: ['garbled', 'split-cue', 'scrape', 'organize'],
+    subtaskSettings: {
+      garbled: { encoding: '自动检测', renameFiles: true },
+      'split-cue': { outputFormat: 'FLAC', fadeMs: 120, deleteSource: false },
+      scrape: { source: 'MusicBrainz 优先', coverQuality: '500×500', overwrite: false },
+      organize: { template: '{artist}/{album}/{track}', trackPad: 2, dryRun: false },
+    },
     lastRun: '今天 02:00 成功',
   },
   {
@@ -409,6 +471,9 @@ export const initialTasks: ScheduleTask[] = [
     cycle: '每周一 03:00',
     cron: '0 3 * * 1',
     subtasks: ['scrape', 'zh-convert', 'organize'],
+    subtaskSettings: {
+      'zh-convert': { target: '简体', includeTags: true },
+    },
     lastRun: '12-07 03:00 成功',
   },
   {
