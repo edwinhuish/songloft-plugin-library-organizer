@@ -134,8 +134,8 @@
 
 ### 3.6 响应式断点
 
-- 桌面断点统一用 `lg:`（1024px）：侧边栏 `lg:block`、移动抽屉 `lg:hidden`。
-- 移动端（`< lg`）保留 56px 高的顶部菜单条（仅汉堡按钮），桌面端无顶栏。
+- 桌面断点统一用 `lg:`（1024px）：顶部导航 `hidden lg:flex`、汉堡菜单 `lg:hidden`。
+- 顶部导航栏固定 56px（`h-14`），全宽度常驻；移动端折叠为汉堡下拉菜单。
 - 双列布局用 `md:flex-row`，面板高度限制用 `max-h-[46vh]` / `min-h-[58vh]`。
 
 ---
@@ -150,10 +150,12 @@
 
 布局骨架，接收 `page` / `onPageChange` / `mobileOpen` / `onMobileOpenChange` / `children`。
 
-- 侧边栏 244px 固定宽度，桌面常驻、移动端为抽屉。
-- 侧边栏自上而下：品牌 → 导航（`NAV_ITEMS`）→ 弹性留白 → 容量条 → 明亮/暗黑切换。
-- **顶部无 header**（已按其产品要求移除面包屑、主题按钮、用户信息块）。
-- 主区域为 `main`，`overflow-hidden`，子页面自行滚动。
+- **顶部导航栏布局**：`header` 为 `fixed inset-x-0 top-0 z-40 h-14`（56px），半透明表面 + `backdrop-blur-xl`，底边 1px 分隔线。根容器 `flex h-dvh flex-col pt-14` 抵消固定栏高度。
+- header 内从左到右：品牌（Disc3 + 曲库管理台）→ 竖线 → 桌面导航 `nav`（`hidden lg:flex`）→ `flex-1` → 容量 chip（`md:flex`）→ 主题分段控件（`lg:block`）→ 移动端汉堡（`lg:hidden`）。
+- 导航由 `NAV_ITEMS` 驱动，激活态为 `bg-primary-container text-on-primary-container` + `aria-current="page"`，桌面端附带 `Tooltip` 显示 `hint`。
+- **移动端**：汉堡按钮打开 Radix `DropdownMenu`（`w-64`，`align="end"`，向栏体下方展开），复用外层 `mobileOpen` 状态受控；菜单内含导航项（激活项右侧 `Check`）、分隔线、容量条、明亮/暗黑切换。
+- `main` 为 `relative min-h-0 flex-1 overflow-hidden`，子页面自行滚动；**无侧边栏、无抽屉**。
+- 主题切换入口在两处：桌面端 header 分段控件、移动端下拉菜单 —— 均为 `useTheme()`。
 
 ### 4.3 `pages/library-workbench.tsx`（曲库工作台）
 
@@ -167,7 +169,7 @@
 
 关键交互，改动时保持以下不变量：
 
-1. 外层 `fixed inset-x-0 bottom-0 z-40`，桌面 `lg:left-[244px]` 避开侧边栏，`pointer-events-none` + 内层 `pointer-events-auto`。
+1. 外层 `fixed inset-x-0 bottom-0 z-40`，水平居中，`pointer-events-none` + 内层 `pointer-events-auto`；已无侧边栏偏移，勿再加 `lg:left-*`。
 2. 栏体 `w-fit max-w-full` + `flex-nowrap` + 白色背景：**宽度自适应内容，永不换行**。
 3. 折叠逻辑：`ResizeObserver` 监听外层与栏体，`recalc()` 中按 `rest = bar.scrollWidth - actions.offsetWidth` 与 `42px` 单按钮宽度推算可容纳数量，放不下的尾部 `ACTIONS` 收进 ⋯「更多操作」`DropdownMenu`（向上展开）。
 4. 重算触发依赖：容器尺寸、栏体尺寸、`selectedCount`、`selectedFolders.length`。
@@ -252,8 +254,8 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 
 1. `cd frontend && npx tsc -p tsconfig.app.json --noEmit` —— **必须零输出**。这是唯一自动化质量门禁。
 2. 打开 `http://localhost:5173`，确认改动页面渲染正常、无控制台 error。
-3. 若涉及布局/响应式，在 **1440×900** 与 **<1024px** 两个宽度各看一次（侧边栏会切换为抽屉）。
-4. 若涉及深浅色，两种主题各看一次（侧边栏底部切换）。
+3. 若涉及布局/响应式，在 **1440×900** 与 **<1024px** 两个宽度各看一次（顶部导航会折叠为汉堡菜单）。
+4. 若涉及深浅色，两种主题各看一次（桌面端 header 分段控件 / 移动端下拉菜单）。
 5. 若涉及 `SelectionToolbar` 的宽度逻辑，额外在窄窗口（约 700px 宽）验证 ⋯ 折叠与展开。
 6. 若改动影响构建产物（`vite.config.ts`、`index.html`、依赖），追加 `npm run build` 确认 `static/` 生成成功。
 
@@ -269,9 +271,9 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 
 1. `pages/<name>.tsx` 导出 `export function XxxPage()`。
 2. `App.tsx` 扩展 `PageKey` 联合类型。
-3. `app-shell.tsx` 的 `NAV_ITEMS` 追加 `{ key, label, hint, icon }`。
+3. `app-shell.tsx` 的 `NAV_ITEMS` 追加 `{ key, label, hint, icon }`（桌面导航与移动下拉菜单自动共享同一份数据）。
 4. `App.tsx` 的条件渲染补分支。
-5. 页面根容器需 `h-full` 且自带滚动（`overflow-y-auto`）。
+5. 页面根容器需 `h-full` 且自带滚动（`overflow-y-auto`）；不要自行加顶部留白，56px 由根容器 `pt-14` 统一处理。
 
 **新增批量操作**
 
@@ -349,7 +351,7 @@ Conventional Commits，**描述用中文**：
 | 定时任务刷新后丢失/异常 | `localStorage['media-library-tasks']` 内容非法 | `loadTasks()` 会回退 `initialTasks`；排查时清空该 key 即可复位 |
 | 深色模式下局部颜色不跟随 | 使用了硬编码颜色而非令牌 | 替换为 `bg-surface-*` / `text-muted-foreground` / `border-outline-variant` 等 |
 | 批量操作栏换行或撑满整行 | 误加了 `w-full` 或 `flex-wrap` | 保持 `w-fit max-w-full flex-nowrap`，折叠交给 `recalc()` |
-| 窄屏看不到菜单入口 | 移动端菜单条被页面内容覆盖 | 菜单条为 `lg:hidden` 的 56px 区块，位于 `main` 之上；不要给 `main` 加负 margin |
+| 窄屏看不到菜单入口 | 汉堡菜单未渲染或被 header 遮挡 | 汉堡为 `lg:hidden`，位于 header 右侧；header 为 `h-14` 固定层，勿调整其层级低于内容 |
 | 中文显示为豆腐块/方框 | 字符不在字体子集内（超出 GB2312） | 按 §5.4「更新字体子集」重新裁剪 `noto-sans-sc-var.woff2`，并确认 `unicode-range` 覆盖该码位 |
 | 字体请求 404 或页面用系统字体 | `index.css` 中 `url('./assets/fonts/...')` 路径错误，或字体文件被删除 | 确认两文件存在于 `frontend/src/assets/fonts/`；路径是相对 `index.css` 的 |
 | 首屏字体加载慢 | `noto-sans-sc-var.woff2` 约 2 MB 且无预加载 | 可加 `<link rel="preload" as="font" type="font/woff2" crossorigin>`；不要删 `unicode-range` 分工 |
