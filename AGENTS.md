@@ -138,10 +138,18 @@
 | `react-hooks/rules-of-hooks` | error | Hooks 只能顶层调用 |
 | `react-hooks/exhaustive-deps` | error | 依赖数组必须完整 |
 | `react-hooks/set-state-in-effect` | error | **禁止在 `useEffect` 内同步 setState** |
+| `import/consistent-type-specifier-style` | error | **类型导入必须独立成句**，禁止 `import { foo, type Bar }` |
 | `import/order` | warn | react → lucide → 其他外部 → `@/**`，组间不空行 |
 
 - **`set-state-in-effect` 是本仓库最容易踩的规则**。需要「props/开关变化时重置本地表单状态」时，用**渲染期状态调整**模式（对比上一次的值，在渲染中直接 `setState`），不要写 `useEffect` + `setState`；需要在其它派生场景失效状态时，把状态绑定到来源（如 `{ owner, ids }`）并在渲染期判断失效，参考 `library-workbench.tsx` 的 `trackSelection`。
 - `src/**/*.ts`（插件后端）单独放宽：关闭 React 相关规则。SDK 类型通过 `tsconfig.json` 的 `types` 注入（全局声明）+ 显式 `import type`（模块作用域类型）获得，**不需要** triple-slash 引用。
+- **类型导入写法固定为两行**，不要混写：
+
+```ts
+import { jsonResponse, createRouter } from '@songloft/plugin-sdk'
+import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
+```
+
 - Prettier：无分号、单引号、`printWidth: 100`、`trailingComma: all`。格式化与逻辑改动**分开提交**。
 - 少数既有约定已在 `allowExportNames` 中放行与组件同文件的导出（`buttonVariants`、`useTheme`、`parseSizeToMb`）；新增类似工具导出时应复用现有文件位置，而非改规则。
 
