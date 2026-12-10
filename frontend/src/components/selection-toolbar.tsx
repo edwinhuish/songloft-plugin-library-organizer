@@ -16,7 +16,6 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,9 +23,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn } from '@/lib/utils'
 import type { FolderNode, Track } from '@/data/mock-data'
 import { isFolderEmpty } from '@/lib/library'
+import { cn } from '@/lib/utils'
 
 type ActionKey =
   | 'scrape'
@@ -51,7 +50,12 @@ type ActionMeta = {
 
 const ACTIONS: ActionMeta[] = [
   { key: 'scrape', label: '刮削', icon: Sparkles, hint: '从音乐库抓取标签、封面与年份' },
-  { key: 'organize', label: '整理文件', icon: FolderCog, hint: '按「歌手 / 专辑 / 音轨」规则重命名' },
+  {
+    key: 'organize',
+    label: '整理文件',
+    icon: FolderCog,
+    hint: '按「歌手 / 专辑 / 音轨」规则重命名',
+  },
   { key: 'clean', label: '清理文件夹', icon: FolderMinus, hint: '删除曲库中的空目录' },
   { key: 'convert', label: '格式转换', icon: FileOutput, hint: '批量转为 FLAC / MP3 / ALAC' },
   { key: 'split', label: '切割音轨', icon: Scissors, hint: '按 CUE 索引拆分为独立曲目' },
@@ -85,10 +89,7 @@ export function SelectionToolbar({
     const audioOnly = selectedTracks.every((track) => track.format !== 'CUE')
     const garbledCount = selectedTracks.filter((track) => track.garbled).length
     const emptyFolderCount = selectedFolders.filter(isFolderEmpty).length
-    const totalSize = selectedTracks.reduce(
-      (sum, track) => sum + parseSizeToMb(track.size),
-      0,
-    )
+    const totalSize = selectedTracks.reduce((sum, track) => sum + parseSizeToMb(track.size), 0)
 
     return {
       scrape: null,
@@ -171,7 +172,8 @@ export function SelectionToolbar({
           <div className="leading-tight whitespace-nowrap">
             <p className="text-[13px] font-medium text-neutral-900">已选 {selectedCount} 首</p>
             <p className="mt-0.5 text-[11px] text-neutral-500 tabular-nums">
-              {selectedTracks.reduce((sum, track) => sum + parseSizeToMb(track.size), 0).toFixed(1)} MB
+              {selectedTracks.reduce((sum, track) => sum + parseSizeToMb(track.size), 0).toFixed(1)}{' '}
+              MB
               {selectedFolders.length > 0 && ` · ${selectedFolders.length} 个文件夹`}
             </p>
           </div>

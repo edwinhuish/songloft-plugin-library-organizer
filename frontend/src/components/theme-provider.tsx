@@ -34,18 +34,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       theme,
       setTheme: (next) => {
         document.documentElement.classList.add('theme-transition')
-        window.setTimeout(
-          () => document.documentElement.classList.remove('theme-transition'),
-          260,
-        )
+        window.setTimeout(() => document.documentElement.classList.remove('theme-transition'), 260)
         setThemeState(next)
       },
       toggleTheme: () => {
         document.documentElement.classList.add('theme-transition')
-        window.setTimeout(
-          () => document.documentElement.classList.remove('theme-transition'),
-          260,
-        )
+        window.setTimeout(() => document.documentElement.classList.remove('theme-transition'), 260)
         setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'))
       },
     }),

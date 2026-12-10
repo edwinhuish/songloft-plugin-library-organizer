@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { Toaster } from 'sonner'
-
 import { AppShell, type PageKey } from '@/components/layout/app-shell'
 import { ThemeProvider, useTheme } from '@/components/theme-provider'
 import { TooltipProvider } from '@/components/ui/tooltip'

@@ -1,10 +1,9 @@
 import { useMemo, useState } from 'react'
 import { ChevronRight, Folder, FolderOpen } from 'lucide-react'
-
 import { Checkbox } from '@/components/ui/checkbox'
-import { cn } from '@/lib/utils'
 import type { FolderNode } from '@/data/mock-data'
 import { collectFolderIds, countTracks } from '@/lib/library'
+import { cn } from '@/lib/utils'
 
 type FolderTreeProps = {
   root: FolderNode
@@ -46,9 +45,7 @@ export function FolderTree({
           <h2 className="text-[13px] font-medium tracking-wide text-muted-foreground uppercase">
             文件夹
           </h2>
-          <p className="mt-1 text-[11px] text-muted-foreground/80">
-            支持多选，含全部子文件夹
-          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground/80">支持多选，含全部子文件夹</p>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -152,12 +149,18 @@ function TreeNode({
         >
           {isOpen && hasChildren ? (
             <FolderOpen
-              className={cn('size-4 shrink-0', isSelected ? 'text-primary' : 'text-muted-foreground')}
+              className={cn(
+                'size-4 shrink-0',
+                isSelected ? 'text-primary' : 'text-muted-foreground',
+              )}
               strokeWidth={1.8}
             />
           ) : (
             <Folder
-              className={cn('size-4 shrink-0', isSelected ? 'text-primary' : 'text-muted-foreground')}
+              className={cn(
+                'size-4 shrink-0',
+                isSelected ? 'text-primary' : 'text-muted-foreground',
+              )}
               strokeWidth={1.8}
             />
           )}

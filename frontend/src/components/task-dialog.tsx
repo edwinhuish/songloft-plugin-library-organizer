@@ -1,6 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, FolderOpen, Plus, Trash2 } from 'lucide-react'
-
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -19,7 +18,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { cn } from '@/lib/utils'
 import {
   CYCLE_OPTIONS,
   SUBTASK_CATALOG,
@@ -28,6 +26,7 @@ import {
   type SubtaskType,
 } from '@/data/mock-data'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
+import { cn } from '@/lib/utils'
 
 type TaskDialogProps = {
   open: boolean
@@ -36,41 +35,67 @@ type TaskDialogProps = {
   onSubmit: (value: Omit<ScheduleTask, 'id' | 'lastRun'>) => void
 }
 
-export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogProps) {
-  const [name, setName] = useState('')
-  const [directory, setDirectory] = useState('')
-  const [cycle, setCycle] = useState<string>(CYCLE_OPTIONS[1].value)
-  const [subtasks, setSubtasks] = useState<SubtaskType[]>([])
-  const [error, setError] = useState<string | null>(null)
+/** 表单草稿，由弹窗打开状态派生；渲染期调整避免 effect 级联渲染 */
+type Draft = {
+  name: string
+  directory: string
+  cycle: string
+  subtasks: SubtaskType[]
+  error: string | null
+}
 
-  useEffect(() => {
-    if (!open) return
-    setName(task?.name ?? '')
-    setDirectory(task?.directory ?? '/volume1/媒体库/音乐/待整理')
-    const matched = CYCLE_OPTIONS.find((option) => option.label === task?.cycle)
-    setCycle(matched?.value ?? CYCLE_OPTIONS[1].value)
-    setSubtasks(task?.subtasks ?? [])
-    setError(null)
-  }, [open, task])
+function draftFor(task: ScheduleTask | null, open: boolean): Draft {
+  if (!open)
+    return { name: '', directory: '', cycle: CYCLE_OPTIONS[1].value, subtasks: [], error: null }
+  const matched = CYCLE_OPTIONS.find((option) => option.label === task?.cycle)
+  return {
+    name: task?.name ?? '',
+    directory: task?.directory ?? '/volume1/媒体库/音乐/待整理',
+    cycle: matched?.value ?? CYCLE_OPTIONS[1].value,
+    subtasks: task?.subtasks ?? [],
+    error: null,
+  }
+}
+
+export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogProps) {
+  const [draft, setDraft] = useState<Draft>(draftFor(task, open))
+  const [renderedOpen, setRenderedOpen] = useState(open)
+  const [renderedTask, setRenderedTask] = useState(task)
+
+  // 打开状态或目标任务变化时，在渲染期重置草稿（官方推荐的 state 调整模式）
+  if (renderedOpen !== open || renderedTask !== task) {
+    setRenderedOpen(open)
+    setRenderedTask(task)
+    setDraft(draftFor(task, open))
+  }
+
+  const { name, directory, cycle, subtasks, error } = draft
+  const setName = (value: string) => setDraft((prev) => ({ ...prev, name: value }))
+  const setDirectory = (value: string) => setDraft((prev) => ({ ...prev, directory: value }))
+  const setCycle = (value: string) => setDraft((prev) => ({ ...prev, cycle: value }))
+  const setError = (value: string | null) => setDraft((prev) => ({ ...prev, error: value }))
 
   const cycleOption = CYCLE_OPTIONS.find((option) => option.value === cycle) ?? CYCLE_OPTIONS[1]
 
   const addSubtask = (type: SubtaskType) => {
-    setSubtasks((prev) => (prev.includes(type) ? prev : [...prev, type]))
-    setError(null)
+    setDraft((prev) => ({
+      ...prev,
+      subtasks: prev.subtasks.includes(type) ? prev.subtasks : [...prev.subtasks, type],
+      error: null,
+    }))
   }
 
   const removeSubtask = (type: SubtaskType) => {
-    setSubtasks((prev) => prev.filter((item) => item !== type))
+    setDraft((prev) => ({ ...prev, subtasks: prev.subtasks.filter((item) => item !== type) }))
   }
 
   const move = (index: number, direction: -1 | 1) => {
     const target = index + direction
     if (target < 0 || target >= subtasks.length) return
-    setSubtasks((prev) => {
-      const next = [...prev]
+    setDraft((prev) => {
+      const next = [...prev.subtasks]
       ;[next[index], next[target]] = [next[target], next[index]]
-      return next
+      return { ...prev, subtasks: next }
     })
   }
 
@@ -102,9 +127,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
       <DialogContent className="max-h-[90dvh] max-w-[560px] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{task ? '编辑定时任务' : '新建定时任务'}</DialogTitle>
-          <DialogDescription>
-            任务按设定周期扫描执行目录，并依次执行下列子任务
-          </DialogDescription>
+          <DialogDescription>任务按设定周期扫描执行目录，并依次执行下列子任务</DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-4">
@@ -265,7 +288,9 @@ function IconButton({
       disabled={disabled}
       className={cn(
         'grid size-7 place-items-center rounded-full text-muted-foreground transition-colors',
-        danger ? 'hover:bg-destructive/12 hover:text-destructive' : 'hover:bg-accent hover:text-foreground',
+        danger
+          ? 'hover:bg-destructive/12 hover:text-destructive'
+          : 'hover:bg-accent hover:text-foreground',
         'disabled:pointer-events-none disabled:opacity-40',
       )}
     >

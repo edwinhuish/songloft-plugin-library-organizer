@@ -1,13 +1,9 @@
 import * as React from 'react'
-import * as CheckboxPrimitive from '@radix-ui/react-checkbox'
 import { Check, Minus } from 'lucide-react'
-
+import * as CheckboxPrimitive from '@radix-ui/react-checkbox'
 import { cn } from '@/lib/utils'
 
-function Checkbox({
-  className,
-  ...props
-}: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
+function Checkbox({ className, ...props }: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
   return (
     <CheckboxPrimitive.Root
       data-slot="checkbox"
@@ -26,8 +22,14 @@ function Checkbox({
         data-slot="checkbox-indicator"
         className="flex size-full items-center justify-center text-current"
       >
-        <Check className="size-3 group-data-[state=indeterminate]/checkbox:hidden" strokeWidth={3.5} />
-        <Minus className="hidden size-3 group-data-[state=indeterminate]/checkbox:block" strokeWidth={3.5} />
+        <Check
+          className="size-3 group-data-[state=indeterminate]/checkbox:hidden"
+          strokeWidth={3.5}
+        />
+        <Minus
+          className="hidden size-3 group-data-[state=indeterminate]/checkbox:block"
+          strokeWidth={3.5}
+        />
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>
   )

@@ -1,8 +1,7 @@
 import { AudioLines, Disc3, Music2 } from 'lucide-react'
-
 import { Checkbox } from '@/components/ui/checkbox'
-import { cn } from '@/lib/utils'
 import type { AudioFormat, Track } from '@/data/mock-data'
+import { cn } from '@/lib/utils'
 
 const GRID =
   'grid grid-cols-[32px_minmax(0,1fr)_56px_56px] items-center gap-2 md:grid-cols-[32px_minmax(0,1fr)_140px_56px_56px_76px] xl:grid-cols-[32px_minmax(0,1fr)_170px_64px_64px_88px_92px]'

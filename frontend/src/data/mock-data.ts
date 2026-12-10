@@ -345,13 +345,7 @@ export const tracks: Track[] = [
    ============================================================ */
 
 export type SubtaskType =
-  | 'copy'
-  | 'split-cue'
-  | 'voiceprint'
-  | 'scrape'
-  | 'garbled'
-  | 'zh-convert'
-  | 'organize'
+  'copy' | 'split-cue' | 'voiceprint' | 'scrape' | 'garbled' | 'zh-convert' | 'organize'
 
 export type SubtaskMeta = {
   type: SubtaskType
@@ -377,7 +371,15 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
 export type SettingField =
   | { kind: 'select'; key: string; label: string; hint?: string; options: string[] }
   | { kind: 'text'; key: string; label: string; hint?: string; placeholder?: string }
-  | { kind: 'number'; key: string; label: string; hint?: string; min?: number; max?: number; suffix?: string }
+  | {
+      kind: 'number'
+      key: string
+      label: string
+      hint?: string
+      min?: number
+      max?: number
+      suffix?: string
+    }
   | { kind: 'switch'; key: string; label: string; hint?: string }
 
 export type SubtaskSettingsMeta = SubtaskMeta & {
@@ -388,21 +390,46 @@ export type SubtaskSettingsMeta = SubtaskMeta & {
 export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
   copy: [
     { kind: 'text', key: 'targetDir', label: '目标目录', placeholder: '/volume1/backup/music' },
-    { kind: 'select', key: 'onConflict', label: '同名文件', options: ['跳过', '覆盖', '重命名追加序号'] },
+    {
+      kind: 'select',
+      key: 'onConflict',
+      label: '同名文件',
+      options: ['跳过', '覆盖', '重命名追加序号'],
+    },
     { kind: 'switch', key: 'preserveStructure', label: '保留目录结构', hint: '按源目录层级复制' },
   ],
   'split-cue': [
-    { kind: 'select', key: 'outputFormat', label: '输出格式', options: ['保持原格式', 'FLAC', 'WAV'] },
+    {
+      kind: 'select',
+      key: 'outputFormat',
+      label: '输出格式',
+      options: ['保持原格式', 'FLAC', 'WAV'],
+    },
     { kind: 'number', key: 'fadeMs', label: '轨间淡入淡出', min: 0, max: 2000, suffix: 'ms' },
-    { kind: 'switch', key: 'deleteSource', label: '切割后删除整轨', hint: '校验全部音轨成功后才删除' },
+    {
+      kind: 'switch',
+      key: 'deleteSource',
+      label: '切割后删除整轨',
+      hint: '校验全部音轨成功后才删除',
+    },
   ],
   voiceprint: [
     { kind: 'number', key: 'threshold', label: '相似度阈值', min: 50, max: 100, suffix: '%' },
     { kind: 'switch', key: 'onlyUnknown', label: '仅处理未知曲目', hint: '跳过已有完整标签的文件' },
   ],
   scrape: [
-    { kind: 'select', key: 'source', label: '数据源优先级', options: ['MusicBrainz 优先', '本地缓存优先'] },
-    { kind: 'select', key: 'coverQuality', label: '封面分辨率', options: ['300×300', '500×500', '1000×1000'] },
+    {
+      kind: 'select',
+      key: 'source',
+      label: '数据源优先级',
+      options: ['MusicBrainz 优先', '本地缓存优先'],
+    },
+    {
+      kind: 'select',
+      key: 'coverQuality',
+      label: '封面分辨率',
+      options: ['300×300', '500×500', '1000×1000'],
+    },
     { kind: 'switch', key: 'overwrite', label: '覆盖已有标签', hint: '关闭时仅补全缺失字段' },
   ],
   garbled: [
@@ -421,7 +448,9 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
 }
 
 /** 子任务设置值的形状：type → 字段键值对 */
-export type SubtaskSettings = Partial<Record<SubtaskType, Record<string, string | number | boolean>>>
+export type SubtaskSettings = Partial<
+  Record<SubtaskType, Record<string, string | number | boolean>>
+>
 
 export type ScheduleTask = {
   id: string

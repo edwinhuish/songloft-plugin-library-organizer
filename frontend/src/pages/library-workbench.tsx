@@ -1,37 +1,38 @@
-import { useEffect, useMemo, useState, type ComponentType } from 'react'
+import { useMemo, useState, type ComponentType } from 'react'
 import { FolderSearch, HardDrive, ListMusic, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
-
 import { FolderTree } from '@/components/folder-tree'
 import { SelectionToolbar } from '@/components/selection-toolbar'
 import { TrackTable } from '@/components/track-table'
 import { Input } from '@/components/ui/input'
-import { cn } from '@/lib/utils'
 import { folderTree, tracks as allTracks, type FolderNode } from '@/data/mock-data'
-import {
-  collectFolderIds,
-  findFolder,
-  flattenFolders,
-  tracksUnderFolders,
-} from '@/lib/library'
+import { collectFolderIds, findFolder, flattenFolders, tracksUnderFolders } from '@/lib/library'
+import { cn } from '@/lib/utils'
 
 export function LibraryWorkbenchPage() {
   const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>(() => {
     const initial = findFolder(folderTree, 'c-pop')
     return initial ? collectFolderIds(initial) : []
   })
-  const [selectedTrackIds, setSelectedTrackIds] = useState<string[]>([])
+  const [trackSelection, setTrackSelection] = useState<{
+    owner: typeof selectedFolderIds
+    ids: string[]
+  }>({ owner: selectedFolderIds, ids: [] })
   const [query, setQuery] = useState('')
+
+  // 曲目选择绑定在产生它的文件夹集合上：文件夹变化即在渲染期失效，避免「选了却看不到」
+  const selectedTrackIds = useMemo(
+    () => (trackSelection.owner === selectedFolderIds ? trackSelection.ids : []),
+    [trackSelection, selectedFolderIds],
+  )
+  const setSelectedTrackIds = (updater: (prev: string[]) => string[]) => {
+    setTrackSelection({ owner: selectedFolderIds, ids: updater(selectedTrackIds) })
+  }
 
   const visibleTracks = useMemo(
     () => tracksUnderFolders(folderTree, selectedFolderIds),
     [selectedFolderIds],
   )
-
-  // 切换文件夹后，清空已选曲目，避免出现「选了却看不到」的条目
-  useEffect(() => {
-    setSelectedTrackIds([])
-  }, [selectedFolderIds])
 
   const filteredTracks = useMemo(() => {
     const keyword = query.trim().toLowerCase()
@@ -85,7 +86,8 @@ export function LibraryWorkbenchPage() {
   const toggleAllTracks = () => {
     const allIds = filteredTracks.map((track) => track.id)
     const everySelected =
-      filteredTracks.length > 0 && filteredTracks.every((track) => selectedTrackIds.includes(track.id))
+      filteredTracks.length > 0 &&
+      filteredTracks.every((track) => selectedTrackIds.includes(track.id))
     setSelectedTrackIds((prev) =>
       everySelected
         ? prev.filter((id) => !allIds.includes(id))
@@ -96,7 +98,11 @@ export function LibraryWorkbenchPage() {
   const totalSize = useMemo(
     () =>
       allTracks
-        .reduce((sum, track) => sum + Number.parseFloat(track.size) * (track.size.includes('GB') ? 1024 : 1), 0)
+        .reduce(
+          (sum, track) =>
+            sum + Number.parseFloat(track.size) * (track.size.includes('GB') ? 1024 : 1),
+          0,
+        )
         .toFixed(1),
     [],
   )
@@ -200,8 +206,7 @@ export function LibraryWorkbenchPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant/50 px-4 py-2.5 text-[11.5px] text-muted-foreground">
             <span>
-              共 {filteredTracks.length} 首
-              {query && ` · 已筛选「${query}」`}
+              共 {filteredTracks.length} 首{query && ` · 已筛选「${query}」`}
             </span>
             <span className="tabular-nums">
               已选 {selectedTrackIds.length} 首 ·{' '}
@@ -220,15 +225,15 @@ export function LibraryWorkbenchPage() {
 
       {selectedTracks.length > 0 && (
         <SelectionToolbar
-        selectedCount={selectedTracks.length}
-        selectedTracks={selectedTracks}
-        selectedFolders={selectedFolders}
-        onAction={(label) =>
-          toast.success(`已提交「${label}」`, {
-            description: `共 ${selectedTracks.length} 首音乐加入处理队列`,
-          })
-        }
-          onClose={() => setSelectedTrackIds([])}
+          selectedCount={selectedTracks.length}
+          selectedTracks={selectedTracks}
+          selectedFolders={selectedFolders}
+          onAction={(label) =>
+            toast.success(`已提交「${label}」`, {
+              description: `共 ${selectedTracks.length} 首音乐加入处理队列`,
+            })
+          }
+          onClose={() => setTrackSelection({ owner: selectedFolderIds, ids: [] })}
         />
       )}
     </div>

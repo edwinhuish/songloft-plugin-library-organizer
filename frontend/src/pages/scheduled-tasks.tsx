@@ -13,9 +13,8 @@ import {
   Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
-
-import { TaskDialog } from '@/components/task-dialog'
 import { SettingsBadge, SubtaskSettingsDialog } from '@/components/subtask-settings-dialog'
+import { TaskDialog } from '@/components/task-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -33,7 +32,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
-import { cn } from '@/lib/utils'
 import {
   CYCLE_OPTIONS,
   initialTasks,
@@ -43,6 +41,7 @@ import {
   type SubtaskType,
 } from '@/data/mock-data'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
+import { cn } from '@/lib/utils'
 
 const STORAGE_KEY = 'media-library-tasks'
 
@@ -95,9 +94,7 @@ export function ScheduledTasksPage() {
   const submitSettings = (subtaskSettings: SubtaskSettings) => {
     if (!settingsTask) return
     setTasks((prev) =>
-      prev.map((task) =>
-        task.id === settingsTask.id ? { ...task, subtaskSettings } : task,
-      ),
+      prev.map((task) => (task.id === settingsTask.id ? { ...task, subtaskSettings } : task)),
     )
     const customCount = Object.keys(subtaskSettings).length
     toast.success('子任务设置已保存', {
@@ -110,8 +107,7 @@ export function ScheduledTasksPage() {
   }
 
   /** 该任务自定义了设置的子任务数，用于行内徽标 */
-  const settingsCount = (task: ScheduleTask) =>
-    Object.keys(task.subtaskSettings ?? {}).length
+  const settingsCount = (task: ScheduleTask) => Object.keys(task.subtaskSettings ?? {}).length
 
   const submitTask = (value: Omit<ScheduleTask, 'id' | 'lastRun'>) => {
     if (editing) {
@@ -330,7 +326,10 @@ export function ScheduledTasksPage() {
                         {task.enabled ? '暂停任务' : '启用任务'}
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem variant="destructive" onSelect={() => setPendingDelete(task)}>
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onSelect={() => setPendingDelete(task)}
+                      >
                         <Trash2 />
                         删除
                       </DropdownMenuItem>
@@ -364,7 +363,10 @@ export function ScheduledTasksPage() {
       />
 
       {/* 删除确认 */}
-      <Dialog open={Boolean(pendingDelete)} onOpenChange={(open) => !open && setPendingDelete(null)}>
+      <Dialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(open) => !open && setPendingDelete(null)}
+      >
         <DialogContent className="max-w-sm">
           <DialogHeader>
             <DialogTitle className="text-lg">删除定时任务</DialogTitle>

@@ -1,6 +1,5 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { RotateCcw, Settings2 } from 'lucide-react'
-
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -20,7 +19,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { cn } from '@/lib/utils'
 import {
   SUBTASK_SETTINGS,
   subtaskLabel,
@@ -30,6 +28,7 @@ import {
   type SubtaskType,
 } from '@/data/mock-data'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
+import { cn } from '@/lib/utils'
 
 type SubtaskSettingsDialogProps = {
   open: boolean
@@ -51,13 +50,21 @@ export function SubtaskSettingsDialog({
   const subtasks = task?.subtasks ?? []
   const [active, setActive] = useState<SubtaskType | null>(subtasks[0] ?? null)
   const [draft, setDraft] = useState<SubtaskSettings>({})
+  const [renderedKey, setRenderedKey] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (!open) return
-    const valid = initialSubtask && subtasks.includes(initialSubtask)
-    setActive(valid ? initialSubtask : (subtasks[0] ?? null))
-    setDraft(task?.subtaskSettings ?? {})
-  }, [open, task, initialSubtask, subtasks])
+  // 打开上下文变化时，在渲染期重置选中项与草稿（官方推荐的 state 调整模式）
+  const nextKey = open ? `${task?.id ?? ''}:${initialSubtask ?? ''}` : null
+  if (renderedKey !== nextKey) {
+    setRenderedKey(nextKey)
+    if (open) {
+      const valid = initialSubtask && subtasks.includes(initialSubtask)
+      setActive(valid ? initialSubtask : (subtasks[0] ?? null))
+      setDraft(task?.subtaskSettings ?? {})
+    } else {
+      setActive(null)
+      setDraft({})
+    }
+  }
 
   const values = (type: SubtaskType): Record<string, string | number | boolean> => ({
     ...(draft[type] ?? {}),
@@ -118,7 +125,10 @@ export function SubtaskSettingsDialog({
                     {index + 1}
                   </span>
                   <Icon
-                    className={cn('size-4 shrink-0', selected ? 'text-primary' : 'text-muted-foreground')}
+                    className={cn(
+                      'size-4 shrink-0',
+                      selected ? 'text-primary' : 'text-muted-foreground',
+                    )}
                     strokeWidth={1.9}
                   />
                   <span className="flex-1 truncate text-[12.5px] font-medium">
@@ -140,7 +150,9 @@ export function SubtaskSettingsDialog({
                   <div className="min-w-0">
                     <p className="text-[13.5px] font-medium">{subtaskLabel(active)}</p>
                     <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      {draft[active] ? '已自定义，修改后立即生效于本任务' : '使用默认值，可按需调整'}
+                      {draft[active]
+                        ? '已自定义，修改后立即生效于本任务'
+                        : '使用默认值，可按需调整'}
                     </p>
                   </div>
                   <Button
@@ -196,7 +208,9 @@ function SettingRow({
     <div
       className={cn(
         'flex items-start gap-3 rounded-xl bg-surface-lowest px-3 py-2.5 elevation-1',
-        field.kind === 'switch' ? 'items-center' : 'flex-col gap-2 sm:flex-row sm:items-center sm:gap-3',
+        field.kind === 'switch'
+          ? 'items-center'
+          : 'flex-col gap-2 sm:flex-row sm:items-center sm:gap-3',
       )}
     >
       <div className="min-w-0 flex-1">
@@ -256,11 +270,7 @@ function SettingRow({
         )}
 
         {field.kind === 'switch' && (
-          <Switch
-            checked={Boolean(value)}
-            onCheckedChange={onChange}
-            aria-label={field.label}
-          />
+          <Switch checked={Boolean(value)} onCheckedChange={onChange} aria-label={field.label} />
         )}
       </div>
     </div>

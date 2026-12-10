@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { CalendarClock, Check, Disc3, HardDrive, Library, Menu, Moon, Sun } from 'lucide-react'
-
 import { useTheme } from '@/components/theme-provider'
 import { Button } from '@/components/ui/button'
 import {
@@ -82,7 +81,9 @@ export function AppShell({
                         )}
                         strokeWidth={active ? 2.1 : 1.8}
                       />
-                      <span className="text-[13px] font-medium whitespace-nowrap">{item.label}</span>
+                      <span className="text-[13px] font-medium whitespace-nowrap">
+                        {item.label}
+                      </span>
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom">{item.hint}</TooltipContent>
@@ -144,7 +145,8 @@ export function AppShell({
                     onSelect={() => onPageChange(item.key)}
                     className={cn(
                       'gap-3 py-2.5',
-                      active && 'bg-primary-container text-on-primary-container focus:bg-primary-container',
+                      active &&
+                        'bg-primary-container text-on-primary-container focus:bg-primary-container',
                     )}
                   >
                     <item.icon
@@ -185,15 +187,25 @@ export function AppShell({
 
               <DropdownMenuSeparator />
 
-              <DropdownMenuItem onSelect={() => theme !== 'light' && toggleTheme()} className="gap-3">
+              <DropdownMenuItem
+                onSelect={() => theme !== 'light' && toggleTheme()}
+                className="gap-3"
+              >
                 <Sun className="size-4 shrink-0 text-muted-foreground" strokeWidth={2} />
                 <span className="flex-1 text-[13px]">明亮</span>
-                {theme === 'light' && <Check className="size-4 shrink-0 text-primary" strokeWidth={2.4} />}
+                {theme === 'light' && (
+                  <Check className="size-4 shrink-0 text-primary" strokeWidth={2.4} />
+                )}
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => theme !== 'dark' && toggleTheme()} className="gap-3">
+              <DropdownMenuItem
+                onSelect={() => theme !== 'dark' && toggleTheme()}
+                className="gap-3"
+              >
                 <Moon className="size-4 shrink-0 text-muted-foreground" strokeWidth={2} />
                 <span className="flex-1 text-[13px]">暗黑</span>
-                {theme === 'dark' && <Check className="size-4 shrink-0 text-primary" strokeWidth={2.4} />}
+                {theme === 'dark' && (
+                  <Check className="size-4 shrink-0 text-primary" strokeWidth={2.4} />
+                )}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
