@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AudioLines,
   CopyCheck,
@@ -9,6 +9,7 @@ import {
   Languages,
   ListMusic,
   ListTree,
+  MoreHorizontal,
   Replace,
   Scissors,
   Sparkles,
@@ -16,6 +17,12 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import type { FolderNode, Track } from '@/data/mock-data'
@@ -104,22 +111,64 @@ export function SelectionToolbar({
     }
   }, [selectedTracks, selectedFolders, selectedCount])
 
+  /** 一行放不下的操作收进「更多」 */
+  const wrapperRef = useRef<HTMLDivElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
+  const actionsRef = useRef<HTMLDivElement>(null)
+  const [visibleCount, setVisibleCount] = useState(ACTIONS.length)
+
+  const recalc = useCallback(() => {
+    const wrapper = wrapperRef.current
+    const bar = barRef.current
+    const actions = actionsRef.current
+    if (!wrapper || !bar || !actions) return
+
+    const available = wrapper.clientWidth - 24 // 外层左右 px-3
+    // 除操作区以外的固定宽度（统计、分隔线、关闭按钮、内边距）
+    const rest = bar.scrollWidth - actions.offsetWidth
+    // 40px 按钮 + 2px 间距；收起时额外占用一个「更多」按钮
+    const actionsWidth = (n: number) => (n >= ACTIONS.length ? n * 42 - 2 : (n + 1) * 42 - 2)
+
+    let next = ACTIONS.length
+    while (next > 0 && rest + actionsWidth(next) > available) next -= 1
+    if (rest + actionsWidth(0) > available) next = 0
+    setVisibleCount((prev) => (prev === next ? prev : next))
+  }, [])
+
+  useLayoutEffect(() => {
+    recalc()
+    const wrapper = wrapperRef.current
+    const bar = barRef.current
+    if (!wrapper || !bar) return
+    const observer = new ResizeObserver(recalc)
+    observer.observe(wrapper)
+    observer.observe(bar)
+    return () => observer.disconnect()
+    // 选中数量变化会改变统计文案宽度，需重新计算可容纳的按钮数
+  }, [recalc, selectedCount, selectedFolders.length])
+
+  const hiddenActions = ACTIONS.slice(visibleCount)
+
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-4 sm:pb-6 lg:left-[244px]">
+    <div
+      ref={wrapperRef}
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-4 sm:pb-6 lg:left-[244px]"
+    >
       <div
+        ref={barRef}
         className={cn(
-          'pointer-events-auto flex w-full max-w-[min(1080px,100%)] flex-wrap items-center gap-1 rounded-[28px] border border-black/8 bg-white px-2 py-2 shadow-[0_10px_30px_-6px_rgb(0_0_0/0.18),0_2px_8px_-2px_rgb(0_0_0/0.1)]',
+          'pointer-events-auto flex w-fit max-w-full flex-nowrap items-center gap-1 rounded-[28px] border border-black/8 bg-white px-2 py-2 shadow-[0_10px_30px_-6px_rgb(0_0_0/0.18),0_2px_8px_-2px_rgb(0_0_0/0.1)]',
           'animate-in fade-in-0 slide-in-from-bottom-6 duration-300',
         )}
         role="toolbar"
         aria-label="批量操作"
       >
         {/* 已选统计 */}
-        <div className="flex items-center gap-2.5 pr-2 pl-1.5">
+        <div className="flex shrink-0 items-center gap-2.5 pr-2 pl-1.5">
           <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
             <ListMusic className="size-[18px]" />
           </span>
-          <div className="leading-tight">
+          <div className="leading-tight whitespace-nowrap">
             <p className="text-[13px] font-medium text-neutral-900">已选 {selectedCount} 首</p>
             <p className="mt-0.5 text-[11px] text-neutral-500 tabular-nums">
               {selectedTracks.reduce((sum, track) => sum + parseSizeToMb(track.size), 0).toFixed(1)} MB
@@ -128,11 +177,11 @@ export function SelectionToolbar({
           </div>
         </div>
 
-        <span className="mx-0.5 hidden h-8 w-px bg-neutral-200 sm:block" />
+        <span className="mx-0.5 hidden h-8 w-px shrink-0 bg-neutral-200 sm:block" />
 
         {/* 操作按钮：图标 + tooltip */}
-        <div className="flex flex-1 flex-wrap items-center justify-center gap-0.5 sm:justify-start">
-          {ACTIONS.map((action) => (
+        <div ref={actionsRef} className="flex shrink-0 items-center gap-0.5">
+          {ACTIONS.slice(0, visibleCount).map((action) => (
             <ToolbarButton
               key={action.key}
               icon={action.icon}
@@ -142,9 +191,44 @@ export function SelectionToolbar({
               onClick={() => onAction(action.label)}
             />
           ))}
+
+          {hiddenActions.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="更多操作"
+                  className="grid size-10 shrink-0 place-items-center rounded-full text-neutral-700 transition-colors duration-150 outline-none hover:bg-neutral-100 focus-visible:ring-[3px] focus-visible:ring-ring/40 active:bg-neutral-200 data-[state=open]:bg-neutral-100"
+                >
+                  <MoreHorizontal className="size-[19px]" strokeWidth={1.8} />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="center" side="top" className="min-w-56">
+                {hiddenActions.map((action) => {
+                  const reason = disabledReason[action.key]
+                  return (
+                    <DropdownMenuItem
+                      key={action.key}
+                      disabled={reason !== null}
+                      onSelect={() => onAction(action.label)}
+                      className="gap-3 py-2"
+                    >
+                      <action.icon className="size-4 text-neutral-500" strokeWidth={1.8} />
+                      <span className="flex-1 leading-tight">
+                        <span className="block text-[13px] font-medium">{action.label}</span>
+                        <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                          {reason ?? action.hint}
+                        </span>
+                      </span>
+                    </DropdownMenuItem>
+                  )
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
 
-        <span className="mx-0.5 hidden h-8 w-px bg-neutral-200 sm:block" />
+        <span className="mx-0.5 hidden h-8 w-px shrink-0 bg-neutral-200 sm:block" />
 
         <ToolbarButton
           icon={X}
