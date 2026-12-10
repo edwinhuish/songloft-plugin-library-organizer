@@ -10,7 +10,7 @@
 | §2 技术栈说明 | 依赖与版本、什么不存在 |
 | §3 代码架构规范 | 目录、分层、命名、TS、ESLint/Prettier、样式、断点 |
 | §4 关键模块说明 | 10 个核心模块的行为不变量 |
-| §5 开发工作流 | 命令、验证清单、常见任务步骤 |
+| §5 开发工作流 | 命令、提交前门禁、手工验证清单、常见任务步骤 |
 | §6 代码提交规范 | 提交信息、粒度、发布 |
 | §7 常见问题排查 | 现象 → 原因 → 处理 |
 | §8 给 AI 代理的执行约束 | 必须做 / 禁止做 |
@@ -259,7 +259,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - 通过 `unicode-range` 分工：拉丁走 Roboto，CJK 走 Noto Sans SC，浏览器按需下载。
 - `--font-sans` 的回退链为 `system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif`。
 - **禁止**在 `index.html` 重新引入外链字体（`fonts.googleapis.com`、`miaoda.feishu.cn` 等）；离线性是硬性要求。
-- **禁止**直接放入未经子集化的完整字体（Noto Sans SC 全量约 17 MB）。新增字符集需重新子集化，做法见 §5.4「更新字体子集」。
+- **禁止**直接放入未经子集化的完整字体（Noto Sans SC 全量约 17 MB）。新增字符集需重新子集化，做法见 §5.5「更新字体子集」。
 - 仅使用 400 / 500 / 700 三档字重（`font-normal` / `font-medium` / `font-bold`）；可变字体已覆盖 100–900，无需按字重拆文件。
 
 ---
@@ -282,27 +282,41 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 | 完整发布构建 | `npm run build` | 仓库根（清 `dist` → 构建前端 → 构建插件） |
 | 插件清单校验 | `npm run validate` | 仓库根 |
 | 本地插件联调 | `npm run dev` | 仓库根（watch + 上传到本地 Songloft） |
-| **类型检查（改动后必跑）** | `cd frontend && npx tsc -p tsconfig.app.json --noEmit` | `frontend/` |
+| **类型检查（改动后必跑）** | `npm run typecheck` | 仓库根（根 tsconfig + 前端 tsconfig） |
 | **Lint（改动后必跑）** | `npm run lint` | 仓库根（`eslint src frontend/src`） |
 | Lint 自动修复 | `npm run lint:fix` | 仓库根 |
 | 格式化写入 | `npm run format` | 仓库根 |
-| 格式化校验（CI 用） | `npm run format:check` | 仓库根 |
+| 格式化校验 | `npm run format:check` | 仓库根 |
+| **提交前全量门禁** | `npm run verify` | 仓库根（format:check → lint → typecheck） |
 | 单页生产预览 | `cd frontend && npm run preview` | `frontend/` |
 
-> 前端开发服务器端口默认 5173。lint / format 只在仓库根执行，`frontend/` 内无对应脚本。
+> 前端开发服务器端口默认 5173。lint / format / typecheck 只在仓库根执行，`frontend/` 内无对应脚本。
 
-### 5.3 修改后的验证清单（按顺序执行）
+### 5.3 提交前门禁（pre-commit 强制）
 
-1. `cd frontend && npx tsc -p tsconfig.app.json --noEmit` —— **必须零输出**。
-2. `npm run lint` —— **必须 0 error、0 warning**（仓库根执行）。import 排序等可自动修复的问题先用 `npm run lint:fix`。
-3. `npm run format:check` —— 提交前格式化必须通过，不符时跑 `npm run format`。
-4. 打开 `http://localhost:5173`，确认改动页面渲染正常、无控制台 error。
-5. 若涉及布局/响应式，在 **1440×900** 与 **<1024px** 两个宽度各看一次（顶部导航会折叠为汉堡菜单）。
-6. 若涉及深浅色，两种主题各看一次（桌面端 header 分段控件 / 移动端下拉菜单）。
-7. 若涉及 `SelectionToolbar` 的宽度逻辑，额外在窄窗口（约 700px 宽）验证 ⋯ 折叠与展开。
-8. 若改动影响构建产物（`vite.config.ts`、`index.html`、依赖），追加 `npm run build` 确认 `static/` 生成成功。
+仓库启用了 git `core.hooksPath = .githooks`，**每次 `git commit` 都会自动运行 `npm run verify`**，任一步失败即中止提交。三道门禁依次为：
 
-### 5.4 常见任务操作步骤
+| 顺序 | 检查 | 命令 | 失败处理 |
+| --- | --- | --- | --- |
+| 1 | Prettier 格式 | `npm run format:check` | 跑 `npm run format` |
+| 2 | ESLint | `npm run lint` | 跑 `npm run lint:fix`，剩余手改 |
+| 3 | TypeScript | `npm run typecheck` | 修正类型，禁止 `any` / `@ts-ignore` |
+
+- hook 文件为 [.githooks/pre-commit](file:///home/edwin/Code/songloft/songloft-plugin-library-organizer/.githooks/pre-commit)，`prepare` 脚本在 `pnpm install` 时自动配置 `core.hooksPath`。
+- **禁止**用 `git commit --no-verify` 绕过（仅在用户明确要求时例外）。
+- 新克隆仓库若未自动生效，手动执行 `git config core.hooksPath .githooks`。
+- 想提前自检而不触发提交：`npm run verify`。
+
+### 5.4 手工验证清单（按顺序执行）
+
+1. `npm run verify` —— 必须零输出（覆盖格式、lint、类型三项）。
+2. 打开 `http://localhost:5173`，确认改动页面渲染正常、无控制台 error。
+3. 若涉及布局/响应式，在 **1440×900** 与 **<1024px** 两个宽度各看一次（顶部导航会折叠为汉堡菜单）。
+4. 若涉及深浅色，两种主题各看一次（桌面端 header 分段控件 / 移动端下拉菜单）。
+5. 若涉及 `SelectionToolbar` 的宽度逻辑，额外在窄窗口（约 700px 宽）验证 ⋯ 折叠与展开。
+6. 若改动影响构建产物（`vite.config.ts`、`index.html`、依赖），追加 `npm run build` 确认 `static/` 生成成功。
+
+### 5.5 常见任务操作步骤
 
 **新增业务组件**
 
@@ -364,7 +378,8 @@ Conventional Commits，**描述用中文**：
 
 - **每个任务完成（含验证通过）后必须立即提交**，不必等待用户提醒。
 - 一次提交只做一件事；格式化/重排与逻辑改动分开。
-- 提交前必须通过 5.3 的第 1、2、3 项：类型检查、`npm run lint`（0 error 0 warning）、`npm run format:check`。
+- 提交前门禁由 git `pre-commit` hook 自动执行（`npm run verify`：Prettier → ESLint → tsc），**任一失败则提交被拒**。按 §5.3 处理失败项后重新提交。
+- **不得**用 `--no-verify` 跳过 hook，也不得用 `git commit -a` 顺带提交未审阅的改动（会连带已暂存的其他任务内容）。
 - **不得**提交：`dist/`、`static/` 构建产物（除 `.keep`）、`node_modules/`、日志文件；`.uploads/`（用户拖入的临时文件，未被 gitignore）同样不得入库。
 - `plugin.json` 的 `version` / `download_url` / `entryHash` / `zipHash` 由 CI 与构建工具维护，**手工改动前先征询用户**。
 
@@ -384,7 +399,9 @@ Conventional Commits，**描述用中文**：
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| `tsc` 报 `Cannot find name 'HTTPRequest'` / `'HTTPResponse'` | 这两个类型在 SDK 的**模块作用域**，不是全局声明；`tsconfig.json` 的 `types` 与 triple-slash 均无效 | 改为 `import { type HTTPRequest, type HTTPResponse } from '@songloft/plugin-sdk'`，见 §4.9 |
+| `tsc` 报 `Cannot find name 'HTTPRequest'` / `'HTTPResponse'` | 这两个类型在 SDK 的**模块作用域**，不是全局声明；`tsconfig.json` 的 `types` 与 triple-slash 均无效 | 单独写 `import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'`，见 §4.9 |
+| `git commit` 无响应或报 `pre-commit: 运行 … 检查` 后中止 | `pre-commit` hook 的 `verify` 未通过 | 按提示跑 `npm run format` / `lint:fix` / 修类型；本地可先 `npm run verify` 自检 |
+| `git commit` 未触发任何检查 | 新克隆仓库未配置 `core.hooksPath` | 执行 `git config core.hooksPath .githooks`（或 `pnpm install` 触发 `prepare`） |
 | `tsc` 报 `'X' is declared but its value is never read` | `noUnusedLocals` 生效 | 删除未使用的 import/变量，不要加下划线前缀规避 |
 | 报 `... is a type and must be imported using a type-only import` | `verbatimModuleSyntax` | 改为 `import type { X }` |
 | `Cannot find module '@/...'` | 别名只在 `tsconfig.app.json` 与 `vite.config.ts` 中定义 | 确认导入路径以 `@/` 开头且文件存在；不要用 `../../` 穿越到别名外 |
@@ -400,7 +417,7 @@ Conventional Commits，**描述用中文**：
 | 深色模式下局部颜色不跟随 | 使用了硬编码颜色而非令牌 | 替换为 `bg-surface-*` / `text-muted-foreground` / `border-outline-variant` 等 |
 | 批量操作栏换行或撑满整行 | 误加了 `w-full` 或 `flex-wrap` | 保持 `w-fit max-w-full flex-nowrap`，折叠交给 `recalc()` |
 | 窄屏看不到菜单入口 | 汉堡菜单未渲染或被 header 遮挡 | 汉堡为 `lg:hidden`，位于 header 右侧；header 为 `h-14` 固定层，勿调整其层级低于内容 |
-| 中文显示为豆腐块/方框 | 字符不在字体子集内（超出 GB2312） | 按 §5.4「更新字体子集」重新裁剪 `noto-sans-sc-var.woff2`，并确认 `unicode-range` 覆盖该码位 |
+| 中文显示为豆腐块/方框 | 字符不在字体子集内（超出 GB2312） | 按 §5.5「更新字体子集」重新裁剪 `noto-sans-sc-var.woff2`，并确认 `unicode-range` 覆盖该码位 |
 | 字体请求 404 或页面用系统字体 | `index.css` 中 `url('./assets/fonts/...')` 路径错误，或字体文件被删除 | 确认两文件存在于 `frontend/src/assets/fonts/`；路径是相对 `index.css` 的 |
 | 首屏字体加载慢 | `noto-sans-sc-var.woff2` 约 2 MB 且无预加载 | 可加 `<link rel="preload" as="font" type="font/woff2" crossorigin>`；不要删 `unicode-range` 分工 |
 
@@ -411,11 +428,12 @@ Conventional Commits，**描述用中文**：
 **必须做**
 
 - 改代码前先读目标文件；改动限定在任务范围内。
-- 每次代码改动后依次执行类型检查（5.3 第 1 项）与 `npm run lint`（第 2 项），报告结果。
-- **每个任务完成（改动已验证）后立即 `git commit`**，无需用户提醒；粒度与信息格式遵循 §6。
+- 每次代码改动后执行 `npm run verify`（Prettier + ESLint + tsc），报告结果。
+- **每个任务完成（改动已验证）后立即 `git commit`**，无需用户提醒；粒度与信息格式遵循 §6。`pre-commit` hook 会自动复跑 `verify`，不要绕过。
 - UI 相关改动在浏览器中实测（至少桌面 + 窄屏各一次）。
 - 新增依赖前先确认现有依赖能否满足；能复用 `components/ui/` 基元就不要自造。
-- lint 配置与脚本只维护在仓库根；`frontend/package.json` 不承载 lint / format 脚本。
+- lint / format / typecheck 配置与脚本只维护在仓库根；`frontend/package.json` 不承载这些脚本。
+- 提交前用 `git status` 确认暂存区只含本次任务的改动。
 
 **禁止做**
 
@@ -425,6 +443,8 @@ Conventional Commits，**描述用中文**：
 - 不要在 `frontend/` 下新建 `eslint.config.*` / `.prettierrc*` / `.eslintignore`，避免配置分叉。
 - 不要用 `eslint-disable` 注释压制规则来「修好」问题；应调整代码或（确有既有约定时）在根配置里显式放行。
 - 不要手动编辑 `static/`、`dist/`、`node_modules/`。
+- 不要用 `git commit --no-verify` 跳过提交前门禁。
+- 不要删除或重写 `.githooks/` 下的 hook 文件。
 - 不要执行 `git push` / `git reset --hard` / `git rebase` 等写操作，除非用户明确要求；`git commit` 属于任务收尾的必需动作，不受此限。
 - 不要用 `any`、`@ts-ignore`、`@ts-expect-error` 绕过类型错误；应修正类型本身。
 - 不要改 `plugin.json` 的权限列表或哈希字段（`permissions` 影响宿主授权）。
