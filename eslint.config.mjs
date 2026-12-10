@@ -37,6 +37,8 @@ export default tseslint.config(
       'no-unused-vars': 'off',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       '@typescript-eslint/no-explicit-any': 'error',
+      // 类型导入必须独立成句：禁止 import { foo, type Bar } 混写
+      'import/consistent-type-specifier-style': ['error', 'prefer-top-level'],
       'import/order': [
         'warn',
         {
