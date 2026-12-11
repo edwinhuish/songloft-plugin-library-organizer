@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, RotateCcw } from 'lucide-react'
+import { Check, ChevronDown, RotateCcw } from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { ScheduleEditor } from '@/components/schedule-editor'
 import { SubtaskSettingsFields } from '@/components/subtask-settings-dialog'
@@ -70,12 +70,14 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
   const [draft, setDraft] = useState<Draft>(draftFor(task, open))
   const [renderedOpen, setRenderedOpen] = useState(open)
   const [renderedTask, setRenderedTask] = useState(task)
+  const [expanded, setExpanded] = useState<SubtaskType[]>([])
 
   // 打开状态或目标任务变化时，在渲染期重置草稿（官方推荐的 state 调整模式）
   if (renderedOpen !== open || renderedTask !== task) {
     setRenderedOpen(open)
     setRenderedTask(task)
     setDraft(draftFor(task, open))
+    setExpanded([])
   }
 
   const { name, directory, schedule, subtasks, subtaskSettings, error } = draft
@@ -86,6 +88,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
   const setError = (value: string | null) => setDraft((prev) => ({ ...prev, error: value }))
 
   const toggleSubtask = (type: SubtaskType) => {
+    const wasEnabled = subtasks.includes(type)
     setDraft((prev) => {
       if (prev.subtasks.includes(type)) {
         const next = { ...prev.subtaskSettings }
@@ -99,6 +102,17 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
       // 始终按流水线顺序落盘，与界面展示一致
       return { ...prev, subtasks: sortSubtasks([...prev.subtasks, type]), error: null }
     })
+    // 启用即展开（此前已手动展开过也不收起）；停用则收起该卡
+    setExpanded((prev) =>
+      wasEnabled ? prev.filter((item) => item !== type) : [...new Set([...prev, type])],
+    )
+  }
+
+  /** 展开/收起配置面板；允许多个同时展开 */
+  const toggleExpanded = (type: SubtaskType) => {
+    setExpanded((prev) =>
+      prev.includes(type) ? prev.filter((item) => item !== type) : [...prev, type],
+    )
   }
 
   const setSettingValue = (type: SubtaskType, key: string, value: SettingValue) => {
@@ -234,6 +248,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                         const Icon = SUBTASK_ICONS[item.type]
                         const enabled = subtasks.includes(item.type)
                         const settings = subtaskSettings[item.type]
+                        const open = expanded.includes(item.type)
                         return (
                           <div
                             key={item.type}
@@ -261,22 +276,37 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                                 <Check className="size-3" strokeWidth={3} />
                               </button>
 
-                              <Icon
-                                className={cn(
-                                  'size-4 shrink-0',
-                                  enabled ? 'text-primary' : 'text-muted-foreground',
-                                )}
-                                strokeWidth={1.8}
-                              />
-
-                              <span
-                                className={cn(
-                                  'min-w-0 flex-1 truncate text-[12.5px]',
-                                  enabled ? 'text-foreground' : 'text-muted-foreground',
-                                )}
+                              <button
+                                type="button"
+                                aria-expanded={open}
+                                aria-controls={`subtask-panel-${item.type}`}
+                                onClick={() => toggleExpanded(item.type)}
+                                className="flex min-w-0 flex-1 items-center gap-2 text-left"
                               >
-                                {subtaskLabel(item.type)}
-                              </span>
+                                <Icon
+                                  className={cn(
+                                    'size-4 shrink-0',
+                                    enabled ? 'text-primary' : 'text-muted-foreground',
+                                  )}
+                                  strokeWidth={1.8}
+                                />
+
+                                <span
+                                  className={cn(
+                                    'truncate text-[12.5px]',
+                                    enabled ? 'text-foreground' : 'text-muted-foreground',
+                                  )}
+                                >
+                                  {subtaskLabel(item.type)}
+                                </span>
+
+                                {enabled && settings && (
+                                  <span
+                                    className="size-1.5 shrink-0 rounded-full bg-primary"
+                                    aria-label="已自定义"
+                                  />
+                                )}
+                              </button>
 
                               {enabled && (
                                 <Button
@@ -290,24 +320,49 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                                   恢复默认
                                 </Button>
                               )}
+
+                              <button
+                                type="button"
+                                aria-label={
+                                  open
+                                    ? `收起「${subtaskLabel(item.type)}」配置`
+                                    : `展开「${subtaskLabel(item.type)}」配置`
+                                }
+                                onClick={() => toggleExpanded(item.type)}
+                                className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                              >
+                                <ChevronDown
+                                  className={cn(
+                                    'size-4 transition-transform duration-200',
+                                    open && 'rotate-180',
+                                  )}
+                                />
+                              </button>
                             </div>
 
-                            <div
-                              id={`subtask-panel-${item.type}`}
-                              className="border-t border-outline-variant/40 px-3 pt-1 pb-2 pl-[2.75rem]"
-                            >
-                              {/* 未启用时整组字段置为不可编辑：fieldset 会原生禁用内部所有控件 */}
-                              <fieldset
-                                disabled={!enabled}
-                                className={cn('m-0 min-w-0 border-0 p-0', !enabled && 'opacity-55')}
+                            {open && (
+                              <div
+                                id={`subtask-panel-${item.type}`}
+                                className="animate-in border-t border-outline-variant/40 px-3 pt-1 pb-2 pl-[2.75rem] fade-in-0 slide-in-from-top-1"
                               >
-                                <SubtaskSettingsFields
-                                  type={item.type}
-                                  value={settings ?? {}}
-                                  onChange={(key, value) => setSettingValue(item.type, key, value)}
-                                />
-                              </fieldset>
-                            </div>
+                                {/* 未启用时整组字段置为不可编辑：fieldset 会原生禁用内部所有控件 */}
+                                <fieldset
+                                  disabled={!enabled}
+                                  className={cn(
+                                    'm-0 min-w-0 border-0 p-0',
+                                    !enabled && 'opacity-55',
+                                  )}
+                                >
+                                  <SubtaskSettingsFields
+                                    type={item.type}
+                                    value={settings ?? {}}
+                                    onChange={(key, value) =>
+                                      setSettingValue(item.type, key, value)
+                                    }
+                                  />
+                                </fieldset>
+                              </div>
+                            )}
                           </div>
                         )
                       })}
@@ -318,7 +373,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
             </div>
 
             <p className="px-1 text-[11px] text-muted-foreground">
-              点亮需要执行的子任务即可；点击已启用的卡片可展开配置，同一环节内的先后由流水线固定。
+              点亮需要执行的子任务即可；点击卡片可展开或收起配置，可同时展开多个。同一环节内的先后由流水线固定。
             </p>
           </div>
 
