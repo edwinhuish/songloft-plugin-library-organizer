@@ -9,7 +9,7 @@
 | §1 项目核心概述 | 项目是什么、边界在哪 |
 | §2 技术栈说明 | 依赖与版本、什么不存在 |
 | §3 代码架构规范 | 目录、分层、命名、TS、ESLint/Prettier、样式、断点 |
-| §4 关键模块说明 | 10 个核心模块的行为不变量 |
+| §4 关键模块说明 | 11 个核心模块的行为不变量 |
 | §5 开发工作流 | 命令、提交前门禁、手工验证清单、常见任务步骤 |
 | §6 代码提交规范 | 提交信息、粒度、发布 |
 | §7 常见问题排查 | 现象 → 原因 → 处理 |
@@ -214,18 +214,18 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - 任务状态持久化到 `localStorage['media-library-tasks']`，`loadTasks()` 解析失败或空数组时回退 `initialTasks`。
 - 删除操作为二次确认 `Dialog`，编辑/新建共用 `TaskDialog`。
 - 周期选项来自 `CYCLE_OPTIONS`，子任务来自 `SUBTASK_CATALOG`，图标映射在 `lib/subtask-icons.ts`（`SUBTASK_ICONS`）。
-- **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。入口三处——行内「更多操作」菜单项、子任务 chip 点击（直达对应子任务）、任务名旁 `SettingsBadge` 自定义计数徽标。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（select/text/number/switch），新增设置项只改 schema，不改对话框。
+- **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。入口三处——行内「更多操作」菜单项、子任务 chip 点击（直达对应子任务）、任务名旁 `SettingsBadge` 自定义计数徽标。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `number` / `switch` / `multiselect`），新增设置项只改 schema，不改对话框。
 - 页面容器 `max-w-[1280px]` 居中。
 
 ### 4.6 `data/mock-data.ts`
 
 全部 mock 的唯一来源，导出：
 
-- 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskMeta`、`SettingField`、`SubtaskSettings`、`ScheduleTask`
+- 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskMeta`、`SettingValue`、`SettingField`、`SubtaskSettings`、`ScheduleTask`
 - 数据：`LIBRARY_ROOT`、`folderTree`、`tracks`、`SUBTASK_CATALOG`、`SUBTASK_SETTINGS`、`CYCLE_OPTIONS`、`initialTasks`
 - 工具：`subtaskLabel(type)`
 
-`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。`ScheduleTask.subtaskSettings` 按子任务 type 分组存字段值，键必须与 `SUBTASK_SETTINGS` 的 `key` 一致。
+`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。`ScheduleTask.subtaskSettings` 按子任务 type 分组存字段值，键必须与 `SUBTASK_SETTINGS` 的 `key` 一致；值类型统一为 `SettingValue = string | number | boolean | string[]`（`multiselect` 用 `string[]`）。
 
 ### 4.7 `lib/library.ts`
 
@@ -261,6 +261,18 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - **禁止**在 `index.html` 重新引入外链字体（`fonts.googleapis.com`、`miaoda.feishu.cn` 等）；离线性是硬性要求。
 - **禁止**直接放入未经子集化的完整字体（Noto Sans SC 全量约 17 MB）。新增字符集需重新子集化，做法见 §5.5「更新字体子集」。
 - 仅使用 400 / 500 / 700 三档字重（`font-normal` / `font-medium` / `font-bold`）；可变字体已覆盖 100–900，无需按字重拆文件。
+
+### 4.11 `components/ui/multi-select.tsx`（多选下拉基元）
+
+子任务设置里「数据源」「修改范围」使用的自建多选控件，改动时保持以下不变量：
+
+1. **不能换成 Radix `Select` 或 `DropdownMenuItem`**：两者选中后都会自动关闭菜单，与产品要求的「点其它项不收起」冲突。实现为 `DropdownMenu` + 原生 `<button role="menuitemcheckbox">`，在 `onClick` 里 `preventDefault()` + `stopPropagation()` 阻止 Radix 的关闭行为。
+2. 顶部固定「全选」行（`allLabel`，默认 `全选`）：全选 → `[...options]`，已全选时再点 → `[]`。
+3. 勾选标记为左侧 4px 圆角方块 + `Check` 图标（选中态 `bg-primary`），不要改成高亮背景。
+4. `onChange` 输出**按 `options` 顺序**排列（`options.filter(...)`），保证触发按钮摘要与持久化值稳定。
+5. 触发按钮摘要：全选 → `allLabel`；空 → `placeholder`（默认「未选择」）；否则 `已选 N 项`。页脚显示 `已选择全部` 或 `已选 N / M 项`。
+6. 通过 `aria-label` 传入字段名（如 `field.label`），否则同类下拉在屏幕阅读器里同名无法区分。
+7. `MultiSelect` 只是 UI 基元，**不含**默认值逻辑；「未配置时默认全选」由调用方（`SettingRow` 的 `multiValue`）负责。
 
 ---
 
@@ -344,6 +356,14 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 1. 只改 `data/mock-data.ts` 的类型与数据，保持 `id` 唯一、`Track.folderId` 指向已存在的叶子 `FolderNode.id`。
 2. 若字段参与统计（如 `size`、`garbled`），检查 `library-workbench.tsx` 与 `selection-toolbar.tsx` 中的派生逻辑。
 
+**新增子任务设置项**
+
+1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `text` / `number` / `switch` / `multiselect`），**不要**改 `SubtaskSettingsDialog`。
+2. `options` 只写显示文案；`key` 用 camelCase，与 `ScheduleTask.subtaskSettings` 里的字段名一致。
+3. 多选默认「全选」由 `SettingRow` 的 `multiValue` 回退处理，无需在数据里预填。
+4. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
+5. `npm run verify`，再在浏览器打开该子任务设置面板确认渲染。
+
 **更新字体子集（新增大量生僻字/新字符时）**
 
 1. 收集项目实际用到的字符集（含 GB2312 全量表），导出为 UTF-8 文本文件。
@@ -416,6 +436,7 @@ Conventional Commits，**描述用中文**：
 | 定时任务刷新后丢失/异常 | `localStorage['media-library-tasks']` 内容非法 | `loadTasks()` 会回退 `initialTasks`；排查时清空该 key 即可复位 |
 | 深色模式下局部颜色不跟随 | 使用了硬编码颜色而非令牌 | 替换为 `bg-surface-*` / `text-muted-foreground` / `border-outline-variant` 等 |
 | 批量操作栏换行或撑满整行 | 误加了 `w-full` 或 `flex-wrap` | 保持 `w-fit max-w-full flex-nowrap`，折叠交给 `recalc()` |
+| 多选下拉点一下就收起 | 用了 Radix `Select` / `DropdownMenuItem`，选中即关闭 | 保持 `DropdownMenu` + 原生 `<button>` + `preventDefault`/`stopPropagation`，见 §4.11 |
 | 窄屏看不到菜单入口 | 汉堡菜单未渲染或被 header 遮挡 | 汉堡为 `lg:hidden`，位于 header 右侧；header 为 `h-14` 固定层，勿调整其层级低于内容 |
 | 中文显示为豆腐块/方框 | 字符不在字体子集内（超出 GB2312） | 按 §5.5「更新字体子集」重新裁剪 `noto-sans-sc-var.woff2`，并确认 `unicode-range` 覆盖该码位 |
 | 字体请求 404 或页面用系统字体 | `index.css` 中 `url('./assets/fonts/...')` 路径错误，或字体文件被删除 | 确认两文件存在于 `frontend/src/assets/fonts/`；路径是相对 `index.css` 的 |
