@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { TaskDialog } from '@/components/task-dialog'
-import { TaskRunLogDrawer } from '@/components/task-run-log-drawer'
+import { TaskRunLogDialog } from '@/components/task-run-log-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -77,7 +77,7 @@ export function ScheduledTasksPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<ScheduleTask | null>(null)
   const [pendingDelete, setPendingDelete] = useState<ScheduleTask | null>(null)
-  /** 运行日志抽屉当前展示的任务；为 null 表示抽屉关闭 */
+  /** 运行日志弹窗当前展示的任务；为 null 表示弹窗关闭 */
   const [logTask, setLogTask] = useState<ScheduleTask | null>(null)
 
   useEffect(() => {
@@ -351,7 +351,7 @@ export function ScheduledTasksPage() {
         </p>
       </div>
 
-      <TaskRunLogDrawer task={logTask} onOpenChange={(open) => !open && setLogTask(null)} />
+      <TaskRunLogDialog task={logTask} onOpenChange={(open) => !open && setLogTask(null)} />
 
       <TaskDialog
         open={dialogOpen}

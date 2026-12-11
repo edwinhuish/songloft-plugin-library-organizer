@@ -241,11 +241,15 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
   - 两个图标按钮复用文件底部同文件的 `IconAction`：`size-9` 圆形 + `Tooltip side="top"`，class 与「更多操作」一致（`hover:bg-accent` + `focus-visible:ring-[3px]`），**新增行内操作一律走它**，不要单独写按钮。
   - 「更多操作」`DropdownMenu` 里的「立即执行」「运行日志」与行内按钮调用**同一个** `runTask` / `setLogTask`，两处入口必须同时存在，不要二选一。
   - `runTask` 是纯前端演示：只把该任务的 `lastRun` 改成「刚刚 手动执行」并 `toast.success`，不产生新的日志记录（日志来自 mock 的 `taskRunLogs`）。
-- **运行日志用右侧抽屉，不新建弹窗**：`TaskRunLogDrawer`（`components/task-run-log-drawer.tsx`）基于 `components/ui/sheet.tsx`，后者只是 Radix `DialogPrimitive` 加一层 `fixed inset-y-0 right-0 max-w-[440px]`，**没有引入新依赖**，焦点锁定 / Esc / 遮罩全部沿用 Radix 语义。抽屉受控于 `logTask: ScheduleTask | null`（`null` 即关闭），不要用 `open + task` 双状态。
-  - 内容四段：头部（标题 + 任务名）→ 概要（状态 / 开始 / 耗时三列）→ 时间线（`ol`，每条左侧绝对定位的级别图标 + `left-[6.5px]` 的竖线 `span`）→ 空态（无日志时「暂无运行记录」）。
-  - 时间线竖线**必须在 `li` 内单独绝对定位**（`top-4 bottom-0`，最后一条不发散用 `index < length - 1` 条件渲染），图标带 `bg-surface-lowest` 才不会把线截成虚线；`last:hidden` 对唯一子元素的 `span` 无效。
+- **运行日志是居中弹窗**：`TaskRunLogDialog`（`components/task-run-log-dialog.tsx`）用 `components/ui/dialog.tsx` 的 `DialogContent`，`h-[min(86vh,720px)] max-w-[920px]` + `flex flex-col overflow-hidden p-0`（无 `pageScroll`，滚动交给内部列表）。受控于 `logTask: ScheduleTask | null`（`null` 即关闭），不要用 `open + task` 双状态。**旧的右侧抽屉（`sheet.tsx` / `task-run-log-drawer.tsx`）已删除，不要重新引入**。
+  - 布局：`DialogHeader`（标题 + 任务名，`shrink-0`）→ `flex min-h-0 flex-1` 的左右两栏。左栏是**批次列表**（`aside`，桌面 `w-[232px]` 纵向可滚，`sm` 以下退化为横向滚动的条带），右栏是当前批次的详情。
+  - 右栏自上而下三段：批次概要（状态 + 起止时间 + 耗时 + 条数）→ 工具条（搜索框 + 四个级别筛选 chip，各带计数）→ 日志时间线（`ol`，`min-h-0 flex-1 overflow-y-auto`）。
+  - **数据模型是一个任务对应多批次**：`taskRunLogs: Record<string, TaskRunLog[]>`，每个 `TaskRunLog` 有 `id` / `startedAt` / `finishedAt?` / `duration` / `status` / `entries`，数组按开始时间倒序，第一项即最新批次。**不要**退回「一个任务只有一份日志」的写法。
+  - 筛选是**多选级别**（`levels: RunLogLevel[]`，空数组 = 全部）+ 关键字搜索（同时匹配 `message`、`time`、`subtaskLabel(subtask)`），两者是 AND 关系。`runTask` 手动执行不会写入新批次，日志仍全部来自 mock。
+  - 换任务时用**渲染期状态调整**（`renderedTaskId` 对比）重置 `selectedRunId` 到最新批次并清空 `query` / `levels`，不要写 `useEffect` + `setState`（会被 `react-hooks/set-state-in-effect` 拦下）。
+  - 时间线竖线**必须在 `li` 内单独绝对定位**（`top-4 bottom-0`，最后一条用 `index < visible.length - 1` 条件渲染），图标带 `bg-surface-lowest` 才不会把线截成虚线；`last:hidden` 对唯一子元素的 `span` 无效。**竖线长度要跟着可见条目算，不能用 `entries.length`**，否则筛选后最后一条会拖出尾巴。
   - 日志级别用**形状 + 颜色双通道**：`info` = `CircleDot`、`success` = `CircleCheck`、`warn` = `TriangleAlert`、`error` = `CircleAlert`，各自带 `aria-label`（信息/成功/警告/错误），不要只靠 `text-*` 配色区分。
-  - 数据源是 `taskRunLogs[task.id]`（`data/mock-data.ts`），未命中的任务显示空态；`entries[].subtask` 若是合法 `SubtaskType` 就渲染 `subtaskLabel(...)`。
+  - 空态有两种：任务没有任何批次 → 「暂无运行记录」引导页；有批次但被筛没 → 「没有匹配的日志」+「清空筛选」按钮。两者不能合并。
 - **TaskDialog 是四个同级小节**：`任务名称` → `执行目录` → `执行周期` → `子任务`。
   - **子任务区是一列可折叠卡片，没有环节标题与描述**：按 `subtaskOrder` 渲染，每张卡头部一行（拖拽手柄 → 勾选框 → 序号 → 图标 → 名称 → 已自定义圆点 → 折叠/展开图标），展开后在下方追加参数面板与页脚。三段标题区（环节名 + 说明 + `已启用 n/m`）已按产品要求删除，**不要**恢复任何分组标题、小节说明或空占位容器。
   - **7 张卡按全量位次排列，序号始终显示且连续**：渲染与顺序都来自 `subtaskOrder`（`SUBTASK_CATALOG` 只提供图标的查表依据），序号 = 位次下标 + 1，**未启用项也显示序号**（灰色 `text-muted-foreground/50`），保证「索引分配不跳过未启用项」。
@@ -271,6 +275,8 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - 工具：`subtaskLabel(type)`、`normalizeSubtasks(types)`、`normalizeSubtaskOrder(order)`、`executionOrder(order, enabled)`、`canMoveSubtask(order, enabled, type, offset)`、`moveSubtask(order, enabled, type, offset)`、`reorderSubtaskOrder(order, from, to)`
 
 `SUBTASK_CATALOG` 的数组顺序仅是**新建任务时的默认顺序**。任务的位次由 `ScheduleTask.subtaskOrder` 决定（恒为 7 项、连续无空缺，含未启用项），实际执行顺序是它的已启用子集，即 `executionOrder(subtaskOrder, subtasks)`；`ScheduleTask.subtasks` 只存启用集合，落库前的顺序恒与位次一致。`normalizeSubtaskOrder()` 补齐缺失项（不重排已有顺序）。`reorderSubtaskOrder(order, from, to)` 是拖拽排序的唯一入口：取出 `from` 位次插入 `to` 位次、其余项顺延，越界或同位原样返回。`canMoveSubtask()` / `moveSubtask()` 是列表页设置弹窗上下按钮用的一对（中间未启用项可跨越，未启用项自身恒返回 `false`），任务弹窗已改用拖拽、不再调用它们。`normalizeSubtasks()` 只去重并剔除未知类型，**不重排**。`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。`ScheduleTask.subtaskSettings` 按子任务 type 分组存字段值，键必须与 `SUBTASK_SETTINGS` 的 `key` 一致；值类型统一为 `SettingValue = string | number | boolean | string[]`（`multiselect` 用 `string[]`）。`ScheduleTask.subtaskFlags` 存每个子任务的运行开关 `SubtaskRunFlags = { stopOnError: boolean; demo: boolean }`，与 `subtaskSettings` **分开存放**（它们不是 schema 字段），未配置的子任务按全 `false` 处理。`ScheduleSpec` 是判别联合（`kind` 为 `interval` / `daily` / `weekly` / `monthly` / `once`），只存结构化参数，不存文案。
+
+`taskRunLogs: Record<string, TaskRunLog[]>` 是**任务 id → 运行批次数组**，每个 `TaskRunLog` 代表一次运行（`id` / `startedAt` / `finishedAt?` / `duration` / `status` / `entries`），数组按开始时间倒序、首项是最新批次。`entries[].subtask` 缺省表示调度层记录的（如「任务执行完成」「任务执行失败」），有值时必须是合法 `SubtaskType`，展示时统一走 `subtaskLabel(...)`。
 
 ### 4.7 `lib/library.ts`
 
