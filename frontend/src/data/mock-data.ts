@@ -412,7 +412,7 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
     type: 'organize',
     stage: 'organize',
     label: '文件整理',
-    description: '按「歌手/专辑/音轨」规则重命名并归类',
+    description: '按选定的目录层级归类，并可清理重复的劣版文件',
   },
   {
     type: 'copy',
@@ -441,26 +441,70 @@ export type SettingField =
       key: string
       label: string
       hint?: string
+      /** 分组标题；相邻同组字段共用一个小节标题（如「音乐洗版」） */
+      group?: string
       options: string[]
       /** 选项的补充说明，按 option 文案索引；仅用于下拉列表展示，不参与取值 */
       optionHints?: Record<string, string>
+      /** 未配置时选中的选项，缺省取 options[0] */
+      defaultValue?: string
     }
-  | { kind: 'text'; key: string; label: string; hint?: string; placeholder?: string }
+  | {
+      kind: 'text'
+      key: string
+      label: string
+      hint?: string
+      group?: string
+      placeholder?: string
+    }
   /** 目录路径输入：带已知目录补全下拉 */
-  | { kind: 'directory'; key: string; label: string; hint?: string; placeholder?: string }
+  | {
+      kind: 'directory'
+      key: string
+      label: string
+      hint?: string
+      group?: string
+      placeholder?: string
+    }
   | {
       kind: 'number'
       key: string
       label: string
       hint?: string
+      group?: string
       min?: number
       max?: number
       suffix?: string
     }
   /** 开关：未配置时取 defaultValue（缺省 false） */
-  | { kind: 'switch'; key: string; label: string; hint?: string; defaultValue?: boolean }
-  /** 多选下拉：含「全选」项，未配置时默认全选 */
-  | { kind: 'multiselect'; key: string; label: string; hint?: string; options: string[] }
+  | {
+      kind: 'switch'
+      key: string
+      label: string
+      hint?: string
+      group?: string
+      defaultValue?: boolean
+    }
+  /** 多选下拉：含「全选」项，未配置时默认全选（可用 defaultValue 覆盖） */
+  | {
+      kind: 'multiselect'
+      key: string
+      label: string
+      hint?: string
+      group?: string
+      options: string[]
+      defaultValue?: string[]
+    }
+  /** 目录层级：可增删的多行下拉，每行从 options 里选一项元数据，值按行序存放 */
+  | {
+      kind: 'levels'
+      key: string
+      label: string
+      hint?: string
+      group?: string
+      options: string[]
+      defaultValue?: string[]
+    }
 
 export type SubtaskSettingsMeta = SubtaskMeta & {
   /** 该子任务的设置项描述（空数组表示无可配置项） */
@@ -580,9 +624,89 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
     { kind: 'switch', key: 'includeTags', label: '包含内嵌标签', hint: '文件名始终参与转换' },
   ],
   organize: [
-    { kind: 'text', key: 'template', label: '目录模板', placeholder: '{artist}/{album}/{track}' },
-    { kind: 'number', key: 'trackPad', label: '音轨序号位数', min: 1, max: 4, suffix: '位' },
+    {
+      kind: 'directory',
+      key: 'rootDir',
+      label: '根目录',
+      hint: '整理后的文件会落到该目录下',
+      placeholder: '/volume1/媒体库/音乐',
+    },
+    {
+      kind: 'levels',
+      key: 'levels',
+      label: '目录层级',
+      hint: '自上而下代表目录嵌套顺序，可增删',
+      options: ['专辑艺术家', '专辑', '艺术家', '年份', '格式', '音轨号', '标题'],
+      defaultValue: ['专辑艺术家', '专辑'],
+    },
     { kind: 'switch', key: 'dryRun', label: '演练模式', hint: '只生成移动计划，不实际改动' },
+    {
+      kind: 'multiselect',
+      key: 'formatPriority',
+      label: '格式优先级',
+      hint: '勾选参与洗版的格式，需优先保留的排在前面',
+      group: '音乐洗版',
+      options: [
+        'FLAC',
+        'WAV',
+        'AIFF',
+        'AIF',
+        'APE',
+        'M4A',
+        'AAC',
+        'MP3',
+        'OGG',
+        'OPUS',
+        'TTA',
+        'WMV',
+        'DTS',
+        'WMA',
+        'DSF',
+        'DFF',
+      ],
+      defaultValue: ['FLAC', 'WAV', 'AIFF', 'AIF', 'APE', 'M4A', 'AAC', 'MP3', 'OGG', 'OPUS'],
+    },
+    {
+      kind: 'select',
+      key: 'sizeRule',
+      label: '文件大小规则',
+      group: '音乐洗版',
+      options: ['删除较大文件', '删除较小文件', '不判断'],
+      defaultValue: '删除较小文件',
+    },
+    {
+      kind: 'select',
+      key: 'bitrateRule',
+      label: '比特率规则',
+      group: '音乐洗版',
+      options: ['删除较大比特率', '删除较小比特率', '不判断'],
+      defaultValue: '删除较小比特率',
+    },
+    {
+      kind: 'select',
+      key: 'sampleRule',
+      label: '采样率/位深规则',
+      group: '音乐洗版',
+      options: ['删除较大采样率', '删除较小采样率', '不判断'],
+      defaultValue: '不判断',
+    },
+    {
+      kind: 'select',
+      key: 'nameRule',
+      label: '文件名规则',
+      group: '音乐洗版',
+      options: ['删除含有后缀名', '删除不含后缀名', '不判断'],
+      defaultValue: '不判断',
+    },
+    {
+      kind: 'select',
+      key: 'deleteStrategy',
+      label: '删除策略',
+      hint: '被判定为劣版的重复文件如何处置',
+      group: '音乐洗版',
+      options: ['删除', '移动'],
+      defaultValue: '删除',
+    },
   ],
 }
 
@@ -631,7 +755,17 @@ export const initialTasks: ScheduleTask[] = [
         skipMatched: true,
         sameDirAsAlbum: true,
       },
-      organize: { template: '{artist}/{album}/{track}', trackPad: 2, dryRun: false },
+      organize: {
+        rootDir: '/volume1/媒体库/音乐',
+        levels: ['专辑艺术家', '专辑'],
+        dryRun: false,
+        formatPriority: ['FLAC', 'WAV', 'AIFF', 'APE', 'M4A', 'MP3', 'OGG'],
+        sizeRule: '删除较小文件',
+        bitrateRule: '删除较小比特率',
+        sampleRule: '不判断',
+        nameRule: '不判断',
+        deleteStrategy: '删除',
+      },
     },
     lastRun: '今天 02:00 成功',
   },

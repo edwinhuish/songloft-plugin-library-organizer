@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RotateCcw, Settings2 } from 'lucide-react'
+import { Plus, RotateCcw, Settings2, X } from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { Button } from '@/components/ui/button'
 import {
@@ -204,16 +204,83 @@ export function SubtaskSettingsFields({
   value: Record<string, SettingValue>
   onChange: (key: string, value: SettingValue) => void
 }) {
+  const fields = SUBTASK_SETTINGS[type]
   return (
     <div className="divide-y divide-outline-variant/40">
-      {SUBTASK_SETTINGS[type].map((field) => (
-        <SettingRow
-          key={field.key}
-          field={field}
-          value={value[field.key]}
-          onChange={(next) => onChange(field.key, next)}
-        />
+      {fields.map((field, index) => (
+        <div key={field.key}>
+          {/* 开新分组时插一行小节标题，把「音乐洗版」这类成组设置收在一起 */}
+          {field.group && field.group !== fields[index - 1]?.group && (
+            <p className="pt-3 pb-1 text-[11px] font-medium text-foreground/70">{field.group}</p>
+          )}
+          <SettingRow
+            field={field}
+            value={value[field.key]}
+            onChange={(next) => onChange(field.key, next)}
+          />
+        </div>
       ))}
+    </div>
+  )
+}
+
+/** 目录层级：每行一个下拉，选择该层目录使用的元数据；可增删、可重复 */
+function LevelsInput({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  options: string[]
+  value: string[]
+  onChange: (value: string[]) => void
+  ariaLabel: string
+}) {
+  const levels = value
+  const update = (index: number, next: string) =>
+    onChange(levels.map((item, i) => (i === index ? next : item)))
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      {levels.map((level, index) => (
+        <div key={`${index}-${level}`} className="flex items-center gap-1.5">
+          <span className="w-4 shrink-0 text-center text-[11px] text-muted-foreground tabular-nums">
+            {index + 1}
+          </span>
+          <Select value={level} onValueChange={(next) => update(index, next)}>
+            <SelectTrigger
+              className="h-9 flex-1 text-[12.5px]"
+              aria-label={`${ariaLabel}第 ${index + 1} 层`}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="min-w-[var(--radix-select-trigger-width)]">
+              {options.map((option) => (
+                <SelectItem key={option} value={option}>
+                  <span className="text-[13px] leading-5">{option}</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <button
+            type="button"
+            aria-label={`删除第 ${index + 1} 层`}
+            onClick={() => onChange(levels.filter((_, i) => i !== index))}
+            className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      ))}
+
+      <button
+        type="button"
+        onClick={() => onChange([...levels, options[0]])}
+        className="mt-0.5 inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] text-primary transition-colors hover:bg-accent"
+      >
+        <Plus className="size-3.5" />
+        添加目录层级
+      </button>
     </div>
   )
 }
@@ -227,9 +294,16 @@ function SettingRow({
   value: SettingValue | undefined
   onChange: (value: SettingValue) => void
 }) {
-  // 多选未配置时默认全选
+  // 多选未配置时取 schema 的 defaultValue，缺省全选
   const multiValue =
-    field.kind === 'multiselect' ? (Array.isArray(value) ? value : field.options) : []
+    field.kind === 'multiselect'
+      ? Array.isArray(value)
+        ? value
+        : (field.defaultValue ?? field.options)
+      : []
+  // 目录层级未配置时取 schema 的 defaultValue（缺省空）
+  const levelValue =
+    field.kind === 'levels' ? (Array.isArray(value) ? value : (field.defaultValue ?? [])) : []
 
   const label = (
     <div className="min-w-0">
@@ -258,7 +332,7 @@ function SettingRow({
     <>
       {field.kind === 'select' && (
         <Select
-          value={typeof value === 'string' ? value : field.options[0]}
+          value={typeof value === 'string' ? value : (field.defaultValue ?? field.options[0])}
           onValueChange={onChange}
         >
           <SelectTrigger className="h-9 text-[12.5px]">
@@ -285,6 +359,15 @@ function SettingRow({
           value={multiValue}
           onChange={onChange}
           aria-label={field.label}
+        />
+      )}
+
+      {field.kind === 'levels' && (
+        <LevelsInput
+          options={field.options}
+          value={levelValue}
+          onChange={onChange}
+          ariaLabel={field.label}
         />
       )}
 
@@ -329,8 +412,8 @@ function SettingRow({
     </>
   )
 
-  // 多选与目录：控件整行占满，上下堆叠
-  if (field.kind === 'multiselect' || field.kind === 'directory') {
+  // 多选、目录与目录层级：控件整行占满，上下堆叠
+  if (field.kind === 'multiselect' || field.kind === 'directory' || field.kind === 'levels') {
     return (
       <div className="flex flex-col gap-2 py-3">
         {label}
