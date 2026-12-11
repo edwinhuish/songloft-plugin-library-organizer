@@ -9,7 +9,7 @@
 | §1 项目核心概述 | 项目是什么、边界在哪 |
 | §2 技术栈说明 | 依赖与版本、什么不存在 |
 | §3 代码架构规范 | 目录、分层、命名、TS、ESLint/Prettier、样式、断点 |
-| §4 关键模块说明 | 11 个核心模块的行为不变量 |
+| §4 关键模块说明 | 13 个核心模块的行为不变量 |
 | §5 开发工作流 | 命令、提交前门禁、手工验证清单、常见任务步骤 |
 | §6 代码提交规范 | 提交信息、粒度、发布 |
 | §7 常见问题排查 | 现象 → 原因 → 处理 |
@@ -114,7 +114,7 @@
 | 组件 | PascalCase，具名导出 | `export function SelectionToolbar()` |
 | Hook / 工具 | camelCase | `useTheme`、`tracksUnderFolders` |
 | 类型 | PascalCase；联合类型可用 `type` | `type Track`、`type AudioFormat` |
-| 常量表 | SCREAMING_SNAKE_CASE | `NAV_ITEMS`、`ACTIONS`、`CYCLE_OPTIONS` |
+| 常量表 | SCREAMING_SNAKE_CASE | `NAV_ITEMS`、`ACTIONS`、`SUBTASK_CATALOG` |
 | 页面文件 | `<page>-<role>.tsx` | `library-workbench.tsx` |
 
 - **默认具名导出**；仅 `App.tsx` 使用 `export default`。
@@ -211,9 +211,9 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 ### 4.5 `pages/scheduled-tasks.tsx`（定时任务）
 
-- 任务状态持久化到 `localStorage['media-library-tasks']`，`loadTasks()` 解析失败或空数组时回退 `initialTasks`。
+- 任务状态持久化到 `localStorage['media-library-tasks']`，`loadTasks()` 解析失败或空数组时回退 `initialTasks`；旧数据缺 `schedule` 时补默认「每天 02:00」。
 - 删除操作为二次确认 `Dialog`，编辑/新建共用 `TaskDialog`。
-- 周期选项来自 `CYCLE_OPTIONS`，子任务来自 `SUBTASK_CATALOG`，图标映射在 `lib/subtask-icons.ts`（`SUBTASK_ICONS`）。
+- 周期配置为结构化对象 `ScheduleTask.schedule`（`ScheduleSpec`），**不再存文案字符串**；列表展示的周期摘要与 cron 均由 `lib/schedule.ts` 派生。子任务来自 `SUBTASK_CATALOG`，图标映射在 `lib/subtask-icons.ts`（`SUBTASK_ICONS`）。
 - **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。列表页入口两处——行内「更多操作 → 子任务设置」菜单项、子任务 chip 点击（直达对应子任务）；任务名旁 `SettingsBadge` 只是**纯展示**的自定义计数徽标，不可点击。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `number` / `switch` / `multiselect`），新增设置项只改 schema，不改对话框。
 - **新建/编辑即配置**：`TaskDialog` 的草稿包含 `subtaskSettings`，子任务行内有齿轮按钮可直接打开 `SubtaskSettingsDialog`，改的是草稿而非已保存任务（传入的是由草稿拼出的 `draftTask` 快照），随「创建任务」/「保存修改」一并提交。移除子任务时同步删除其设置；因此新建任务无需先保存再回列表配置。
 - 页面容器 `max-w-[1280px]` 居中。
@@ -222,11 +222,11 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 全部 mock 的唯一来源，导出：
 
-- 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskMeta`、`SettingValue`、`SettingField`、`SubtaskSettings`、`ScheduleTask`
-- 数据：`LIBRARY_ROOT`、`folderTree`、`tracks`、`SUBTASK_CATALOG`、`SUBTASK_SETTINGS`、`CYCLE_OPTIONS`、`initialTasks`
+- 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskMeta`、`SettingValue`、`SettingField`、`SubtaskSettings`、`IntervalUnit`、`ScheduleSpec`、`ScheduleTask`
+- 数据：`LIBRARY_ROOT`、`folderTree`、`tracks`、`SUBTASK_CATALOG`、`SUBTASK_SETTINGS`、`initialTasks`
 - 工具：`subtaskLabel(type)`
 
-`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。`ScheduleTask.subtaskSettings` 按子任务 type 分组存字段值，键必须与 `SUBTASK_SETTINGS` 的 `key` 一致；值类型统一为 `SettingValue = string | number | boolean | string[]`（`multiselect` 用 `string[]`）。
+`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。`ScheduleTask.subtaskSettings` 按子任务 type 分组存字段值，键必须与 `SUBTASK_SETTINGS` 的 `key` 一致；值类型统一为 `SettingValue = string | number | boolean | string[]`（`multiselect` 用 `string[]`）。`ScheduleSpec` 是判别联合（`kind` 为 `interval` / `daily` / `weekly` / `monthly` / `once`），只存结构化参数，不存文案。
 
 ### 4.7 `lib/library.ts`
 
@@ -274,6 +274,34 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 5. 触发按钮摘要：全选 → `allLabel`；空 → `placeholder`（默认「未选择」）；否则 `已选 N 项`。页脚显示 `已选择全部` 或 `已选 N / M 项`。
 6. 通过 `aria-label` 传入字段名（如 `field.label`），否则同类下拉在屏幕阅读器里同名无法区分。
 7. `MultiSelect` 只是 UI 基元，**不含**默认值逻辑；「未配置时默认全选」由调用方（`SettingRow` 的 `multiValue`）负责。
+
+### 4.12 `lib/schedule.ts`（执行周期纯函数）
+
+定时任务周期的唯一计算来源，全部为纯函数，**不要**在组件里重写时间推算：
+
+| 函数 | 作用 |
+| --- | --- |
+| `describeSchedule(spec)` | 周期的人类可读摘要，用于列表行、toast、对话框提示 |
+| `scheduleToCron(spec)` | 生成 cron；`once` 与 `interval` 的「每 N 天」返回空串（cron 无法精确表达） |
+| `computeNextRuns(spec, count, from)` | 接下来 N 次执行时间；配置非法或已过期返回 `[]` |
+| `validateSchedule(spec, now)` | 返回错误文案，`null` 表示合法 |
+| `formatRunTime(date, now)` | 预览格式：`今天 HH:mm` / `明天 HH:mm` / `MM-DD HH:mm` / `YYYY-MM-DD HH:mm` |
+
+关键语义（改动前务必确认）：
+
+1. `interval` 对齐规则与 cron 步进一致：分钟对齐到 N 的倍数、小时对齐整点、天对齐自然日 00:00。
+2. 「每 N 天」以 `Date.UTC` 的整数天序号取模作锚点，保证同一配置在任何时刻预览结果一致；该类型不输出 cron。
+3. `monthly` 逐月推进，当月不存在的日期（如 2 月 31 日）自动跳过；最多向前找 36 个月。
+4. `once` 的时间必须严格晚于 `now`，执行后由业务层暂停任务（本仓库仅前端原型，未实现）。
+5. `INTERVAL_UNITS` 的 `max`（分钟 59 / 小时 23 / 天 30）是校验上限，改上限只需改这里。
+
+### 4.13 `components/schedule-editor.tsx`（执行周期编辑器）
+
+- 顶部为 `role="tablist"` 的分段按钮切换五种周期类型，激活态用 `bg-surface-lowest` + `elevation-1`（与主题分段控件一致）。
+- 切换类型时经 `switchKind()` 尽量沿用已有时间点（`time` 字段），避免用户重填；间隔类型重置为「每 1 小时」。
+- 每周用 7 个胶囊、每月用 7 列日期网格，均为原生 `<button aria-pressed>`，选中态 `border-primary/40 bg-primary/12 text-primary`。
+- 底部校验/预览区：有待办错误时只渲染 `role="alert"` 的 `text-destructive` 文案；合法时渲染「接下来 3 次执行」时间胶囊与 cron（cron 为空则不显示）。
+- 组件只接收 `value` / `onChange`，不持有内部状态；`now` 可注入，便于固定基准时间。
 
 ---
 
@@ -365,6 +393,14 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 4. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
 5. `npm run verify`，再在浏览器打开该子任务设置面板确认渲染。
 
+**新增执行周期类型**
+
+1. 在 `data/mock-data.ts` 的 `ScheduleSpec` 联合类型追加一个分支（带专属字段）。
+2. 在 `lib/schedule.ts` 补全 `describeSchedule`、`scheduleToCron`、`computeNextRuns`、`validateSchedule` 四处 `switch`——判别联合会强制你补全，缺一个就 tsc 报错。
+3. 在 `components/schedule-editor.tsx` 的 `KINDS` 加一项、补对应控件区块，并同步 `switchKind()` 的默认值。
+4. 校验上限/枚举（如可选单位）放 `lib/schedule.ts` 的常量表，不要散落在组件里。
+5. 浏览器实测：切换、预览、非法输入三条路径各走一次。
+
 **更新字体子集（新增大量生僻字/新字符时）**
 
 1. 收集项目实际用到的字符集（含 GB2312 全量表），导出为 UTF-8 文本文件。
@@ -435,6 +471,8 @@ Conventional Commits，**描述用中文**：
 | 插件加载失败 / 清单校验不通过 | `plugin.json` 哈希或 `entryPath` 与实际产物不符 | 跑 `npm run validate`；哈希由 `songloft-plugin build` 生成，勿手填 |
 | 前端请求接口 404 | 前端目前**未接**后端，仅有 mock | 期望行为；如需接入，先确认 `src/main.ts` 已实现对应路由并同步改 mock 层 |
 | 定时任务刷新后丢失/异常 | `localStorage['media-library-tasks']` 内容非法 | `loadTasks()` 会回退 `initialTasks`；排查时清空该 key 即可复位 |
+| 旧任务周期显示为「每天 02:00」 | 旧版本只存 `cycle` / `cron` 字符串，无 `schedule` 字段 | `loadTasks()` 已补默认值；需要保留原周期时重建该任务 |
+| 周期预览时间与预期差一天 | 间隔类按 cron 步进对齐（分钟取模、小时整点、天按 UTC 天序号），不是「从创建时刻起算」 | 属预期语义；如需「从创建时刻起算」需另加字段，不要改 `computeNextRuns` 的既有对齐 |
 | 深色模式下局部颜色不跟随 | 使用了硬编码颜色而非令牌 | 替换为 `bg-surface-*` / `text-muted-foreground` / `border-outline-variant` 等 |
 | 批量操作栏换行或撑满整行 | 误加了 `w-full` 或 `flex-wrap` | 保持 `w-fit max-w-full flex-nowrap`，折叠交给 `recalc()` |
 | 多选下拉点一下就收起 | 用了 Radix `Select` / `DropdownMenuItem`，选中即关闭 | 保持 `DropdownMenu` + 原生 `<button>` + `preventDefault`/`stopPropagation`，见 §4.11 |
