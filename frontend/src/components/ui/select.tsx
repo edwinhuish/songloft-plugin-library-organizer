@@ -15,7 +15,7 @@ function SelectTrigger({
   return (
     <SelectPrimitive.Trigger
       className={cn(
-        'flex h-11 w-full items-center justify-between gap-2 rounded-xl border border-outline-variant/70 bg-surface-low px-3.5 text-sm outline-none transition-colors',
+        'flex h-11 w-full items-center justify-between gap-2 rounded-xl border border-outline-variant/70 bg-surface-lowest px-3.5 text-sm outline-none transition-colors dark:bg-surface-low',
         'hover:border-outline-variant focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-ring/30',
         'disabled:cursor-not-allowed disabled:opacity-40 data-[placeholder]:text-muted-foreground',
         '[&>span]:truncate',

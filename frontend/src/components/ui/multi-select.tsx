@@ -58,8 +58,8 @@ export function MultiSelect({
           id={id}
           aria-label={ariaLabel}
           className={cn(
-            'flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-outline-variant bg-surface-low px-3 text-left text-[12.5px] outline-none transition-colors',
-            'hover:bg-accent focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-ring/30',
+            'flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-outline-variant/70 bg-surface-lowest px-3 text-left text-[12.5px] outline-none transition-colors dark:bg-surface-low',
+            'hover:border-outline-variant focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-ring/30',
             'disabled:cursor-not-allowed disabled:opacity-40',
             className,
           )}
