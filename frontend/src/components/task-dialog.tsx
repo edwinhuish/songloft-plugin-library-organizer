@@ -192,7 +192,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
             </p>
           </div>
 
-          {/* 三个环节与上方字段同级，各自一节；环节内平铺子任务，顺序由流水线固定 */}
+          {/* 三个环节与上方字段同级；只有启用项才成卡片，环节标题退为排版分隔 */}
           {SUBTASK_STAGES.map((stage) => {
             const stageItems = SUBTASK_CATALOG.filter((item) => item.stage === stage.key)
             const enabledCount = stageItems.filter((item) => subtasks.includes(item.type)).length
@@ -201,25 +201,36 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                 key={stage.key}
                 role="group"
                 aria-labelledby={`stage-label-${stage.key}`}
-                className="flex flex-col gap-1.5"
+                className="flex flex-col gap-1"
               >
-                <div className="flex items-baseline justify-between gap-2">
-                  <Label id={`stage-label-${stage.key}`}>{stage.label}</Label>
-                  <span className="text-[11px] text-muted-foreground tabular-nums">
-                    已启用 {enabledCount}/{stageItems.length}
-                  </span>
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex items-baseline gap-2">
+                    <Label id={`stage-label-${stage.key}`} className="shrink-0">
+                      {stage.label}
+                    </Label>
+                    <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                      {enabledCount}/{stageItems.length}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-snug text-muted-foreground">
+                    {stage.description}
+                  </p>
                 </div>
-                <p className="text-[11px] text-muted-foreground">{stage.description}</p>
 
-                <div className="overflow-hidden rounded-2xl border border-outline-variant/60 bg-surface-lowest">
-                  {stageItems.map((item, index) => {
+                <div className="flex flex-col gap-1.5 pt-0.5">
+                  {stageItems.map((item) => {
                     const Icon = SUBTASK_ICONS[item.type]
                     const enabled = subtasks.includes(item.type)
                     const settings = subtaskSettings[item.type]
                     return (
                       <div
                         key={item.type}
-                        className={cn(index > 0 && 'border-t border-outline-variant/40')}
+                        className={cn(
+                          'overflow-hidden transition-colors',
+                          enabled
+                            ? 'rounded-xl border border-outline-variant/50 bg-surface-lowest elevation-1'
+                            : 'rounded-xl hover:bg-accent/40',
+                        )}
                       >
                         <div className="flex items-center gap-2 px-3 py-2">
                           <button
@@ -246,9 +257,8 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                           />
                           <button
                             type="button"
-                            disabled={!enabled}
                             onClick={() => toggleSubtask(item.type)}
-                            className="min-w-0 flex-1 truncate text-left text-[12.5px] disabled:cursor-default"
+                            className="min-w-0 flex-1 truncate text-left text-[12.5px]"
                           >
                             <span className={enabled ? 'text-foreground' : 'text-muted-foreground'}>
                               {subtaskLabel(item.type)}
@@ -263,7 +273,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                className="h-6 shrink-0 gap-1 px-1.5 text-[11px]"
+                                className="h-6 shrink-0 gap-1 px-1.5 text-[11px] text-muted-foreground"
                                 onClick={() => resetSubtask(item.type)}
                               >
                                 <RotateCcw className="size-3" />
@@ -274,7 +284,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                         </div>
 
                         {enabled && (
-                          <div className="border-t border-outline-variant/25 bg-surface-low/40 px-3 pb-1">
+                          <div className="px-3 pb-1 pl-[2.75rem]">
                             <SubtaskSettingsFields
                               type={item.type}
                               value={settings ?? {}}
