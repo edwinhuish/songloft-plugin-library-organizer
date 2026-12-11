@@ -327,7 +327,9 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 - 形态为**「类型下拉 + 参数控件」的单行**（不是标签页，也不是日期网格）：左端 `Select` 选类型（间隔 / 每天 / 每周 / 每月 / 仅一次），右侧按类型渲染参数，`flex-wrap` 兜底窄屏折行。
   - 间隔 = 每 `[数量]` `[分钟/小时/天]`；每天 = `[time]`；每周 = 7 个短标签胶囊（`WEEKDAY_SHORT`）+ `[time]`；每月 = `MultiSelect`（31 天，复用搜索/全选/反选）+ `[time]`；仅一次 = `[datetime-local]`。
-  - 所有类型在卡片内**同高（约 87px）**：这是该字段权重低、此前标签页 + 31 格日期网格曾撑到 410px 的直接修正。**不要**恢复标签页或多列日期网格。
+  - **本组件不再自带描边卡片**：外层只有 `flex flex-col gap-2`，控件直接平铺在调用方的表单里。它嵌在任务弹窗的白底表单中，再套一层 `border` + `bg-surface-lowest` 会与弹窗内的其它字段形成「卡中卡」，层级冗余。**不要**把 `rounded-2xl border ... p-3` 加回来。
+  - 字段权重低，所有类型**同高（约 61px，含预览行）**：这是此前标签页 + 31 格日期网格曾撑到 410px 的直接修正。**不要**恢复标签页或多列日期网格。
+  - **左右两侧控件圆角统一为 `rounded-lg`**：`SelectTrigger`（周期类型、间隔单位）、`Input`（数量 / time / datetime-local）、`MultiSelect` 全部显式覆盖为 `rounded-lg`，因为基元默认是 `rounded-xl`（`Input` / `SelectTrigger`）与 `rounded-lg`（`MultiSelect`）。改任意一处宽度或圆角时，四处要一起看，**不要**出现一侧 8px、另一侧 12px 的混排。
 - 切换类型时经 `switchKind()` 尽量沿用已有时间点（`time` 字段），避免用户重填；间隔类型重置为「每 1 小时」。
 - 每周胶囊为原生 `<button aria-pressed>`，选中态 `border-primary/40 bg-primary/12 text-primary`。
 - 底部一行校验/预览：有错误时只渲染 `role="alert"` 的 `text-destructive` 文案；合法时渲染「接下来 3 次执行」与右对齐的 cron（cron 为空则不显示）。

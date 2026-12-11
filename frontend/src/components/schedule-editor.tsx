@@ -66,7 +66,7 @@ export function ScheduleEditor({ value, onChange, now = new Date() }: ScheduleEd
   const cron = scheduleToCron(value)
 
   return (
-    <div className="flex flex-col gap-2 rounded-2xl border border-outline-variant/60 bg-surface-lowest p-3">
+    <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <Select
           value={value.kind}
@@ -74,7 +74,10 @@ export function ScheduleEditor({ value, onChange, now = new Date() }: ScheduleEd
             kind !== value.kind && onChange(switchKind(value, kind as ScheduleSpec['kind']))
           }
         >
-          <SelectTrigger aria-label="执行周期类型" className="h-9 w-[86px] shrink-0 text-[12.5px]">
+          <SelectTrigger
+            aria-label="执行周期类型"
+            className="h-9 w-[86px] shrink-0 rounded-lg text-[12.5px]"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -105,7 +108,10 @@ export function ScheduleEditor({ value, onChange, now = new Date() }: ScheduleEd
               value={value.unit}
               onValueChange={(unit) => onChange({ ...value, unit: unit as IntervalUnit, every: 1 })}
             >
-              <SelectTrigger aria-label="间隔单位" className="h-9 w-[84px] text-[12.5px]">
+              <SelectTrigger
+                aria-label="间隔单位"
+                className="h-9 w-[84px] rounded-lg text-[12.5px]"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
