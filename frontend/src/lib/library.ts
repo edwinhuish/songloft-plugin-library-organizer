@@ -48,18 +48,41 @@ export function listFolderPaths(root: FolderNode): string[] {
 }
 
 /**
- * 目录输入补全建议：
- * - 输入恰好等于某个已知目录 → 返回该目录的**直接**子目录；
- * - 否则按前缀匹配所有目录（空输入等同空前缀，即全部目录）。
+ * 目录输入补全建议：**始终只列一层**，不展开更深的子孙目录。
+ * - 输入落在某个已知目录之内（或正好等于它）→ 返回该目录**直接**子目录中匹配输入的那些；
+ * - 输入不在已知目录之内（含空输入）→ 返回匹配到的最浅一层，作为下钻起点。
  * 末尾的 `/` 会被忽略，方便用户先敲斜杠再挑子目录。
  */
 export function suggestDirectories(paths: string[], input: string): string[] {
   const query = normalizeQuery(input)
-  if (!paths.includes(query)) {
-    return paths.filter((path) => path.startsWith(query))
-  }
-  const prefix = `${query}/`
-  return paths.filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'))
+  const ancestor = deepestAncestor(paths, query)
+  if (ancestor) return directChildren(paths, ancestor).filter((path) => path.startsWith(query))
+  return shallowestContaining(paths, query)
+}
+
+/** 输入所在的最深层已知目录；输入在整棵树之外时返回 null */
+function deepestAncestor(paths: string[], query: string): string | null {
+  const hit = paths
+    .filter((path) => path === query || query.startsWith(`${path}/`))
+    .sort((a, b) => b.length - a.length)[0]
+  return hit ?? null
+}
+
+/** 没有已知父目录时，退回匹配到的最浅一层，避免一次铺开整棵子树 */
+function shallowestContaining(paths: string[], query: string): string[] {
+  const matches = paths.filter((path) => path.startsWith(query))
+  const depth = (path: string) => path.split('/').filter(Boolean).length
+  const shallowest = Math.min(...matches.map(depth))
+  return matches.filter((path) => depth(path) === shallowest)
+}
+
+/** 某目录的直接子目录，不含更深层级 */
+function directChildren(paths: string[], dir: string): string[] {
+  const prefix = dir.endsWith('/') ? dir : `${dir}/`
+  return paths.filter((path) => {
+    if (!path.startsWith(prefix)) return false
+    return !path.slice(prefix.length).includes('/')
+  })
 }
 
 /** 归一化后的输入是否正好等于某个已知目录（忽略末尾多余斜杠） */

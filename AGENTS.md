@@ -259,7 +259,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 纯函数集合：`flattenFolders`、`collectFolderIds`、`findFolder`、`tracksUnderFolders`、`countTracks`、`isFolderEmpty`、`listFolderPaths`、`suggestDirectories`。所有文件夹与曲目的关联计算必须走这里，**不要在组件内重写递归**。
 
-`suggestDirectories(paths, input)` 是目录补全的唯一来源：输入**恰好等于**某已知目录时返回其**直接**子目录，否则返回前缀匹配的全部目录；末尾 `/` 会被忽略（`/` 根路径除外）。输入是叶子目录时返回空数组（无子目录可建议），由调用方决定是否展示空下拉。
+`suggestDirectories(paths, input)` 是目录补全的唯一来源，**任何情况下都只列一层**：输入**恰好等于**某已知目录时返回其**直接**子目录；否则把输入拆成「父目录 + 末尾片段」，返回父目录下以该片段开头的**直接**子目录（不跨层级前缀匹配）；输入为空时只返回最浅层的目录。末尾 `/` 会被忽略（`/` 根路径除外）。输入是叶子目录时返回空数组（无子目录可建议），由调用方决定是否展示空下拉。**不要**改回「前缀匹配全部目录」——那样会把整棵子树的深层目录一次性铺进下拉。
 
 ### 4.8 `components/theme-provider.tsx`
 
