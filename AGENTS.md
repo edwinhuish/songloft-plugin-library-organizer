@@ -215,11 +215,13 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - 删除操作为二次确认 `Dialog`，编辑/新建共用 `TaskDialog`。
 - **TaskDialog 为整页滚动**：`<DialogContent pageScroll>`（见 §4.14）。卡片自身不设 `max-h` / `overflow-y`，内容超出视口时由 `DialogContent` 整层滚动，头部标题与底部按钮随内容一起移动。**不要**再给 `DialogContent` 加 `max-h-[90dvh] overflow-y-auto`。
 - 周期配置为结构化对象 `ScheduleTask.schedule`（`ScheduleSpec`），**不再存文案字符串**；列表展示的周期摘要与 cron 均由 `lib/schedule.ts` 派生。子任务来自 `SUBTASK_CATALOG`，图标映射在 `lib/subtask-icons.ts`（`SUBTASK_ICONS`）。
-- **子任务不允许自定义排序**：`SubtaskMeta.stage` 声明它属于哪个环节，`SUBTASK_STAGES` 固定 `预处理 → 匹配 → 文件整理` 三段，`SUBTASK_CATALOG` 的数组顺序**就是**执行顺序。TaskDialog 里按环节分组、**一次列出全部子任务**（不再分「已选列表 + 下方添加 chip」两套 UI）：每行左侧是勾选方块（`role="switch"`，点亮即启用），行本体也可点击切换，启用的行才显示齿轮设置按钮。没有上移下移、没有序号。新增子任务时把它插到 `SUBTASK_CATALOG` 中对应环节的正确位置，**不要**恢复排序 UI（理由见下述依赖链）。
+- **子任务不允许自定义排序**：`SubtaskMeta.stage` 声明它属于哪个环节，`SUBTASK_STAGES` 固定 `预处理 → 匹配 → 文件整理` 三段，`SUBTASK_CATALOG` 的数组顺序**就是**执行顺序。TaskDialog 里按环节分组、**一次列出全部子任务**（不再分「已选列表 + 下方添加 chip」两套 UI）：每行是最左勾选方块（`role="switch"`，点亮即启用）+ 名称区（点击展开/收起配置）+ 最右 `ChevronDown`。没有上移下移、没有序号。新增子任务时把它插到 `SUBTASK_CATALOG` 中对应环节的正确位置，**不要**恢复排序 UI（理由见下述依赖链）。
   - 依赖链：文件整理消费最终元数据，必须最后；匹配（联网检索 / 声纹识别）依赖干净文件名，必须在乱码修复/简繁转换之后；CUE 切割要在单曲匹配之前。放开排序只会让用户排出跑不通的顺序。
   - 落盘一律走 `sortSubtasks()`（保存前与 `loadTasks` 各一次），保证 UI、localStorage、初始数据三处顺序一致。
 - **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。列表页入口两处——行内「更多操作 → 子任务设置」菜单项、子任务 chip 点击（直达对应子任务）；任务名旁 `SettingsBadge` 只是**纯展示**的自定义计数徽标，不可点击。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `directory` / `number` / `switch` / `multiselect`），新增设置项只改 schema，不改对话框。`directory` 类的字段（如 `copy.targetDir`）渲染为 `DirectoryInput`（§4.15），整行占满宽度。
-- **新建/编辑即配置**：`TaskDialog` 的草稿包含 `subtaskSettings`，子任务行内有齿轮按钮可直接打开 `SubtaskSettingsDialog`，改的是草稿而非已保存任务（传入的是由草稿拼出的 `draftTask` 快照），随「创建任务」/「保存修改」一并提交。移除子任务时同步删除其设置；因此新建任务无需先保存再回列表配置。
+- **新建/编辑即配置（内联展开，无嵌套弹窗）**：`TaskDialog` 的子任务行点击名称或右侧箭头即**原地展开**配置面板，启用某个子任务时自动展开。面板内没有保存按钮，改动直接写进草稿的 `subtaskSettings`，随外层「创建任务」/「保存修改」一起提交；启用时立即展开、停用时收起。**同一时刻只展开一个**（单开手风琴，`expanded: SubtaskType | null`），避免 7 个子任务 × 3-5 个字段把表单撑爆。字段渲染抽成 `SubtaskSettingsFields`（与 `SubtaskSettingsDialog` 共用同一份 `SUBTASK_SETTINGS` schema）。移除子任务时同步删除其设置。
+  - 行内结构：勾选框、名称区、箭头是**三个独立 `<button>`**，不要为了「点整行都能展开」把行做成 `<button>`——里面还有 checkbox 和表单控件，嵌套交互元素会导致点击粘连。
+  - 列表页的 `SubtaskSettingsDialog`（左列索引 + 右侧面板 + 「保存设置」）**保留**：那里没有任务表单可供挂载内联面板，弹窗是唯一入口。
 - 页面容器 `max-w-[1280px]` 居中。
 
 ### 4.6 `data/mock-data.ts`
@@ -460,7 +462,7 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 
 **新增子任务设置项**
 
-1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `text` / `directory` / `number` / `switch` / `multiselect`），**不要**改 `SubtaskSettingsDialog`。
+1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `text` / `directory` / `number` / `switch` / `multiselect`），**不要**改 `SubtaskSettingsDialog` 或 `SubtaskSettingsFields`。
 2. `options` 只写显示文案；`key` 用 camelCase，与 `ScheduleTask.subtaskSettings` 里的字段名一致。
 3. 多选默认「全选」由 `SettingRow` 的 `multiValue` 回退处理，无需在数据里预填。
 4. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
