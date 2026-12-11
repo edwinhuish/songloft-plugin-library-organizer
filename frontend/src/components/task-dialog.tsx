@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowDown, ArrowUp, Check, FolderOpen, Plus, Settings2, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Plus, Settings2, Trash2 } from 'lucide-react'
+import { DirectoryInput } from '@/components/directory-input'
 import { ScheduleEditor } from '@/components/schedule-editor'
 import { SubtaskSettingsDialog } from '@/components/subtask-settings-dialog'
 import { Button } from '@/components/ui/button'
@@ -181,16 +182,12 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
 
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="task-directory">执行目录</Label>
-              <div className="relative">
-                <FolderOpen className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="task-directory"
-                  value={directory}
-                  onChange={(event) => setDirectory(event.target.value)}
-                  placeholder="/volume1/媒体库/音乐"
-                  className="pl-9 font-mono text-[12.5px]"
-                />
-              </div>
+              <DirectoryInput
+                id="task-directory"
+                value={directory}
+                onChange={setDirectory}
+                placeholder="/volume1/媒体库/音乐"
+              />
             </div>
 
             <div className="flex flex-col gap-1.5">

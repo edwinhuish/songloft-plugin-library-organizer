@@ -41,3 +41,29 @@ export function countTracks(folder: FolderNode): number {
 export function isFolderEmpty(folder: FolderNode): boolean {
   return countTracks(folder) === 0
 }
+
+/** 全部已知目录的完整路径，保持树的深度优先顺序 */
+export function listFolderPaths(root: FolderNode): string[] {
+  return flattenFolders(root).map((folder) => folder.path)
+}
+
+/**
+ * 目录输入补全建议：
+ * - 输入恰好等于某个已知目录 → 返回该目录的**直接**子目录；
+ * - 否则按前缀匹配所有目录（空输入等同空前缀，即全部目录）。
+ * 末尾的 `/` 会被忽略，方便用户先敲斜杠再挑子目录。
+ */
+export function suggestDirectories(paths: string[], input: string): string[] {
+  const query = normalizeQuery(input)
+  if (!paths.includes(query)) {
+    return paths.filter((path) => path.startsWith(query))
+  }
+  const prefix = `${query}/`
+  return paths.filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'))
+}
+
+function normalizeQuery(input: string): string {
+  const trimmed = input.trim()
+  // 根路径 `/` 只保留一个斜杠，其余去掉尾部的斜杠
+  return trimmed.length > 1 ? trimmed.replace(/\/+$/, '') : trimmed
+}
