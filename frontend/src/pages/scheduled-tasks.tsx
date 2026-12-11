@@ -235,7 +235,7 @@ export function ScheduledTasksPage() {
                   </p>
                 </div>
 
-                {/* 启用状态 */}
+                {/* 启用状态（仅开关，状态文案由开关本体与行首「已暂停」标签表达） */}
                 <div className="flex items-center gap-2">
                   <span className="text-[11px] text-muted-foreground lg:hidden">启用状态</span>
                   <Switch
@@ -243,14 +243,6 @@ export function ScheduledTasksPage() {
                     onCheckedChange={(checked) => toggleTask(task, checked)}
                     aria-label={`${task.enabled ? '暂停' : '启用'} ${task.name}`}
                   />
-                  <span
-                    className={cn(
-                      'text-[12px]',
-                      task.enabled ? 'text-primary' : 'text-muted-foreground',
-                    )}
-                  >
-                    {task.enabled ? '已启用' : '已暂停'}
-                  </span>
                 </div>
 
                 {/* 执行目录 */}
