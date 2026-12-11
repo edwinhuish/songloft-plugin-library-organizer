@@ -478,7 +478,7 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 **新增子任务设置项**
 
 1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `text` / `directory` / `number` / `switch` / `multiselect`），**不要**改 `SubtaskSettingsDialog` 或 `SubtaskSettingsFields`。
-2. `options` 只写显示文案；`key` 用 camelCase，与 `ScheduleTask.subtaskSettings` 里的字段名一致。
+2. `options` 只写显示文案；`key` 用 camelCase，与 `ScheduleTask.subtaskSettings` 里的字段名一致。需要为每个选项补一句说明时，加 `select` 专属的可选 `optionHints: Record<string, string>`（键为 option 原文），**不要**把选项改造成 `{ value, label }` 对象——持久化值、`MultiSelect` 摘要、`initialTasks` 都按字符串比对，改结构会连带多处。
 3. 多选默认「全选」由 `SettingRow` 的 `multiValue` 回退处理，无需在数据里预填。
 4. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
 5. `npm run verify`，再在浏览器打开该子任务设置面板确认渲染。
