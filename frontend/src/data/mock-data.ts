@@ -460,97 +460,91 @@ export function reorderSubtaskOrder(order: SubtaskType[], from: number, to: numb
    值按子任务 type 分组存储在 ScheduleTask.subtaskSettings）
    ------------------------------------------------------------ */
 
-/** 设置项的值类型；multiselect 用字符串数组存多选结果 */
-export type SettingValue = string | number | boolean | string[]
+/** 一条替换规则：查找内容 → 替换内容 */
+export type ReplaceRule = { from: string; to: string }
 
-export type SettingField =
-  | {
-      kind: 'select'
-      key: string
-      label: string
-      hint?: string
-      /** 分组标题；相邻同组字段共用一个小节标题（如「音乐洗版」） */
-      group?: string
-      options: string[]
-      /** 选项的补充说明，按 option 文案索引；仅用于下拉列表展示，不参与取值 */
-      optionHints?: Record<string, string>
-      /** 未配置时选中的选项，缺省取 options[0] */
-      defaultValue?: string
-    }
-  | {
-      kind: 'text'
-      key: string
-      label: string
-      hint?: string
-      group?: string
-      placeholder?: string
-    }
-  /** 目录路径输入：带已知目录补全下拉 */
-  | {
-      kind: 'directory'
-      key: string
-      label: string
-      hint?: string
-      group?: string
-      placeholder?: string
-    }
-  | {
-      kind: 'number'
-      key: string
-      label: string
-      hint?: string
-      group?: string
-      min?: number
-      max?: number
-      suffix?: string
-      /** 未配置时的数值，缺省取 min（无 min 时取 0） */
-      defaultValue?: number
-    }
-  /** 开关：未配置时取 defaultValue（缺省 false） */
-  | {
-      kind: 'switch'
-      key: string
-      label: string
-      hint?: string
-      group?: string
-      /** 作为分组总开关：渲染为分组标题行，关闭时组内其余字段不显示 */
-      groupToggle?: boolean
-      defaultValue?: boolean
-    }
-  /** 单选组：选项纵向排列，未配置时取 defaultValue（缺省 options[0]） */
-  | {
-      kind: 'radio'
-      key: string
-      label: string
-      hint?: string
-      group?: string
-      options: string[]
-      /** 选项的补充说明，按 option 文案索引；显示在选项文案下方 */
-      optionHints?: Record<string, string>
-      defaultValue?: string
-    }
-  /** 多选下拉：含「全选」项，未配置时默认全选（可用 defaultValue 覆盖） */
-  | {
-      kind: 'multiselect'
-      key: string
-      label: string
-      hint?: string
-      group?: string
-      options: string[]
-      /** 选项的补充说明，按 option 文案索引；在下拉列表里显示为副标题 */
-      optionHints?: Record<string, string>
-      defaultValue?: string[]
-    }
-  /** 目录层级：可增删的多行下拉，每行从 options 里选一项元数据，值按行序存放 */
-  | {
-      kind: 'levels'
-      key: string
-      label: string
-      hint?: string
-      group?: string
-      options: string[]
-      defaultValue?: string[]
-    }
+/** 设置项的值类型；multiselect 用字符串数组，rules 用规则数组 */
+export type SettingValue = string | number | boolean | string[] | ReplaceRule[]
+
+/** 字段显隐条件：`key` 对应字段取到 `is` 时，本字段才渲染 */
+export type FieldCondition = { key: string; is: string }
+
+/** 各 kind 共有的属性；具体控件参数由下面的联合类型给出 */
+type SettingFieldBase = {
+  key: string
+  label: string
+  hint?: string
+  /** 分组标题；相邻同组字段共用一个小节标题（如「音乐洗版」） */
+  group?: string
+  /** 显隐条件；不满足时整行不渲染，也不参与「分组总开关」判断 */
+  showWhen?: FieldCondition
+}
+
+export type SettingField = SettingFieldBase &
+  (
+    | {
+        kind: 'select'
+        options: string[]
+        /** 选项的补充说明，按 option 文案索引；仅用于下拉列表展示，不参与取值 */
+        optionHints?: Record<string, string>
+        /** 未配置时选中的选项，缺省取 options[0] */
+        defaultValue?: string
+      }
+    | {
+        kind: 'text'
+        placeholder?: string
+      }
+    /** 目录路径输入：带已知目录补全下拉 */
+    | {
+        kind: 'directory'
+        placeholder?: string
+      }
+    | {
+        kind: 'number'
+        min?: number
+        max?: number
+        suffix?: string
+        /** 未配置时的数值，缺省取 min（无 min 时取 0） */
+        defaultValue?: number
+      }
+    /** 开关：未配置时取 defaultValue（缺省 false） */
+    | {
+        kind: 'switch'
+        /** 作为分组总开关：渲染为分组标题行，关闭时组内其余字段不显示 */
+        groupToggle?: boolean
+        defaultValue?: boolean
+      }
+    /** 单选组：选项纵向排列，未配置时取 defaultValue（缺省 options[0]） */
+    | {
+        kind: 'radio'
+        options: string[]
+        /** 选项的补充说明，按 option 文案索引；显示在选项文案下方 */
+        optionHints?: Record<string, string>
+        defaultValue?: string
+      }
+    /** 多选下拉：含「全选」项，未配置时默认全选（可用 defaultValue 覆盖） */
+    | {
+        kind: 'multiselect'
+        options: string[]
+        /** 选项的补充说明，按 option 文案索引；在下拉列表里显示为副标题 */
+        optionHints?: Record<string, string>
+        defaultValue?: string[]
+      }
+    /** 目录层级：可增删的多行下拉，每行从 options 里选一项元数据，值按行序存放 */
+    | {
+        kind: 'levels'
+        options: string[]
+        defaultValue?: string[]
+      }
+    /** 替换规则：可增删的「查找内容 / 替换为」对，按行序依次执行 */
+    | {
+        kind: 'rules'
+        /** 由哪个字段决定替换方式；该字段取值为「正则替换」时按正则校验 */
+        modeKey: string
+        /** 未配置时的规则行，缺省空数组 */
+        defaultValue?: ReplaceRule[]
+      }
+  )
 
 export type SubtaskSettingsMeta = SubtaskMeta & {
   /** 该子任务的设置项描述（空数组表示无可配置项） */
@@ -847,17 +841,29 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
   ],
   replace: [
     {
-      kind: 'text',
-      key: 'from',
-      label: '查找内容',
-      hint: '支持普通文本，暂不支持正则',
-      placeholder: '要替换掉的文本',
+      kind: 'radio',
+      key: 'mode',
+      label: '替换方式',
+      options: ['全文替换', '正则替换'],
+      optionHints: {
+        全文替换: '按字面文本逐条替换，可区分大小写',
+        正则替换: '查找内容按正则表达式解析，支持捕获组 $1',
+      },
+      defaultValue: '全文替换',
     },
     {
-      kind: 'text',
-      key: 'to',
-      label: '替换为',
-      placeholder: '留空表示删除',
+      kind: 'rules',
+      key: 'rules',
+      label: '替换规则',
+      hint: '按顺序逐条执行，上一条的结果会作为下一条的输入',
+      modeKey: 'mode',
+    },
+    {
+      kind: 'switch',
+      key: 'caseSensitive',
+      label: '区分大小写',
+      hint: '仅全文替换模式下生效',
+      showWhen: { key: 'mode', is: '全文替换' },
     },
     {
       kind: 'multiselect',
@@ -867,7 +873,6 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
       options: ['文件名', '标题', '艺术家', '专辑', '专辑艺术家', '歌词'],
       defaultValue: ['文件名', '标题'],
     },
-    { kind: 'switch', key: 'caseSensitive', label: '区分大小写' },
   ],
   index: [
     {

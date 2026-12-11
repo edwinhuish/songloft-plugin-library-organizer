@@ -1,4 +1,4 @@
-import { Plus, X } from 'lucide-react'
+import { ArrowRight, Plus, X } from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -12,7 +12,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import type { SettingField, SettingValue } from '@/data/mock-data'
+import type { ReplaceRule, SettingField, SettingValue } from '@/data/mock-data'
+import { cn } from '@/lib/utils'
 
 /** 一组设置字段，按传入的 `SettingField[]` schema 渲染；刮削子任务与批量操作共用 */
 export function SettingsFields({
@@ -37,11 +38,33 @@ export function SettingsFields({
     const raw = value[toggle.key]
     return raw === undefined ? Boolean(toggle.defaultValue) : Boolean(raw)
   }
+  /** 条件字段的显隐：取同一表单里被引用字段的当前值（未配置时回落到它的默认值） */
+  const conditionMet = (field: SettingField) => {
+    if (!field.showWhen) return true
+    const { key, is } = field.showWhen
+    const source = fields.find((item) => item.key === key)
+    if (!source) return true
+    const raw = value[key]
+    const current =
+      typeof raw === 'string'
+        ? raw
+        : source.kind === 'select' || source.kind === 'radio'
+          ? source.defaultValue
+          : undefined
+    return current === is
+  }
+  /** 规则行按哪种模式渲染：取 `rules` 字段 `modeKey` 指向字段的当前值 */
+  const ruleMode = (field: SettingField) => {
+    if (field.kind !== 'rules') return undefined
+    const raw = value[field.modeKey]
+    return typeof raw === 'string' ? raw : undefined
+  }
   return (
     <div className="divide-y divide-outline-variant/40">
       {fields.map((field, index) => {
         // 组内其余字段跟随总开关显隐；总开关自身始终可见
         if (!isGroupToggle(field) && !groupEnabled(field.group)) return null
+        if (!conditionMet(field)) return null
         return (
           <div key={field.key}>
             {/* 开新分组时插一行小节标题；总开关自己就是分组标题，不重复加 */}
@@ -51,6 +74,7 @@ export function SettingsFields({
             <SettingRow
               field={field}
               value={value[field.key]}
+              mode={ruleMode(field)}
               onChange={(next) => onChange(field.key, next)}
             />
           </div>
@@ -121,25 +145,134 @@ function LevelsInput({
   )
 }
 
+/** 替换规则：可增删的「查找内容 → 替换为」行，按行序依次执行 */
+function RulesInput({
+  mode,
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  /** 正则模式下查找框按正则校验 */
+  mode: '全文替换' | '正则替换'
+  value: ReplaceRule[]
+  onChange: (value: ReplaceRule[]) => void
+  ariaLabel: string
+}) {
+  const rules = value
+  const update = (index: number, patch: Partial<ReplaceRule>) =>
+    onChange(rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)))
+
+  return (
+    <div className="flex flex-col gap-2">
+      {rules.length === 0 && (
+        <p className="rounded-lg border border-dashed border-outline-variant/70 px-3 py-2.5 text-[11.5px] text-muted-foreground">
+          还没有替换规则，添加一条后填写查找与替换内容
+        </p>
+      )}
+
+      {rules.map((rule, index) => {
+        const invalid = mode === '正则替换' && rule.from !== '' && !isValidRegExp(rule.from)
+
+        return (
+          <div key={index} className="flex flex-col gap-1.5 rounded-lg bg-surface-low p-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                规则 {index + 1}
+              </span>
+              <button
+                type="button"
+                aria-label={`删除规则 ${index + 1}`}
+                onClick={() => onChange(rules.filter((_, i) => i !== index))}
+                className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Input
+                value={rule.from}
+                onChange={(event) => update(index, { from: event.target.value })}
+                placeholder={mode === '正则替换' ? '正则表达式，如 \\s+-.*$' : '要替换掉的文本'}
+                aria-label={`${ariaLabel}第 ${index + 1} 条查找内容`}
+                aria-invalid={invalid || undefined}
+                className={cn(
+                  'h-8 rounded-lg font-mono text-[12px]',
+                  invalid && 'border-destructive focus-visible:border-destructive',
+                )}
+              />
+              <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={2} />
+              <Input
+                value={rule.to}
+                onChange={(event) => update(index, { to: event.target.value })}
+                placeholder={mode === '正则替换' ? '可引用 $1 捕获组' : '留空表示删除'}
+                aria-label={`${ariaLabel}第 ${index + 1} 条替换为`}
+                className="h-8 rounded-lg font-mono text-[12px]"
+              />
+            </div>
+
+            {invalid && (
+              <p className="text-[11px] text-destructive">正则表达式无法解析，请检查括号与转义</p>
+            )}
+          </div>
+        )
+      })}
+
+      <button
+        type="button"
+        onClick={() => onChange([...rules, { from: '', to: '' }])}
+        className="inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] text-primary transition-colors hover:bg-accent"
+      >
+        <Plus className="size-3.5" />
+        添加替换规则
+      </button>
+    </div>
+  )
+}
+
+/** 正则合法性：构造 RegExp 失败即视为非法 */
+function isValidRegExp(pattern: string): boolean {
+  try {
+    new RegExp(pattern)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function SettingRow({
   field,
   value,
   onChange,
+  mode,
 }: {
   field: SettingField
   value: SettingValue | undefined
   onChange: (value: SettingValue) => void
+  /** 同一表单里「替换方式」的当前值，供规则行切换占位与校验 */
+  mode?: string
 }) {
   // 多选未配置时取 schema 的 defaultValue，缺省全选
   const multiValue =
     field.kind === 'multiselect'
-      ? Array.isArray(value)
+      ? Array.isArray(value) && value.every((item) => typeof item === 'string')
         ? value
         : (field.defaultValue ?? field.options)
       : []
   // 目录层级未配置时取 schema 的 defaultValue（缺省空）
   const levelValue =
-    field.kind === 'levels' ? (Array.isArray(value) ? value : (field.defaultValue ?? [])) : []
+    field.kind === 'levels'
+      ? Array.isArray(value) && value.every((item) => typeof item === 'string')
+        ? value
+        : (field.defaultValue ?? [])
+      : []
+  // 替换规则未配置时取 schema 的 defaultValue（缺省空）
+  const ruleValue =
+    field.kind === 'rules'
+      ? Array.isArray(value) && value.every((item) => typeof item === 'object')
+        ? value
+        : (field.defaultValue ?? [])
+      : []
 
   const label = (
     <div className="min-w-0">
@@ -227,6 +360,15 @@ function SettingRow({
         />
       )}
 
+      {field.kind === 'rules' && (
+        <RulesInput
+          mode={mode === '正则替换' ? '正则替换' : '全文替换'}
+          value={ruleValue}
+          onChange={onChange}
+          ariaLabel={field.label}
+        />
+      )}
+
       {field.kind === 'text' && (
         <Input
           value={typeof value === 'string' ? value : ''}
@@ -268,12 +410,13 @@ function SettingRow({
     </>
   )
 
-  // 多选、单选、目录与目录层级：控件整行占满，上下堆叠
+  // 多选、单选、目录、目录层级与替换规则：控件整行占满，上下堆叠
   if (
     field.kind === 'multiselect' ||
     field.kind === 'radio' ||
     field.kind === 'directory' ||
-    field.kind === 'levels'
+    field.kind === 'levels' ||
+    field.kind === 'rules'
   ) {
     return (
       <div className="flex flex-col gap-2 py-3">

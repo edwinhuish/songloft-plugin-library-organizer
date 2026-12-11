@@ -288,11 +288,11 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 全部 mock 的唯一来源，导出：
 
-- 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskMeta`、`SettingValue`、`SettingField`、`SubtaskSettings`、`SubtaskRunFlags`、`SubtaskFlags`、`IntervalUnit`、`ScheduleSpec`、`ScheduleTask`、`RunLogLevel`、`RunLogEntry`、`TaskRunLog`
+- 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskMeta`、`SettingValue`、`SettingField`、`ReplaceRule`、`FieldCondition`、`SubtaskSettings`、`SubtaskRunFlags`、`SubtaskFlags`、`IntervalUnit`、`ScheduleSpec`、`ScheduleTask`、`RunLogLevel`、`RunLogEntry`、`TaskRunLog`
 - 数据：`LIBRARY_ROOT`、`folderTree`、`tracks`、`SUBTASK_CATALOG`、`SUBTASK_SETTINGS`、`initialTasks`、`taskRunLogs`
 - 工具：`subtaskLabel(type)`、`normalizeSubtasks(types)`、`normalizeSubtaskOrder(order)`、`executionOrder(order, enabled)`、`canMoveSubtask(order, enabled, type, offset)`、`moveSubtask(order, enabled, type, offset)`、`reorderSubtaskOrder(order, from, to)`
 
-`SUBTASK_CATALOG` 的数组顺序仅是**新建任务时的默认顺序**。任务的位次由 `ScheduleTask.subtaskOrder` 决定（恒为 7 项、连续无空缺，含未启用项），实际执行顺序是它的已启用子集，即 `executionOrder(subtaskOrder, subtasks)`；`ScheduleTask.subtasks` 只存启用集合，落库前的顺序恒与位次一致。`normalizeSubtaskOrder()` 补齐缺失项（不重排已有顺序）。`reorderSubtaskOrder(order, from, to)` 是拖拽排序的唯一入口：取出 `from` 位次插入 `to` 位次、其余项顺延，越界或同位原样返回。`canMoveSubtask()` / `moveSubtask()` 是列表页设置弹窗上下按钮用的一对（中间未启用项可跨越，未启用项自身恒返回 `false`），任务弹窗已改用拖拽、不再调用它们。`normalizeSubtasks()` 只去重并剔除未知类型，**不重排**。`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。`ScheduleTask.subtaskSettings` 按子任务 type 分组存字段值，键必须与 `SUBTASK_SETTINGS` 的 `key` 一致；值类型统一为 `SettingValue = string | number | boolean | string[]`（`multiselect` 用 `string[]`）。`ScheduleTask.subtaskFlags` 存每个子任务的运行开关 `SubtaskRunFlags = { stopOnError: boolean; demo: boolean }`，与 `subtaskSettings` **分开存放**（它们不是 schema 字段），未配置的子任务按全 `false` 处理。`ScheduleSpec` 是判别联合（`kind` 为 `interval` / `daily` / `weekly` / `monthly` / `once`），只存结构化参数，不存文案。
+`SUBTASK_CATALOG` 的数组顺序仅是**新建任务时的默认顺序**。任务的位次由 `ScheduleTask.subtaskOrder` 决定（恒为 7 项、连续无空缺，含未启用项），实际执行顺序是它的已启用子集，即 `executionOrder(subtaskOrder, subtasks)`；`ScheduleTask.subtasks` 只存启用集合，落库前的顺序恒与位次一致。`normalizeSubtaskOrder()` 补齐缺失项（不重排已有顺序）。`reorderSubtaskOrder(order, from, to)` 是拖拽排序的唯一入口：取出 `from` 位次插入 `to` 位次、其余项顺延，越界或同位原样返回。`canMoveSubtask()` / `moveSubtask()` 是列表页设置弹窗上下按钮用的一对（中间未启用项可跨越，未启用项自身恒返回 `false`），任务弹窗已改用拖拽、不再调用它们。`normalizeSubtasks()` 只去重并剔除未知类型，**不重排**。`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。`ScheduleTask.subtaskSettings` 按子任务 type 分组存字段值，键必须与 `SUBTASK_SETTINGS` 的 `key` 一致；值类型统一为 `SettingValue = string | number | boolean | string[] | ReplaceRule[]`（`multiselect` 用 `string[]`，`rules` 用 `ReplaceRule[]` = `{ from, to }[]`）。所有把 `Array.isArray(value)` 当 `string[]` 用的地方都要加 `value.every((item) => typeof item === 'string')` 元素守卫，否则 `ReplaceRule[]` 混入会失配。`ScheduleTask.subtaskFlags` 存每个子任务的运行开关 `SubtaskRunFlags = { stopOnError: boolean; demo: boolean }`，与 `subtaskSettings` **分开存放**（它们不是 schema 字段），未配置的子任务按全 `false` 处理。`ScheduleSpec` 是判别联合（`kind` 为 `interval` / `daily` / `weekly` / `monthly` / `once`），只存结构化参数，不存文案。
 
 `taskRunLogs: Record<string, TaskRunLog[]>` 是**任务 id → 运行批次数组**，每个 `TaskRunLog` 代表一次运行（`id` / `startedAt` / `finishedAt?` / `duration` / `status` / `entries`），数组按开始时间倒序、首项是最新批次。`entries[].subtask` 缺省表示调度层记录的（如「任务执行完成」「任务执行失败」），有值时必须是合法 `SubtaskType`，展示时统一走 `subtaskLabel(...)`。
 
@@ -532,16 +532,18 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 
 **新增子任务设置项**
 
-1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `radio` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels`），**不要**改 `SettingsFields`（`components/settings-fields.tsx`）。
+1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `radio` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels` / `rules`），**不要**改 `SettingsFields`（`components/settings-fields.tsx`）。
 2. `options` 只写显示文案；`key` 用 camelCase，与 `ScheduleTask.subtaskSettings` 里的字段名一致。需要为每个选项补一句说明时，加 `select` 专属的可选 `optionHints: Record<string, string>`（键为 option 原文），**不要**把选项改造成 `{ value, label }` 对象——持久化值、`MultiSelect` 标签展示、`initialTasks` 都按字符串比对，改结构会连带多处。
    - 说明文字必须经 `SelectItem` 的 `hint` 属性传入，由该基元渲染在 `SelectPrimitive.ItemText` **之外**：Radix 只把 `ItemText` 的内容回填到触发区，写进 `ItemText` 会让收起后也带上描述。这条对单选 Select 与多选下拉同样适用（多选标签只渲染 `option` 原文）。
-3. 未配置时的默认值一律由 `SettingRow` 回退，数据里无需预填：`multiselect` 取 `field.defaultValue`（缺省全选）；`radio` / `select` 取 `field.defaultValue`（缺省 `options[0]`）；`levels` 取 `field.defaultValue`（缺省空数组）；`switch` / `number` 取 `field.defaultValue`（分别缺省 `false` / `min`）。
+3. 未配置时的默认值一律由 `SettingRow` 回退，数据里无需预填：`multiselect` 取 `field.defaultValue`（缺省全选）；`radio` / `select` 取 `field.defaultValue`（缺省 `options[0]`）；`levels` 取 `field.defaultValue`（缺省空数组）；`rules` 取 `field.defaultValue`（缺省空数组）；`switch` / `number` 取 `field.defaultValue`（分别缺省 `false` / `min`）。
    - 「联网检索」`scrape` 的 `defaultValue` 是产品定过的：匹配模式 `标准模式`、数据源 `QQ音乐 / 网易云音乐 / Spotify`、修改范围 = 除 `歌词(LRC文件)` 外的全部字段（不默认写 LRC，避免覆盖用户本地歌词）。改这三项前先确认，不要顺手「补齐」。凡是 `multiselect` 想默认全选以外的东西，都必须显式写 `defaultValue`。
    - `select` 与 `multiselect` 都支持 `optionHints: Record<option, 副标题>`：`select` 在 `SelectItem` 的 `hint` 上渲染单行副标题；`multiselect` 在选项下方渲染 11px 灰色说明，且**只要有任一选项带 hint，整个下拉就切成单列**（双列塞不下副标题）、勾选框左移到文案上方对齐。「重复文件检查 → 比对方式」是首个用例。
 4. 成组设置（如自动整理里的「音乐洗版」六项规则）给首个字段加 `group: '音乐洗版'`，后续同组字段也写同名 `group`；`SettingsFields` 在组切换处插一行 11px 小节标题，不要为此加描边盒子或折叠容器。`levels` / `multiselect` / `radio` / `directory` 都会整行占满，不需要额外布局处理。
    - 若该组需要一个总开关控制整组显隐，把开关本身写成组内**第一个**字段、加 `kind: 'switch'` + `group`（同名）+ `groupToggle: true`，并显式 `defaultValue`（如「音乐洗版」取 `false`，默认不开启）。此时开关行自己承担分组标题职责（不再额外渲染 11px 小节标题），关闭时组内其余字段整块不渲染（不是禁用）。这套机制在 `SettingsFields` 内部按 `groupToggle` 判定，新增分组无需改组件。
-5. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
-6. `npm run verify`，再在浏览器打开该子任务设置面板确认渲染。
+5. 条件显隐用 `SettingField.showWhen = { key, is }`：被引用字段当前值等于 `is` 时本行才渲染（未配置时回落到该字段的 `defaultValue`），不满足时整行不渲染、也不参与分组总开关判断。用例：「替换文本 → 区分大小写」只在 `{ key: 'mode', is: '全文替换' }` 时出现。
+6. 替换规则用 `kind: 'rules'` + `modeKey`（指向决定「全文 / 正则」的字段 key）。`RulesInput` 按 `modeKey` 的当前值切换占位文案，并在正则模式下对 `from` 做 `new RegExp()` 合法性校验、非法时标红并给错误提示；规则按行序依次执行。**不要**为规则行新增独立组件或把规则拍平成两个 `string[]`。
+7. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
+8. `npm run verify`，再在浏览器打开该子任务设置面板确认渲染。
 
 **新增子任务类型**
 
