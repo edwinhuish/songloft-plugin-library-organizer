@@ -139,14 +139,17 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
   const settleFrame = useRef<number | null>(null)
 
   // 打开状态或目标任务变化时，在渲染期重置草稿（官方推荐的 state 调整模式）
+  // 只在「打开」时重置：关闭过程中若清空草稿，展开面板会跟着收起，弹窗在消失前先变矮一次。
   if (renderedOpen !== open || renderedTask !== task) {
     setRenderedOpen(open)
     setRenderedTask(task)
-    setDraft(draftFor(task, open))
-    setExpandedType(null)
-    setDragPhase(null)
-    setDragType(null)
-    setDragTo(null)
+    if (open) {
+      setDraft(draftFor(task, true))
+      setExpandedType(null)
+      setDragPhase(null)
+      setDragType(null)
+      setDragTo(null)
+    }
   }
 
   // 弹窗关闭或换任务时丢弃未完成的拖拽会话，并清掉挂起的动画帧（ref 只能在 effect 里写）

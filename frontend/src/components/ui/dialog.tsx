@@ -9,8 +9,13 @@ const DialogClose = DialogPrimitive.Close
 
 const CARD_CLASS =
   'grid gap-5 rounded-3xl border border-outline-variant/60 bg-surface-lowest p-6 elevation-3'
-const ANIMATION_CLASS =
-  'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95'
+const FADE_CLASS =
+  'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0'
+/**
+ * 缩放退场只给居中固定高度的弹窗用。整页滚动的弹窗（TaskDialog）卡片很高，
+ * 95% 缩放会让它在淡出前先明显变矮一下，改为只淡出。
+ */
+const ANIMATION_CLASS = `${FADE_CLASS} data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95`
 
 function DialogContent({
   className,
@@ -46,7 +51,7 @@ function DialogContent({
           className={cn(
             'fixed inset-0 z-50 overflow-y-auto overscroll-contain',
             'w-auto max-w-none border-0 bg-transparent p-0',
-            ANIMATION_CLASS,
+            FADE_CLASS,
           )}
           {...props}
         >
