@@ -117,7 +117,7 @@ function TreeNode({
     <div>
       <div
         className={cn(
-          'group flex h-9 items-center gap-1 rounded-xl pr-2 transition-colors',
+          'group flex h-9 items-center gap-1 pr-2 transition-colors',
           isSelected ? 'bg-primary-container/70' : 'hover:bg-accent/70',
         )}
         style={{ paddingLeft: depth * 14 + 2 }}

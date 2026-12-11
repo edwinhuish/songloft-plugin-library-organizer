@@ -160,6 +160,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - **优先使用语义令牌类**：`bg-surface-lowest`、`bg-surface-container`、`text-muted-foreground`、`border-outline-variant/50`、`bg-primary-container`、`text-on-primary-container`。
 - 高度（阴影）用 `elevation-1` / `elevation-2` / `elevation-3`，不要手写 `shadow-*`。
 - 圆角：容器 `rounded-2xl`，胶囊 `rounded-full`，浮动条 `rounded-[28px]`。
+- **列表行 / 树节点选中层不加圆角（直角）**：文件夹树行底色、曲目表行底色这类「整行平铺的选中高亮」必须是矩形。行高只有 36~48px，`rounded-xl`（16px）的半径接近半高，相邻多行连续选中时会鼓成「糖葫芦」轮廓，看起来像独立的药丸而非连续区块。需要视觉分组时靠层级缩进与底色深浅，不要靠圆角。
 - 字号用**半像素精度**字面量：`text-[13px]`、`text-[11.5px]`、`text-[10.5px]`。
 - 深色模式：依赖 `.dark` class（由 `theme-provider` 切换），**不要**写 `dark:` 前缀以外的媒体查询。
 - **唯一例外**：底部批量操作栏按产品要求固定为白色（`bg-white` + `text-neutral-*`），不随主题变化。
