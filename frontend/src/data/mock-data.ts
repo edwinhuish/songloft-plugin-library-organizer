@@ -381,14 +381,14 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
     description: '用声纹指纹比对，自动补全歌手与曲名',
   },
   {
-    type: 'organize',
-    label: '文件整理',
-    description: '按选定的目录层级归类，并可清理重复的劣版文件',
-  },
-  {
     type: 'copy',
     label: '复制文件',
     description: '按规则把匹配的文件复制到目标目录',
+  },
+  {
+    type: 'organize',
+    label: '文件整理',
+    description: '按选定的目录层级归类，并可清理重复的劣版文件',
   },
 ]
 
@@ -810,8 +810,8 @@ export const initialTasks: ScheduleTask[] = [
       'split-cue',
       'scrape',
       'voiceprint',
-      'organize',
       'copy',
+      'organize',
     ],
     subtaskSettings: {
       garbled: { encoding: '自动检测', renameFiles: true },
@@ -849,8 +849,8 @@ export const initialTasks: ScheduleTask[] = [
       'split-cue',
       'scrape',
       'voiceprint',
-      'organize',
       'copy',
+      'organize',
     ],
     subtaskSettings: {
       'zh-convert': { target: '简体', includeTags: true },
@@ -870,8 +870,8 @@ export const initialTasks: ScheduleTask[] = [
       'split-cue',
       'scrape',
       'voiceprint',
-      'organize',
       'copy',
+      'organize',
     ],
     lastRun: '11-01 03:30 失败',
   },
@@ -888,8 +888,8 @@ export const initialTasks: ScheduleTask[] = [
       'split-cue',
       'scrape',
       'voiceprint',
-      'organize',
       'copy',
+      'organize',
     ],
     lastRun: '今天 21:00 成功',
   },
