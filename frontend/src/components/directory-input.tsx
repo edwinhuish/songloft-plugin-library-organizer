@@ -127,6 +127,24 @@ export function DirectoryInput({
     }
   }, [expanded, updatePlacement])
 
+  /**
+   * 让下拉自身可以滚动：Radix 的 RemoveScroll（Dialog 的滚动锁）在 document 冒泡阶段监听
+   * wheel / touchmove，凡是不在滚动白名单（lockRef 与 shards）内的目标一律 preventDefault。
+   * 下拉通过 portal 渲染在 Dialog 之外，正好落在被拦截的范围里，滚轮因此完全失效。
+   * 这里在节点自身阻断冒泡，document 上的拦截器收不到事件，浏览器就恢复原生滚动。
+   */
+  useEffect(() => {
+    const element = menuRef.current
+    if (!expanded || !element) return
+    const isolate = (event: Event) => event.stopPropagation()
+    element.addEventListener('wheel', isolate, { passive: false })
+    element.addEventListener('touchmove', isolate, { passive: false })
+    return () => {
+      element.removeEventListener('wheel', isolate)
+      element.removeEventListener('touchmove', isolate)
+    }
+  }, [expanded])
+
   return (
     <div ref={wrapperRef} className="relative">
       <div className="relative">
