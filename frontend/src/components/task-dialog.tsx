@@ -574,13 +574,25 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                               恢复默认值
                             </Button>
 
-                            <div className="flex items-center gap-1 rounded-full bg-surface-low p-0.5">
+                            <div className="flex items-center gap-1 rounded-full bg-surface-low p-1">
                               {(
                                 [
-                                  { key: 'stopOnError', text: '出错停止', Icon: OctagonAlert },
-                                  { key: 'demo', text: '演练模式', Icon: FlaskConical },
+                                  {
+                                    key: 'stopOnError',
+                                    text: '出错停止',
+                                    Icon: OctagonAlert,
+                                    // 危险语义：开启即实心红，关闭后回落为中性文字
+                                    on: 'bg-destructive text-destructive-foreground elevation-1',
+                                  },
+                                  {
+                                    key: 'demo',
+                                    text: '演练模式',
+                                    Icon: FlaskConical,
+                                    // 主色语义：开启即实心主色，与红形成区分
+                                    on: 'bg-primary text-primary-foreground elevation-1',
+                                  },
                                 ] as const
-                              ).map(({ key, text, Icon }) => {
+                              ).map(({ key, text, Icon, on }) => {
                                 const active = flags?.[key] ?? false
                                 return (
                                   <button
@@ -591,21 +603,24 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                                     aria-label={`${label}${text}`}
                                     onClick={() => setSubtaskFlag(type, key, !active)}
                                     className={cn(
-                                      'flex h-6 items-center gap-1 rounded-full px-2 text-[11.5px] outline-none transition-colors duration-200',
-                                      'focus-visible:ring-[3px] focus-visible:ring-ring/30',
+                                      'flex h-6 items-center gap-1 rounded-full px-2.5 text-[11.5px] outline-none',
+                                      'transition-[background-color,color,box-shadow,transform] duration-200',
+                                      'focus-visible:ring-[3px] focus-visible:ring-ring/30 active:scale-[0.97]',
                                       active
-                                        ? 'bg-surface-lowest text-foreground elevation-1'
-                                        : 'text-muted-foreground hover:text-foreground',
+                                        ? cn('font-medium', on)
+                                        : 'text-muted-foreground hover:bg-surface-container hover:text-foreground',
                                     )}
                                   >
-                                    <Icon
-                                      className={cn(
-                                        'size-3.5 shrink-0',
-                                        active ? 'text-primary' : 'text-muted-foreground/60',
-                                      )}
-                                      strokeWidth={2}
-                                    />
+                                    <Icon className="size-3.5 shrink-0" strokeWidth={2.25} />
                                     {text}
+                                    {/* 开启时补一个对勾，色觉障碍下同样能区分状态；常驻占位避免切换时宽度跳动 */}
+                                    <Check
+                                      className={cn(
+                                        'size-3 shrink-0 transition-opacity duration-200',
+                                        active ? 'opacity-100' : 'opacity-0',
+                                      )}
+                                      strokeWidth={3}
+                                    />
                                   </button>
                                 )
                               })}
