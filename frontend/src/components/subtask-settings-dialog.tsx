@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { MultiSelect } from '@/components/ui/multi-select'
 import {
   Select,
   SelectContent,
@@ -20,7 +21,13 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { SUBTASK_SETTINGS, subtaskLabel } from '@/data/mock-data'
-import type { ScheduleTask, SettingField, SubtaskSettings, SubtaskType } from '@/data/mock-data'
+import type {
+  ScheduleTask,
+  SettingField,
+  SettingValue,
+  SubtaskSettings,
+  SubtaskType,
+} from '@/data/mock-data'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
 import { cn } from '@/lib/utils'
 
@@ -60,11 +67,11 @@ export function SubtaskSettingsDialog({
     }
   }
 
-  const values = (type: SubtaskType): Record<string, string | number | boolean> => ({
+  const values = (type: SubtaskType): Record<string, SettingValue> => ({
     ...(draft[type] ?? {}),
   })
 
-  const setValue = (type: SubtaskType, key: string, value: string | number | boolean) => {
+  const setValue = (type: SubtaskType, key: string, value: SettingValue) => {
     setDraft((prev) => ({ ...prev, [type]: { ...values(type), [key]: value } }))
   }
 
@@ -195,78 +202,105 @@ function SettingRow({
   onChange,
 }: {
   field: SettingField
-  value: string | number | boolean | undefined
-  onChange: (value: string | number | boolean) => void
+  value: SettingValue | undefined
+  onChange: (value: SettingValue) => void
 }) {
+  // 多选未配置时默认全选
+  const multiValue =
+    field.kind === 'multiselect' ? (Array.isArray(value) ? value : field.options) : []
+
   return (
     <div
       className={cn(
         'flex items-start gap-3 rounded-xl bg-surface-lowest px-3 py-2.5 elevation-1',
-        field.kind === 'switch'
-          ? 'items-center'
+        field.kind === 'switch' || field.kind === 'multiselect'
+          ? 'flex-col gap-2'
           : 'flex-col gap-2 sm:flex-row sm:items-center sm:gap-3',
       )}
     >
-      <div className="min-w-0 flex-1">
-        <Label className="text-[12.5px] text-foreground">{field.label}</Label>
-        {field.hint && (
-          <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{field.hint}</p>
+      <div
+        className={cn(
+          'min-w-0 flex-1',
+          field.kind === 'switch' && 'flex items-center justify-between gap-3 self-stretch',
+          field.kind === 'multiselect' && 'w-full',
         )}
-      </div>
-
-      <div className={cn('shrink-0', field.kind === 'switch' ? 'w-auto' : 'w-full sm:w-[210px]')}>
-        {field.kind === 'select' && (
-          <Select
-            value={typeof value === 'string' ? value : field.options[0]}
-            onValueChange={onChange}
-          >
-            <SelectTrigger className="h-9 text-[12.5px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {field.options.map((option) => (
-                <SelectItem key={option} value={option}>
-                  {option}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-
-        {field.kind === 'text' && (
-          <Input
-            value={typeof value === 'string' ? value : ''}
-            onChange={(event) => onChange(event.target.value)}
-            placeholder={field.placeholder}
-            className="h-9 rounded-lg font-mono text-[12px]"
-          />
-        )}
-
-        {field.kind === 'number' && (
-          <div className="relative">
-            <Input
-              type="number"
-              min={field.min}
-              max={field.max}
-              value={typeof value === 'number' ? value : (field.min ?? 0)}
-              onChange={(event) => {
-                const next = Number(event.target.value)
-                onChange(Number.isFinite(next) ? next : (field.min ?? 0))
-              }}
-              className="h-9 rounded-lg pr-12 text-[12.5px] tabular-nums"
-            />
-            {field.suffix && (
-              <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[11px] text-muted-foreground">
-                {field.suffix}
-              </span>
-            )}
-          </div>
-        )}
-
+      >
+        <div className="min-w-0">
+          <Label className="text-[12.5px] text-foreground">{field.label}</Label>
+          {field.hint && (
+            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{field.hint}</p>
+          )}
+        </div>
         {field.kind === 'switch' && (
           <Switch checked={Boolean(value)} onCheckedChange={onChange} aria-label={field.label} />
         )}
       </div>
+
+      {field.kind !== 'switch' && (
+        <div
+          className={cn(
+            'shrink-0',
+            field.kind === 'multiselect' ? 'w-full' : 'w-full sm:w-[210px]',
+          )}
+        >
+          {field.kind === 'select' && (
+            <Select
+              value={typeof value === 'string' ? value : field.options[0]}
+              onValueChange={onChange}
+            >
+              <SelectTrigger className="h-9 text-[12.5px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {field.options.map((option) => (
+                  <SelectItem key={option} value={option}>
+                    {option}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+
+          {field.kind === 'multiselect' && (
+            <MultiSelect
+              options={field.options}
+              value={multiValue}
+              onChange={onChange}
+              aria-label={field.label}
+            />
+          )}
+
+          {field.kind === 'text' && (
+            <Input
+              value={typeof value === 'string' ? value : ''}
+              onChange={(event) => onChange(event.target.value)}
+              placeholder={field.placeholder}
+              className="h-9 rounded-lg font-mono text-[12px]"
+            />
+          )}
+
+          {field.kind === 'number' && (
+            <div className="relative">
+              <Input
+                type="number"
+                min={field.min}
+                max={field.max}
+                value={typeof value === 'number' ? value : (field.min ?? 0)}
+                onChange={(event) => {
+                  const next = Number(event.target.value)
+                  onChange(Number.isFinite(next) ? next : (field.min ?? 0))
+                }}
+                className="h-9 rounded-lg pr-12 text-[12.5px] tabular-nums"
+              />
+              {field.suffix && (
+                <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[11px] text-muted-foreground">
+                  {field.suffix}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

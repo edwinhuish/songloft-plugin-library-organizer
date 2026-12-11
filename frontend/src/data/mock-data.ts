@@ -368,6 +368,9 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
    值按子任务 type 分组存储在 ScheduleTask.subtaskSettings）
    ------------------------------------------------------------ */
 
+/** 设置项的值类型；multiselect 用字符串数组存多选结果 */
+export type SettingValue = string | number | boolean | string[]
+
 export type SettingField =
   | { kind: 'select'; key: string; label: string; hint?: string; options: string[] }
   | { kind: 'text'; key: string; label: string; hint?: string; placeholder?: string }
@@ -381,6 +384,8 @@ export type SettingField =
       suffix?: string
     }
   | { kind: 'switch'; key: string; label: string; hint?: string }
+  /** 多选下拉：含「全选」项，未配置时默认全选 */
+  | { kind: 'multiselect'; key: string; label: string; hint?: string; options: string[] }
 
 export type SubtaskSettingsMeta = SubtaskMeta & {
   /** 该子任务的设置项描述（空数组表示无可配置项） */
@@ -420,17 +425,60 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
   scrape: [
     {
       kind: 'select',
-      key: 'source',
-      label: '数据源优先级',
-      options: ['MusicBrainz 优先', '本地缓存优先'],
+      key: 'matchMode',
+      label: '匹配模式',
+      hint: '越严格对专辑名与音轨时长的容忍度越低',
+      options: ['宽松模式', '标准模式', '严格模式'],
     },
     {
-      kind: 'select',
-      key: 'coverQuality',
-      label: '封面分辨率',
-      options: ['300×300', '500×500', '1000×1000'],
+      kind: 'multiselect',
+      key: 'sources',
+      label: '数据源',
+      hint: '按顺序依次查询，命中即停止',
+      options: [
+        'QQ音乐',
+        '网易云音乐',
+        '酷狗音乐',
+        '酷我音乐',
+        '咪咕音乐',
+        'iTunes',
+        'Spotify',
+        'MusicBrainz',
+      ],
     },
-    { kind: 'switch', key: 'overwrite', label: '覆盖已有标签', hint: '关闭时仅补全缺失字段' },
+    {
+      kind: 'multiselect',
+      key: 'fields',
+      label: '修改范围',
+      hint: '只写入勾选的标签字段，未勾选的保持不变',
+      options: [
+        '标题',
+        '艺术家',
+        '专辑',
+        '专辑艺术家',
+        '专辑封面',
+        '年份',
+        '歌词',
+        '歌词(LRC文件)',
+        '光盘编号',
+        '音轨号',
+        '作曲家',
+        '作词家',
+        '语言',
+      ],
+    },
+    {
+      kind: 'switch',
+      key: 'skipMatched',
+      label: '跳过匹配',
+      hint: '已有完整标签的曲目不再发起查询',
+    },
+    {
+      kind: 'switch',
+      key: 'sameDirAsAlbum',
+      label: '同目录解释为同个专辑',
+      hint: '把同一文件夹内的曲目视为一张专辑，整体刮削',
+    },
   ],
   garbled: [
     { kind: 'select', key: 'encoding', label: '推测编码', options: ['GBK', 'Big5', '自动检测'] },
@@ -448,9 +496,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
 }
 
 /** 子任务设置值的形状：type → 字段键值对 */
-export type SubtaskSettings = Partial<
-  Record<SubtaskType, Record<string, string | number | boolean>>
->
+export type SubtaskSettings = Partial<Record<SubtaskType, Record<string, SettingValue>>>
 
 export type ScheduleTask = {
   id: string
@@ -487,7 +533,13 @@ export const initialTasks: ScheduleTask[] = [
     subtaskSettings: {
       garbled: { encoding: '自动检测', renameFiles: true },
       'split-cue': { outputFormat: 'FLAC', fadeMs: 120, deleteSource: false },
-      scrape: { source: 'MusicBrainz 优先', coverQuality: '500×500', overwrite: false },
+      scrape: {
+        matchMode: '标准模式',
+        sources: ['QQ音乐', '网易云音乐', 'MusicBrainz'],
+        fields: ['标题', '艺术家', '专辑', '专辑封面', '年份', '音轨号'],
+        skipMatched: true,
+        sameDirAsAlbum: true,
+      },
       organize: { template: '{artist}/{album}/{track}', trackPad: 2, dryRun: false },
     },
     lastRun: '今天 02:00 成功',
