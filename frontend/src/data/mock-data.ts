@@ -517,6 +517,18 @@ export type SettingField =
       groupToggle?: boolean
       defaultValue?: boolean
     }
+  /** 单选组：选项纵向排列，未配置时取 defaultValue（缺省 options[0]） */
+  | {
+      kind: 'radio'
+      key: string
+      label: string
+      hint?: string
+      group?: string
+      options: string[]
+      /** 选项的补充说明，按 option 文案索引；显示在选项文案下方 */
+      optionHints?: Record<string, string>
+      defaultValue?: string
+    }
   /** 多选下拉：含「全选」项，未配置时默认全选（可用 defaultValue 覆盖） */
   | {
       kind: 'multiselect'
@@ -897,15 +909,17 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
   ],
   clean: [
     {
-      kind: 'select',
+      kind: 'radio',
       key: 'target',
       label: '清理对象',
-      hint: '只清理所选文件夹及其子目录',
-      options: ['空目录', '空目录与非音频文件'],
-      defaultValue: '空目录',
+      hint: '遍历所选文件夹及其全部子文件夹',
+      options: ['空文件夹', '无音乐文件的文件夹'],
+      optionHints: {
+        空文件夹: '仅删除完全不含任何文件的目录',
+        无音乐文件的文件夹: '删除不含音频文件的目录，其中的封面、歌词、日志也会一并移除',
+      },
+      defaultValue: '空文件夹',
     },
-    { kind: 'switch', key: 'keepCover', label: '保留纯封面目录', hint: '仅含封面图片的目录不删' },
-    { kind: 'switch', key: 'dryRun', label: '仅预览不删除' },
   ],
   loudness: [
     {

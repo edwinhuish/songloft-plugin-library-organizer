@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import type { BatchActionConfirmation } from '@/components/batch-action-drawer'
 import { BatchActionDrawer } from '@/components/batch-action-drawer'
 import {
   DropdownMenu,
@@ -25,8 +26,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { BatchActionKey, FolderNode, Track } from '@/data/mock-data'
-import { countEmptyFolders } from '@/lib/library'
+import type { BatchActionKey, FolderNode, SettingValue, Track } from '@/data/mock-data'
 import { cn } from '@/lib/utils'
 
 type ActionKey = BatchActionKey | 'close'
@@ -100,19 +100,13 @@ export function SelectionToolbar({
     const hasCue = formats.has('CUE')
     const audioOnly = selectedTracks.every((track) => track.format !== 'CUE')
     const garbledCount = selectedTracks.filter((track) => track.garbled).length
-    const emptyFolderCount = countEmptyFolders(selectedFolders)
     const totalSize = selectedTracks.reduce((sum, track) => sum + parseSizeToMb(track.size), 0)
 
     return {
       scrape: null,
       organize: null,
-      // 清理是「遍历所选文件夹及其子目录」，父目录里有音乐不代表子目录不是空的
-      clean:
-        selectedFolders.length === 0
-          ? '请先在左侧选择要清理的文件夹'
-          : emptyFolderCount > 0
-            ? null
-            : '所选文件夹及其子目录内没有可清理的空目录',
+      // 清理不做任何前置检测：是否有可清理目录由执行时遍历得出，按钮恒定可用
+      clean: null,
       convert: audioOnly ? null : 'CUE 是索引文件，请先切割音轨再转换',
       split: hasCue ? null : '需选中 .cue 分轨文件',
       replace: null,
@@ -123,7 +117,7 @@ export function SelectionToolbar({
       loudness: audioOnly ? null : 'CUE 索引文件不支持响度分析',
       close: null,
     }
-  }, [selectedTracks, selectedFolders, selectedCount])
+  }, [selectedTracks, selectedCount])
 
   /** 一行放不下的操作收进「更多」 */
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -166,6 +160,33 @@ export function SelectionToolbar({
 
   const totalSize = selectedTracks.reduce((sum, track) => sum + parseSizeToMb(track.size), 0)
 
+  /** 「清理文件夹」执行前的二次确认：说清清理范围与不可撤销的风险 */
+  const buildCleanConfirmation = (
+    values: Record<string, SettingValue>,
+  ): BatchActionConfirmation => {
+    // 未改过配置时 values 为空，回落到 schema 的默认值
+    const target = typeof values.target === 'string' ? values.target : '空文件夹'
+    const paths = selectedFolders.map((folder) => folder.path)
+    const scope =
+      paths.length <= 2
+        ? paths.join('、')
+        : `${paths.slice(0, 2).join('、')} 等 ${paths.length} 个目录`
+
+    return {
+      title: '确认清理文件夹？',
+      description: '清理会直接删除磁盘上的目录，删除后无法撤销。',
+      details: [
+        `清理范围：${scope}，含其全部子文件夹`,
+        `清理对象：${target}${
+          target === '无音乐文件的文件夹' ? '（目录内的封面、歌词等非音频文件会一并删除）' : ''
+        }`,
+        `当前选中 ${selectedCount} 首音乐，清理不会删除任何音乐文件`,
+        '操作不可恢复，建议先确认这些目录里没有仍需保留的文件',
+      ],
+      confirmLabel: '确认清理',
+    }
+  }
+
   /** 点击操作按钮：打开对应的设置抽屉，再次点击同一个按钮收起 */
   const openDrawer = (key: BatchActionKey) => {
     setConfiguring((prev) => (prev === key ? null : key))
@@ -189,6 +210,7 @@ export function SelectionToolbar({
               : `已选 ${selectedFolders.length} 个文件夹 · ${selectedCount} 首 · ${totalSize.toFixed(1)} MB`
           }
           onCancel={() => setConfiguring(null)}
+          confirm={activeAction.key === 'clean' ? buildCleanConfirmation : undefined}
           onConfirm={() => {
             setConfiguring(null)
             onAction(activeAction.label)

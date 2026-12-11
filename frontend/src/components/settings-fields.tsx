@@ -3,6 +3,7 @@ import { DirectoryInput } from '@/components/directory-input'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { MultiSelect } from '@/components/ui/multi-select'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Select,
   SelectContent,
@@ -188,6 +189,25 @@ function SettingRow({
         </Select>
       )}
 
+      {field.kind === 'radio' && (
+        <RadioGroup aria-label={field.label}>
+          {field.options.map((option) => (
+            <RadioGroupItem
+              key={option}
+              name={field.key}
+              value={option}
+              label={option}
+              hint={field.optionHints?.[option]}
+              checked={
+                (typeof value === 'string' ? value : (field.defaultValue ?? field.options[0])) ===
+                option
+              }
+              onChange={() => onChange(option)}
+            />
+          ))}
+        </RadioGroup>
+      )}
+
       {field.kind === 'multiselect' && (
         <MultiSelect
           options={field.options}
@@ -248,8 +268,13 @@ function SettingRow({
     </>
   )
 
-  // 多选、目录与目录层级：控件整行占满，上下堆叠
-  if (field.kind === 'multiselect' || field.kind === 'directory' || field.kind === 'levels') {
+  // 多选、单选、目录与目录层级：控件整行占满，上下堆叠
+  if (
+    field.kind === 'multiselect' ||
+    field.kind === 'radio' ||
+    field.kind === 'directory' ||
+    field.kind === 'levels'
+  ) {
     return (
       <div className="flex flex-col gap-2 py-3">
         {label}

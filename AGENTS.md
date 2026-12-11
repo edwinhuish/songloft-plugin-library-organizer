@@ -228,13 +228,14 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 4. 重算触发依赖：容器尺寸、栏体尺寸、`selectedCount`、`selectedFolders.length`。
 5. 统计区有两种口径：显式选了曲目显示「已选 N 首 / 大小 · 文件夹数」+ `ListMusic` 图标；只选了文件夹显示「已选 N 个文件夹 / 首数 · 大小」+ `FolderSearch` 图标。两种口径的 `selectedCount` 都是本次操作实际覆盖的曲目数。
 6. `disabledReason: Record<ActionKey, string | null>` 是按钮可用性的唯一来源；`null` = 可用，字符串 = 禁用原因（同时作为 tooltip / 菜单副标题）。新增操作须同步补 `ActionKey`、`ACTIONS`、`disabledReason` 三处。
-   - 「清理文件夹」是**递归**语义：遍历所选文件夹**及其全部子文件夹**找空目录，因此父目录里有音乐也会**保持可用**。判断走 `countEmptyFolders(selectedFolders)`（`lib/library.ts` 内部 `flatMap(flattenFolders)` 后过滤 `isFolderEmpty`）。**不要**只对顶层选中项调用 `isFolderEmpty`——那会让「选了整个曲库根目录」时永远禁用。
+   - 「清理文件夹」**恒定可用**（`clean: null`）：不做任何前置目录扫描，是否有可清理目录由执行时遍历得出。**不要**再加回「子树里没有空目录就禁用」之类的预检测——父目录有音乐不代表子目录不是空的，预检测既容易漏判又要多算一遍整棵树。
 7. `parseSizeToMb` 为共享尺寸换算工具，改尺寸格式时一并更新。
 8. **点击任一操作按钮先打开设置抽屉，不直接提交**：`BatchActionDrawer`（`components/batch-action-drawer.tsx`）浮在操作栏正上方的居中卡片（`max-w-[440px]`、`rounded-2xl`、`elevation-3`、`animate-in slide-in-from-bottom-3`），底部固定「取消 / 开始执行」，只有「开始执行」才回调 `onAction(label)` 触发原来的 toast。
    - 抽屉由 `configuring: BatchActionKey | null` 单状态控制（`null` 即关闭），点击同一个按钮二次点击收起、`Esc` 与右上角 × 关闭。`Esc` 监听挂在 `document` 上（抽屉不抢焦点，元素级 `onKeyDown` 收不到）。
    - 字段复用 `SettingsFields`（`components/settings-fields.tsx`），schema 来自 `BATCH_ACTION_SETTINGS[actionKey]`（`data/mock-data.ts`），**11 个操作都必须有 schema**；能对应到刮削子任务的操作直接复用 `SUBTASK_SETTINGS` 的同一份定义，不要复制一份。
    - 切换操作、选中项数量变化时用**渲染期状态调整**（`renderedKey` / `renderedCount` 对比）重置草稿，不要写 `useEffect` + `setState`。
    - ⋯「更多操作」菜单里的项走**同一个** `openDrawer`，不要绕过抽屉直接 `onAction`。
+   - **危险操作有二次确认**：`BatchActionDrawer` 的 `confirm?: (values) => BatchActionConfirmation | null` 是唯一入口——返回非 `null` 时点「开始执行」先弹 `Dialog`（标题 + 一句风险说明 + 要点列表 + 取消 / 确认），确认后才回调 `onConfirm`；返回 `null` 或未传则直接执行，所以默认行为对 11 个操作中的其余 10 个完全不变。确认框里的清理范围等文案由调用方按当前字段值生成（`values` 为空时回落到 schema 的 `defaultValue`），**不要**把文案写死在组件里。「清理文件夹」是首个用例（`selection-toolbar.tsx` 的 `buildCleanConfirmation`）。
 
 ### 4.5 `pages/scheduled-tasks.tsx`（刮削任务）
 
@@ -295,7 +296,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 ### 4.7 `lib/library.ts`
 
-纯函数集合：`flattenFolders`、`collectFolderIds`、`findFolder`、`tracksUnderFolders`、`countTracks`、`isFolderEmpty`、`countEmptyFolders`、`listFolderPaths`、`suggestDirectories`。所有文件夹与曲目的关联计算必须走这里，**不要在组件内重写递归**。
+纯函数集合：`flattenFolders`、`collectFolderIds`、`findFolder`、`tracksUnderFolders`、`countTracks`、`listFolderPaths`、`suggestDirectories`。所有文件夹与曲目的关联计算必须走这里，**不要在组件内重写递归**。
 
 `suggestDirectories(paths, input)` 是目录补全的唯一来源，**任何情况下都只列一层**：输入**恰好等于**某已知目录时返回其**直接**子目录；否则把输入拆成「父目录 + 末尾片段」，返回父目录下以该片段开头的**直接**子目录（不跨层级前缀匹配）；输入为空时只返回最浅层的目录。末尾 `/` 会被忽略（`/` 根路径除外）。输入是叶子目录时返回空数组（无子目录可建议），由调用方决定是否展示空下拉。**不要**改回「前缀匹配全部目录」——那样会把整棵子树的深层目录一次性铺进下拉。
 
@@ -529,13 +530,13 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 
 **新增子任务设置项**
 
-1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels`），**不要**改 `SettingsFields`（`components/settings-fields.tsx`）。
+1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `radio` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels`），**不要**改 `SettingsFields`（`components/settings-fields.tsx`）。
 2. `options` 只写显示文案；`key` 用 camelCase，与 `ScheduleTask.subtaskSettings` 里的字段名一致。需要为每个选项补一句说明时，加 `select` 专属的可选 `optionHints: Record<string, string>`（键为 option 原文），**不要**把选项改造成 `{ value, label }` 对象——持久化值、`MultiSelect` 标签展示、`initialTasks` 都按字符串比对，改结构会连带多处。
    - 说明文字必须经 `SelectItem` 的 `hint` 属性传入，由该基元渲染在 `SelectPrimitive.ItemText` **之外**：Radix 只把 `ItemText` 的内容回填到触发区，写进 `ItemText` 会让收起后也带上描述。这条对单选 Select 与多选下拉同样适用（多选标签只渲染 `option` 原文）。
-3. 未配置时的默认值一律由 `SettingRow` 回退，数据里无需预填：`multiselect` 取 `field.defaultValue`（缺省全选）；`levels` 取 `field.defaultValue`（缺省空数组）；`select` 取 `field.defaultValue`（缺省 `options[0]`）；`switch` / `number` 取 `field.defaultValue`（分别缺省 `false` / `min`）。
+3. 未配置时的默认值一律由 `SettingRow` 回退，数据里无需预填：`multiselect` 取 `field.defaultValue`（缺省全选）；`radio` / `select` 取 `field.defaultValue`（缺省 `options[0]`）；`levels` 取 `field.defaultValue`（缺省空数组）；`switch` / `number` 取 `field.defaultValue`（分别缺省 `false` / `min`）。
    - 「联网检索」`scrape` 的 `defaultValue` 是产品定过的：匹配模式 `标准模式`、数据源 `QQ音乐 / 网易云音乐 / Spotify`、修改范围 = 除 `歌词(LRC文件)` 外的全部字段（不默认写 LRC，避免覆盖用户本地歌词）。改这三项前先确认，不要顺手「补齐」。凡是 `multiselect` 想默认全选以外的东西，都必须显式写 `defaultValue`。
    - `select` 与 `multiselect` 都支持 `optionHints: Record<option, 副标题>`：`select` 在 `SelectItem` 的 `hint` 上渲染单行副标题；`multiselect` 在选项下方渲染 11px 灰色说明，且**只要有任一选项带 hint，整个下拉就切成单列**（双列塞不下副标题）、勾选框左移到文案上方对齐。「重复文件检查 → 比对方式」是首个用例。
-4. 成组设置（如自动整理里的「音乐洗版」六项规则）给首个字段加 `group: '音乐洗版'`，后续同组字段也写同名 `group`；`SettingsFields` 在组切换处插一行 11px 小节标题，不要为此加描边盒子或折叠容器。`levels` / `multiselect` / `directory` 都会整行占满，不需要额外布局处理。
+4. 成组设置（如自动整理里的「音乐洗版」六项规则）给首个字段加 `group: '音乐洗版'`，后续同组字段也写同名 `group`；`SettingsFields` 在组切换处插一行 11px 小节标题，不要为此加描边盒子或折叠容器。`levels` / `multiselect` / `radio` / `directory` 都会整行占满，不需要额外布局处理。
    - 若该组需要一个总开关控制整组显隐，把开关本身写成组内**第一个**字段、加 `kind: 'switch'` + `group`（同名）+ `groupToggle: true`，并显式 `defaultValue`（如「音乐洗版」取 `false`，默认不开启）。此时开关行自己承担分组标题职责（不再额外渲染 11px 小节标题），关闭时组内其余字段整块不渲染（不是禁用）。这套机制在 `SettingsFields` 内部按 `groupToggle` 判定，新增分组无需改组件。
 5. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
 6. `npm run verify`，再在浏览器打开该子任务设置面板确认渲染。
