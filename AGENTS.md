@@ -215,7 +215,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - 删除操作为二次确认 `Dialog`，编辑/新建共用 `TaskDialog`。
 - **TaskDialog 为整页滚动**：`<DialogContent pageScroll>`（见 §4.14）。卡片自身不设 `max-h` / `overflow-y`，内容超出视口时由 `DialogContent` 整层滚动，头部标题与底部按钮随内容一起移动。**不要**再给 `DialogContent` 加 `max-h-[90dvh] overflow-y-auto`。
 - 周期配置为结构化对象 `ScheduleTask.schedule`（`ScheduleSpec`），**不再存文案字符串**；列表展示的周期摘要与 cron 均由 `lib/schedule.ts` 派生。子任务来自 `SUBTASK_CATALOG`，图标映射在 `lib/subtask-icons.ts`（`SUBTASK_ICONS`）。
-- **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。列表页入口两处——行内「更多操作 → 子任务设置」菜单项、子任务 chip 点击（直达对应子任务）；任务名旁 `SettingsBadge` 只是**纯展示**的自定义计数徽标，不可点击。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `number` / `switch` / `multiselect`），新增设置项只改 schema，不改对话框。
+- **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。列表页入口两处——行内「更多操作 → 子任务设置」菜单项、子任务 chip 点击（直达对应子任务）；任务名旁 `SettingsBadge` 只是**纯展示**的自定义计数徽标，不可点击。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `directory` / `number` / `switch` / `multiselect`），新增设置项只改 schema，不改对话框。`directory` 类的字段（如 `copy.targetDir`）渲染为 `DirectoryInput`（§4.15），整行占满宽度。
 - **新建/编辑即配置**：`TaskDialog` 的草稿包含 `subtaskSettings`，子任务行内有齿轮按钮可直接打开 `SubtaskSettingsDialog`，改的是草稿而非已保存任务（传入的是由草稿拼出的 `draftTask` 快照），随「创建任务」/「保存修改」一并提交。移除子任务时同步删除其设置；因此新建任务无需先保存再回列表配置。
 - 页面容器 `max-w-[1280px]` 居中。
 
@@ -420,7 +420,7 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 
 **新增子任务设置项**
 
-1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `text` / `number` / `switch` / `multiselect`），**不要**改 `SubtaskSettingsDialog`。
+1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `text` / `directory` / `number` / `switch` / `multiselect`），**不要**改 `SubtaskSettingsDialog`。
 2. `options` 只写显示文案；`key` 用 camelCase，与 `ScheduleTask.subtaskSettings` 里的字段名一致。
 3. 多选默认「全选」由 `SettingRow` 的 `multiValue` 回退处理，无需在数据里预填。
 4. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
