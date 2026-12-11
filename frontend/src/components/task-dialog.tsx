@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, RotateCcw } from 'lucide-react'
+import { Check, ChevronDown, RotateCcw } from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { ScheduleEditor } from '@/components/schedule-editor'
 import { SubtaskSettingsFields } from '@/components/subtask-settings-dialog'
@@ -70,12 +70,14 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
   const [draft, setDraft] = useState<Draft>(draftFor(task, open))
   const [renderedOpen, setRenderedOpen] = useState(open)
   const [renderedTask, setRenderedTask] = useState(task)
+  const [expanded, setExpanded] = useState<SubtaskType | null>(null)
 
   // 打开状态或目标任务变化时，在渲染期重置草稿（官方推荐的 state 调整模式）
   if (renderedOpen !== open || renderedTask !== task) {
     setRenderedOpen(open)
     setRenderedTask(task)
     setDraft(draftFor(task, open))
+    setExpanded(null)
   }
 
   const { name, directory, schedule, subtasks, subtaskSettings, error } = draft
@@ -86,6 +88,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
   const setError = (value: string | null) => setDraft((prev) => ({ ...prev, error: value }))
 
   const toggleSubtask = (type: SubtaskType) => {
+    const wasEnabled = subtasks.includes(type)
     setDraft((prev) => {
       if (prev.subtasks.includes(type)) {
         const next = { ...prev.subtaskSettings }
@@ -99,6 +102,13 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
       // 始终按流水线顺序落盘，与界面展示一致
       return { ...prev, subtasks: sortSubtasks([...prev.subtasks, type]), error: null }
     })
+    // 点亮即展开配置，省去再点一次；熄灭则收起
+    setExpanded(wasEnabled ? null : type)
+  }
+
+  /** 展开/收起某个子任务的配置面板（单开手风琴） */
+  const toggleExpanded = (type: SubtaskType) => {
+    setExpanded((prev) => (prev === type ? null : type))
   }
 
   const setSettingValue = (type: SubtaskType, key: string, value: SettingValue) => {
@@ -192,113 +202,168 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
             </p>
           </div>
 
-          {/* 三个环节与上方字段同级；只有启用项才成卡片，环节标题退为排版分隔 */}
-          {SUBTASK_STAGES.map((stage) => {
-            const stageItems = SUBTASK_CATALOG.filter((item) => item.stage === stage.key)
-            const enabledCount = stageItems.filter((item) => subtasks.includes(item.type)).length
-            return (
-              <div
-                key={stage.key}
-                role="group"
-                aria-labelledby={`stage-label-${stage.key}`}
-                className="flex flex-col gap-1"
-              >
-                <div className="flex flex-col gap-0.5">
-                  <div className="flex items-baseline gap-2">
-                    <Label id={`stage-label-${stage.key}`} className="shrink-0">
-                      {stage.label}
-                    </Label>
-                    <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                      {enabledCount}/{stageItems.length}
-                    </span>
-                  </div>
-                  <p className="text-[11px] leading-snug text-muted-foreground">
-                    {stage.description}
-                  </p>
-                </div>
+          {/* 子任务：环节只做排版分隔，每个子任务一张卡片，点卡片展开该子任务的配置 */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <Label>子任务</Label>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                已启用 {subtasks.length} / {SUBTASK_CATALOG.length} · 按环节顺序执行
+              </span>
+            </div>
 
-                <div className="flex flex-col gap-1.5 pt-0.5">
-                  {stageItems.map((item) => {
-                    const Icon = SUBTASK_ICONS[item.type]
-                    const enabled = subtasks.includes(item.type)
-                    const settings = subtaskSettings[item.type]
-                    return (
-                      <div
-                        key={item.type}
-                        className={cn(
-                          'overflow-hidden transition-colors',
-                          enabled
-                            ? 'rounded-xl border border-outline-variant/50 bg-surface-lowest elevation-1'
-                            : 'rounded-xl hover:bg-accent/40',
-                        )}
+            <div className="flex flex-col gap-3">
+              {SUBTASK_STAGES.map((stage) => {
+                const stageItems = SUBTASK_CATALOG.filter((item) => item.stage === stage.key)
+                const enabledCount = stageItems.filter((item) =>
+                  subtasks.includes(item.type),
+                ).length
+                return (
+                  <div
+                    key={stage.key}
+                    role="group"
+                    aria-labelledby={`stage-label-${stage.key}`}
+                    className="flex flex-col gap-1.5"
+                  >
+                    <div className="flex items-baseline gap-2 px-1">
+                      <span
+                        id={`stage-label-${stage.key}`}
+                        className="shrink-0 text-[11.5px] font-medium text-foreground/80"
                       >
-                        <div className="flex items-center gap-2 px-3 py-2">
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={enabled}
-                            aria-label={subtaskLabel(item.type)}
-                            onClick={() => toggleSubtask(item.type)}
-                            className={cn(
-                              'grid size-4 shrink-0 place-items-center rounded-[5px] border transition-colors',
-                              enabled
-                                ? 'border-primary bg-primary text-primary-foreground'
-                                : 'border-outline-variant text-transparent hover:border-primary/50',
-                            )}
-                          >
-                            <Check className="size-3" strokeWidth={3} />
-                          </button>
-                          <Icon
-                            className={cn(
-                              'size-4 shrink-0',
-                              enabled ? 'text-primary' : 'text-muted-foreground',
-                            )}
-                            strokeWidth={1.8}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => toggleSubtask(item.type)}
-                            className="min-w-0 flex-1 truncate text-left text-[12.5px]"
-                          >
-                            <span className={enabled ? 'text-foreground' : 'text-muted-foreground'}>
-                              {subtaskLabel(item.type)}
-                            </span>
-                          </button>
-                          {enabled && settings && (
-                            <>
-                              <span
-                                className="size-1.5 shrink-0 rounded-full bg-primary"
-                                aria-label="已自定义"
-                              />
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-6 shrink-0 gap-1 px-1.5 text-[11px] text-muted-foreground"
-                                onClick={() => resetSubtask(item.type)}
-                              >
-                                <RotateCcw className="size-3" />
-                                恢复默认
-                              </Button>
-                            </>
-                          )}
-                        </div>
+                        {stage.label}
+                      </span>
+                      <span className="truncate text-[10.5px] text-muted-foreground">
+                        {stage.description}
+                      </span>
+                      <span className="ml-auto shrink-0 text-[10.5px] text-muted-foreground tabular-nums">
+                        {enabledCount}/{stageItems.length}
+                      </span>
+                    </div>
 
-                        {enabled && (
-                          <div className="px-3 pb-1 pl-[2.75rem]">
-                            <SubtaskSettingsFields
-                              type={item.type}
-                              value={settings ?? {}}
-                              onChange={(key, value) => setSettingValue(item.type, key, value)}
-                            />
+                    <div className="flex flex-col gap-1.5">
+                      {stageItems.map((item) => {
+                        const Icon = SUBTASK_ICONS[item.type]
+                        const enabled = subtasks.includes(item.type)
+                        const settings = subtaskSettings[item.type]
+                        const open = enabled && expanded === item.type
+                        return (
+                          <div
+                            key={item.type}
+                            className={cn(
+                              'overflow-hidden rounded-xl border bg-surface-lowest transition-colors',
+                              enabled
+                                ? 'border-outline-variant/60 elevation-1'
+                                : 'border-dashed border-outline-variant/70',
+                            )}
+                          >
+                            <div className="flex items-center gap-2 px-3 py-2">
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={enabled}
+                                aria-label={subtaskLabel(item.type)}
+                                onClick={() => toggleSubtask(item.type)}
+                                className={cn(
+                                  'grid size-4 shrink-0 place-items-center rounded-[5px] border transition-colors',
+                                  enabled
+                                    ? 'border-primary bg-primary text-primary-foreground'
+                                    : 'border-outline-variant text-transparent hover:border-primary/50',
+                                )}
+                              >
+                                <Check className="size-3" strokeWidth={3} />
+                              </button>
+
+                              <Icon
+                                className={cn(
+                                  'size-4 shrink-0',
+                                  enabled ? 'text-primary' : 'text-muted-foreground',
+                                )}
+                                strokeWidth={1.8}
+                              />
+
+                              <button
+                                type="button"
+                                disabled={!enabled}
+                                aria-expanded={open}
+                                aria-controls={`subtask-panel-${item.type}`}
+                                onClick={() => toggleExpanded(item.type)}
+                                className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-default"
+                              >
+                                <span
+                                  className={cn(
+                                    'truncate text-[12.5px]',
+                                    enabled ? 'text-foreground' : 'text-muted-foreground',
+                                  )}
+                                >
+                                  {subtaskLabel(item.type)}
+                                </span>
+                                {enabled && settings && (
+                                  <span
+                                    className="size-1.5 shrink-0 rounded-full bg-primary"
+                                    aria-label="已自定义"
+                                  />
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={!enabled}
+                                aria-label={
+                                  open
+                                    ? `收起「${subtaskLabel(item.type)}」配置`
+                                    : `展开「${subtaskLabel(item.type)}」配置`
+                                }
+                                onClick={() => toggleExpanded(item.type)}
+                                className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:invisible"
+                              >
+                                <ChevronDown
+                                  className={cn(
+                                    'size-4 transition-transform duration-200',
+                                    open && 'rotate-180',
+                                  )}
+                                />
+                              </button>
+                            </div>
+
+                            {open && (
+                              <div
+                                id={`subtask-panel-${item.type}`}
+                                className="animate-in border-t border-outline-variant/40 px-3 pb-1 pl-[2.75rem] fade-in-0 slide-in-from-top-1"
+                              >
+                                <div className="flex items-center justify-between gap-2 py-1">
+                                  <p className="text-[11px] text-muted-foreground">
+                                    {settings ? '已自定义，随任务一起保存' : '当前使用默认值'}
+                                  </p>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-7 shrink-0 gap-1 px-2 text-[11px] text-muted-foreground"
+                                    disabled={!settings}
+                                    onClick={() => resetSubtask(item.type)}
+                                  >
+                                    <RotateCcw className="size-3" />
+                                    恢复默认
+                                  </Button>
+                                </div>
+                                <SubtaskSettingsFields
+                                  type={item.type}
+                                  value={settings ?? {}}
+                                  onChange={(key, value) => setSettingValue(item.type, key, value)}
+                                />
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            )
-          })}
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+
+            <p className="px-1 text-[11px] text-muted-foreground">
+              点亮需要执行的子任务即可；点击已启用的卡片可展开配置，同一环节内的先后由流水线固定。
+            </p>
+          </div>
 
           {error && <p className="text-[12px] text-destructive">{error}</p>}
         </div>
