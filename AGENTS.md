@@ -170,6 +170,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - **不要**把输入框改回「填充式（filled）」：填充式要求容器本身就是 surface-container 级背景，与当前白色表单卡冲突。
 - 输入框 / 下拉框的 hover **只改边框**（`hover:border-outline-variant`），不要改背景（`hover:bg-accent` 会让白底控件整块变灰，破坏 outlined 形态）。
 - 禁止新增 `*.css` 文件；新增令牌写进 `index.css` 的 `:root` 与 `.dark`。
+- **Tooltip 跟随主题**：`components/ui/tooltip.tsx` 的 `TooltipContent` 用 `bg-popover text-popover-foreground` + `border border-outline-variant/60` + `elevation-2`，浅色下是白底深字、深色下是 `#24242b` 底浅字。**不要用 `bg-foreground text-background`**（反相配色）：深色主题里会变成浅色气泡，与整体暗色界面割裂。新增提示类浮层与此保持一致。
 
 ### 3.6 响应式断点
 
