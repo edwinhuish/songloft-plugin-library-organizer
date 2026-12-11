@@ -48,7 +48,7 @@ import { cn } from '@/lib/utils'
 const STORAGE_KEY = 'media-library-tasks'
 
 const ROW_GRID =
-  'grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.45fr)_112px_minmax(0,1.15fr)_136px_minmax(0,1.5fr)_112px] lg:items-center lg:gap-2'
+  'grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.45fr)_64px_minmax(0,1.15fr)_136px_minmax(0,1.5fr)_112px] lg:items-center lg:gap-2'
 
 function loadTasks(): ScheduleTask[] {
   try {
