@@ -229,12 +229,13 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
   - **每个子任务都是一张卡片**，背景统一 `bg-surface-lowest`，用边框区分状态：启用 = `border-outline-variant`；未启用 = `border-dashed border-outline-variant/60`。**不要**靠改背景色区分（会破坏与上方表单的视觉统一），也不要恢复「未启用不显示卡片」的版本——那样看不出子任务是一个个可操作的单元。
   - **子任务卡片用 `rounded-xl`（12px），不要用 `rounded-2xl`（16px）**：单行卡片高约 37px，16px 圆角会让两端接近半圆、整体看起来像胶囊药丸，与「Material 圆角矩形」的意图不符。12px 与同表单的 `Input` / `Select` 圆角一致。
   - **弹窗内部的卡片一律不加 `elevation-*`，只用描边分层**：弹窗本身已是 `elevation-3`，再给内部区块加阴影会出现「阴影叠阴影」的脏边，且白卡阴影落在白底上几乎看不出层次。内部卡片的写法统一为 `rounded-2xl border border-outline-variant/60 bg-surface-lowest`（行卡 `rounded-xl`），靠边框深浅（`outline-variant` vs `outline-variant/60`）与虚线/实线区分状态。`elevation-*` 只用于浮在页面之上的元素：弹窗本体（`elevation-3`）、下拉浮层（`elevation-3`）、分段控件的激活块（`elevation-1`）。
-  - **配置面板常驻展开，没有折叠态**：每个子任务的字段一律渲染在行下方，`border-t` 分隔 + `pl-[2.75rem]` 与图标对齐。不要恢复 `expanded` state、`ChevronDown` 箭头或任何手风琴逻辑——用户已明确要求「全部展开（包括未启用的）」。表单靠 `DialogContent pageScroll` 整层滚动，长度不是问题。
-  - **未启用时用 `<fieldset disabled>` 整组禁用**：`<fieldset disabled={!enabled} className="m-0 min-w-0 border-0 p-0">` 外层再叠 `opacity-55`。不要逐个字段传 `disabled`——`Select` / `MultiSelect` / `DirectoryInput` / `Switch` 都要单独接一遍；`fieldset` 一次性覆盖原生 `input` / `button` / `select`，`MultiSelect` 的触发按钮是原生 `<button>`，`DirectoryInput` 里是原生 `<input>`，都能被原生禁用。同时这种「可见但灰掉」比隐藏更能让用户明白启用后会配置什么。
+  - **卡片可折叠，且允许多个同时展开**：`expanded: SubtaskType[]`（**数组，不是单个值**）。点名称区或右侧 `ChevronDown` 切换该卡；勾选启用时确保该 type 在数组内（用 `Set` 去重），取消启用时移出。**不要**改回单开手风琴（`SubtaskType | null`）——用户需要在对照两个子任务的参数时同时看到它们。
+  - **勾选与展开解耦但单向联动**：点勾选框只改启用状态并「确保展开」，不改动其他卡的展开状态；点名称区/箭头只改展开状态。此前写成 `prev.includes(type) ? 移除 : 添加` 会在「先手动展开未启用卡、再点勾选」时把卡片收起来，必须区分 `wasEnabled` 与「当前是否在 expanded 里」。
+  - **未启用时用 `<fieldset disabled>` 整组禁用**：`<fieldset disabled={!enabled} className="m-0 min-w-0 border-0 p-0">` 外层再叠 `opacity-55`。不要逐个字段传 `disabled`——`Select` / `MultiSelect` / `DirectoryInput` / `Switch` 都要单独接一遍；`fieldset` 一次性覆盖原生 `input` / `button` / `select`，`MultiSelect` 的触发按钮是原生 `<button>`，`DirectoryInput` 里是原生 `<input>`，都能被原生禁用。
   - **「恢复默认」仅在启用且已自定义时出现**：未启用、或启用但仍是默认值时都不显示（`{enabled && settings && ...}`）。不要改成置灰常显——7 张卡右侧会排出一列灰按钮，噪音过大。
   - 字段用 `divide-y` 平铺。没有第二个保存按钮，改动写进草稿的 `subtaskSettings`，随外层「创建任务」/「保存修改」一起提交；停用子任务时同步删除其设置。字段渲染抽成 `SubtaskSettingsFields`（与 `SubtaskSettingsDialog` 共用同一份 `SUBTASK_SETTINGS` schema）。
   - 环节小节用 `role="group"` + `aria-labelledby` 关联标题，不要用 `Label htmlFor`（环节本身不是表单控件）。
-  - 历史演进（不要回退）：五层卡片嵌套 → 单层列表 + 分隔线（看不出可展开）→ 环节作为可展开节点 → 环节套整块描边盒子（三段大盒子，最丑）→ 「仅启用项成卡片」→「全部成卡片 + 虚线区分未启用 + 可折叠」→ 现在的「全部成卡片 + 配置常驻展开 + 未启用虚线描边且字段由 fieldset 禁用」。
+  - 历史演进（不要回退）：五层卡片嵌套 → 单层列表 + 分隔线（看不出可展开）→ 环节作为可展开节点 → 环节套整块描边盒子（三段大盒子，最丑）→ 「仅启用项成卡片」→「全部成卡片 + 虚线区分未启用 + 单开手风琴」→「全部常驻展开」→ 现在的「全部成卡片 + 可折叠且多开 + 未启用虚线描边且字段由 fieldset 禁用」。
   - 列表页的 `SubtaskSettingsDialog`（左列索引 + 右侧面板 + 「保存设置」）**保留**：那里没有任务表单可供挂载内联面板，弹窗是唯一入口。
 - 页面容器 `max-w-[1280px]` 居中。
 
