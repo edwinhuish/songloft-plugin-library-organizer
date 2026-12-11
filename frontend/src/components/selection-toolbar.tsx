@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { BatchActionDrawer } from '@/components/batch-action-drawer'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,26 +24,14 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { FolderNode, Track } from '@/data/mock-data'
+import type { BatchActionKey, FolderNode, Track } from '@/data/mock-data'
 import { isFolderEmpty } from '@/lib/library'
 import { cn } from '@/lib/utils'
 
-type ActionKey =
-  | 'scrape'
-  | 'organize'
-  | 'clean'
-  | 'convert'
-  | 'split'
-  | 'replace'
-  | 'index'
-  | 'duplicate'
-  | 'zh'
-  | 'garbled'
-  | 'loudness'
-  | 'close'
+type ActionKey = BatchActionKey | 'close'
 
 type ActionMeta = {
-  key: ActionKey
+  key: BatchActionKey
   label: string
   icon: LucideIcon
   hint: string
@@ -87,6 +76,15 @@ export function SelectionToolbar({
   onAction,
   onClose,
 }: SelectionToolbarProps) {
+  /** 抽屉里正在配置的操作；null 表示抽屉关闭 */
+  const [configuring, setConfiguring] = useState<BatchActionKey | null>(null)
+
+  /** 选中项切换后关闭抽屉，避免对着已失效的选择改设置 */
+  const [renderedCount, setRenderedCount] = useState(selectedCount)
+  if (renderedCount !== selectedCount) {
+    setRenderedCount(selectedCount)
+    setConfiguring(null)
+  }
   /** 每个操作的禁用原因；null 表示可用 */
   const disabledReason = useMemo<Record<ActionKey, string | null>>(() => {
     const formats = new Set(selectedTracks.map((track) => track.format))
@@ -154,12 +152,36 @@ export function SelectionToolbar({
   }, [recalc, selectedCount, selectedFolders.length])
 
   const hiddenActions = ACTIONS.slice(visibleCount)
+  const activeAction = ACTIONS.find((action) => action.key === configuring) ?? null
+
+  const totalSize = selectedTracks.reduce((sum, track) => sum + parseSizeToMb(track.size), 0)
+
+  /** 点击操作按钮：打开对应的设置抽屉，再次点击同一个按钮收起 */
+  const openDrawer = (key: BatchActionKey) => {
+    setConfiguring((prev) => (prev === key ? null : key))
+  }
 
   return (
     <div
       ref={wrapperRef}
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-4 sm:pb-6"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex flex-col items-center gap-2 px-3 pb-4 sm:pb-6"
     >
+      {activeAction && (
+        <BatchActionDrawer
+          key={activeAction.key}
+          actionKey={activeAction.key}
+          label={activeAction.label}
+          hint={activeAction.hint}
+          icon={activeAction.icon}
+          summary={`已选 ${selectedCount} 首 · ${totalSize.toFixed(1)} MB`}
+          onCancel={() => setConfiguring(null)}
+          onConfirm={() => {
+            setConfiguring(null)
+            onAction(activeAction.label)
+          }}
+        />
+      )}
+
       <div
         ref={barRef}
         className={cn(
@@ -177,8 +199,7 @@ export function SelectionToolbar({
           <div className="leading-tight whitespace-nowrap">
             <p className="text-[13px] font-medium text-neutral-900">已选 {selectedCount} 首</p>
             <p className="mt-0.5 text-[11px] text-neutral-500 tabular-nums">
-              {selectedTracks.reduce((sum, track) => sum + parseSizeToMb(track.size), 0).toFixed(1)}{' '}
-              MB
+              {totalSize.toFixed(1)} MB
               {selectedFolders.length > 0 && ` · ${selectedFolders.length} 个文件夹`}
             </p>
           </div>
@@ -195,7 +216,7 @@ export function SelectionToolbar({
               label={action.label}
               hint={action.hint}
               disabledReason={disabledReason[action.key]}
-              onClick={() => onAction(action.label)}
+              onClick={() => openDrawer(action.key)}
             />
           ))}
 
@@ -217,7 +238,7 @@ export function SelectionToolbar({
                     <DropdownMenuItem
                       key={action.key}
                       disabled={reason !== null}
-                      onSelect={() => onAction(action.label)}
+                      onSelect={() => openDrawer(action.key)}
                       className="gap-3 py-2"
                     >
                       <action.icon className="size-4 text-neutral-500" strokeWidth={1.8} />

@@ -762,6 +762,156 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
 /** 子任务设置值的形状：type → 字段键值对 */
 export type SubtaskSettings = Partial<Record<SubtaskType, Record<string, SettingValue>>>
 
+/* ------------------------------------------------------------
+   批量操作设置：曲库工作台底部操作栏点开抽屉时的表单 schema，
+   按操作的 ActionKey 索引；没有配置项的操作不出现在这里
+   ------------------------------------------------------------ */
+
+export type BatchActionKey =
+  | 'scrape'
+  | 'organize'
+  | 'clean'
+  | 'convert'
+  | 'split'
+  | 'replace'
+  | 'index'
+  | 'duplicate'
+  | 'zh'
+  | 'garbled'
+  | 'loudness'
+
+export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
+  scrape: SUBTASK_SETTINGS.scrape,
+  organize: SUBTASK_SETTINGS.organize,
+  split: SUBTASK_SETTINGS['split-cue'],
+  zh: SUBTASK_SETTINGS['zh-convert'],
+  garbled: SUBTASK_SETTINGS.garbled,
+  convert: [
+    {
+      kind: 'select',
+      key: 'format',
+      label: '目标格式',
+      hint: '无损之间转码不会二次损失，有损转无损只补容器',
+      options: ['FLAC', 'ALAC', 'WAV', 'AIFF', 'MP3', 'AAC', 'OGG'],
+      defaultValue: 'FLAC',
+    },
+    {
+      kind: 'select',
+      key: 'quality',
+      label: '编码质量',
+      hint: '仅对 MP3 / AAC / OGG 生效',
+      options: ['最高（320 kbps）', '较高（256 kbps）', '标准（192 kbps）', '较小（128 kbps）'],
+      defaultValue: '最高（320 kbps）',
+    },
+    { kind: 'switch', key: 'keepSource', label: '保留源文件', hint: '转换成功后不删除原文件' },
+    {
+      kind: 'switch',
+      key: 'preserveTags',
+      label: '保留全部标签',
+      hint: '封面、歌词与自定义字段一并写入',
+      defaultValue: true,
+    },
+  ],
+  replace: [
+    {
+      kind: 'text',
+      key: 'from',
+      label: '查找内容',
+      hint: '支持普通文本，暂不支持正则',
+      placeholder: '要替换掉的文本',
+    },
+    {
+      kind: 'text',
+      key: 'to',
+      label: '替换为',
+      placeholder: '留空表示删除',
+    },
+    {
+      kind: 'multiselect',
+      key: 'scope',
+      label: '生效范围',
+      hint: '勾选哪些字段参与替换',
+      options: ['文件名', '标题', '艺术家', '专辑', '专辑艺术家', '歌词'],
+      defaultValue: ['文件名', '标题'],
+    },
+    { kind: 'switch', key: 'caseSensitive', label: '区分大小写' },
+  ],
+  index: [
+    {
+      kind: 'select',
+      key: 'scope',
+      label: '索引范围',
+      hint: '重建会先清空旧索引再全量扫描',
+      options: ['增量更新', '全量重建'],
+      defaultValue: '增量更新',
+    },
+    { kind: 'switch', key: 'waveform', label: '生成波形缓存', hint: '用于播放器进度条预览' },
+    { kind: 'switch', key: 'coverCache', label: '提取专辑封面缓存' },
+  ],
+  duplicate: [
+    {
+      kind: 'select',
+      key: 'mode',
+      label: '比对方式',
+      hint: '声纹比对不受码率与格式影响',
+      options: ['声纹指纹', '文件哈希', '标签信息'],
+      defaultValue: '声纹指纹',
+    },
+    {
+      kind: 'number',
+      key: 'similarity',
+      label: '相似度阈值',
+      hint: '超过阈值即视为同一首',
+      min: 50,
+      max: 100,
+      suffix: '%',
+    },
+    {
+      kind: 'select',
+      key: 'scope',
+      label: '比对范围',
+      options: ['仅选中曲目', '整个曲库'],
+      defaultValue: '仅选中曲目',
+    },
+  ],
+  clean: [
+    {
+      kind: 'select',
+      key: 'target',
+      label: '清理对象',
+      hint: '只清理所选文件夹及其子目录',
+      options: ['空目录', '空目录与非音频文件'],
+      defaultValue: '空目录',
+    },
+    { kind: 'switch', key: 'keepCover', label: '保留纯封面目录', hint: '仅含封面图片的目录不删' },
+    { kind: 'switch', key: 'dryRun', label: '仅预览不删除' },
+  ],
+  loudness: [
+    {
+      kind: 'select',
+      key: 'target',
+      label: '目标响度',
+      hint: '流媒体平台普遍使用 -14 LUFS',
+      options: ['-14 LUFS', '-16 LUFS', '-23 LUFS（广播）'],
+      defaultValue: '-14 LUFS',
+    },
+    {
+      kind: 'number',
+      key: 'peak',
+      label: '峰值上限',
+      min: -6,
+      max: 0,
+      suffix: 'dB',
+    },
+    {
+      kind: 'switch',
+      key: 'skipLossy',
+      label: '跳过高压缩格式',
+      hint: 'MP3 / OGG 二次增益会放大底噪',
+    },
+  ],
+}
+
 /** 单个子任务的运行开关 */
 export type SubtaskRunFlags = {
   /** 出错即停止后续子任务 */

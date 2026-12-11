@@ -227,6 +227,11 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 4. 重算触发依赖：容器尺寸、栏体尺寸、`selectedCount`、`selectedFolders.length`。
 5. `disabledReason: Record<ActionKey, string | null>` 是按钮可用性的唯一来源；`null` = 可用，字符串 = 禁用原因（同时作为 tooltip / 菜单副标题）。新增操作须同步补 `ActionKey`、`ACTIONS`、`disabledReason` 三处。
 6. `parseSizeToMb` 为共享尺寸换算工具，改尺寸格式时一并更新。
+7. **点击任一操作按钮先打开设置抽屉，不直接提交**：`BatchActionDrawer`（`components/batch-action-drawer.tsx`）浮在操作栏正上方的居中卡片（`max-w-[440px]`、`rounded-2xl`、`elevation-3`、`animate-in slide-in-from-bottom-3`），底部固定「取消 / 开始执行」，只有「开始执行」才回调 `onAction(label)` 触发原来的 toast。
+   - 抽屉由 `configuring: BatchActionKey | null` 单状态控制（`null` 即关闭），点击同一个按钮二次点击收起、`Esc` 与右上角 × 关闭。`Esc` 监听挂在 `document` 上（抽屉不抢焦点，元素级 `onKeyDown` 收不到）。
+   - 字段复用 `SettingsFields`（`components/settings-fields.tsx`），schema 来自 `BATCH_ACTION_SETTINGS[actionKey]`（`data/mock-data.ts`），**11 个操作都必须有 schema**；能对应到刮削子任务的操作直接复用 `SUBTASK_SETTINGS` 的同一份定义，不要复制一份。
+   - 切换操作或选中项数量变化时用**渲染期状态调整**（`renderedKey` / `renderedCount` 对比）重置草稿，不要写 `useEffect` + `setState`。
+   - ⋯「更多操作」菜单里的项走**同一个** `openDrawer`，不要绕过抽屉直接 `onAction`。
 
 ### 4.5 `pages/scheduled-tasks.tsx`（刮削任务）
 
@@ -241,7 +246,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
   - `normalizeSubtaskOrder(order)` 是位次归一入口：保留已有顺序、去重、剔除未知类型，缺失的目录项按目录顺序补到末尾，保证结果恒为 7 项且无空缺。`normalizeSubtasks(types)` 仍负责启用集合的去重与非法值清理，**两者都不重排用户设定的先后**。保存前与 `loadTasks()` 各调一次；**不要**改回强制按目录顺序归位，否则用户调整的顺序会被悄悄还原。
   - 依赖链仍作为**默认顺序**存在（文件整理消费最终元数据，排在复制文件之后、处于最后；匹配依赖干净文件名，排在预处理之后；CUE 切割在单曲匹配之前）。新增子任务插到 `SUBTASK_CATALOG` 里语义最接近的位置，用户可在弹窗里改。
 - **子任务参数在任务弹窗内联展开，不再有独立设置弹窗**：`SubtaskConfigDialog` 已删除（`task-dialog.tsx` 不再 import 它）。卡片头部的折叠/展开图标只有一个 `ChevronDown`，未展开时靠 `-rotate-90` 转为朝右（见下条），切换 `expandedType`，**同一时刻只展开一个**（再次点击同一张卡即收起）；展开面板复用 `SubtaskSettingsFields`，改动直接写入任务草稿，随外层「创建任务 / 保存修改」一起提交。<br>展开面板底部（页脚）固定三件事：① 「恢复默认值」用 `Button variant="ghost"` + `RotateCcw`，`disabled={!settings && !flags}`，点击 `resetSubtask(type)` **同时清空该子任务的 `subtaskSettings[type]` 与 `subtaskFlags[type]`**，让字段回到 `SUBTASK_SETTINGS` schema 预设；② 「出错停止」与「演练模式」是**分段式开关组**（一个 `bg-surface-low` 胶囊轨道里两个 `role="switch"` 按钮，选中项 `bg-surface-lowest` + `elevation-1` + 图标转 `text-primary`），存在 `ScheduleTask.subtaskFlags[type]`（`{ stopOnError, demo }`），与 `subtaskSettings` 分开存放，**不要**把这两个布尔塞进字段 schema；字段名保留 `demo`（旧数据兼容），但界面文案统一为「演练模式」。③ 「文件整理」的 schema 里**不要**再放 `dryRun` 开关——演练语义已由页脚的全局开关统一承担，重复一个会让用户困惑。
-- 列表页的子任务 chip 是**纯展示标签**（`<span>`，无 `onClick`、无 hover 变色、无 title）：子任务参数只能在任务弹窗里内联编辑。`SubtaskSettingsDialog` / `SubtaskOrderList` / `SettingsBadge` 与「更多操作 → 子任务设置」入口均已删除，**不要**恢复独立设置弹窗。字段渲染器 `SubtaskSettingsFields` 已拆到独立文件 `components/subtask-settings-fields.tsx`（含 `SettingRow` / `LevelsInput`），只由 `TaskDialog` 复用。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels`），新增设置项只改 schema，不改渲染器。`directory` 类的字段（如 `copy.targetDir`）渲染为 `DirectoryInput`（§4.15），整行占满宽度。`levels` 是「目录层级」——多行下拉，每行选一项元数据（专辑艺术家 / 专辑 / 艺术家…），可增删、可重复，值为 `string[]`（如 `organize.levels`）。字段带 `group` 时，相邻同组字段上方会插一行小节标题（当前仅「音乐洗版」用）；组内**每个**字段都要写同名 `group`，渲染器只在与前一个字段的 `group` 不同时才插标题。
+- 列表页的子任务 chip 是**纯展示标签**（`<span>`，无 `onClick`、无 hover 变色、无 title）：子任务参数只能在任务弹窗里内联编辑。`SubtaskSettingsDialog` / `SubtaskOrderList` / `SettingsBadge` 与「更多操作 → 子任务设置」入口均已删除，**不要**恢复独立设置弹窗。字段渲染器已抽成通用组件 `SettingsFields`（`components/settings-fields.tsx`，含 `SettingRow` / `LevelsInput`），**同时被 `TaskDialog` 与批量操作抽屉 `BatchActionDrawer` 复用**（见 §4.4），新增字段类型只改这一个文件。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels`），新增设置项只改 schema，不改渲染器。`directory` 类的字段（如 `copy.targetDir`）渲染为 `DirectoryInput`（§4.15），整行占满宽度。`levels` 是「目录层级」——多行下拉，每行选一项元数据（专辑艺术家 / 专辑 / 艺术家…），可增删、可重复，值为 `string[]`（如 `organize.levels`）。字段带 `group` 时，相邻同组字段上方会插一行小节标题（当前仅「音乐洗版」用）；组内**每个**字段都要写同名 `group`，渲染器只在与前一个字段的 `group` 不同时才插标题。
 - **行内操作是「立即执行 / 运行日志 / 更多操作」三个按钮**：`ROW_GRID` 的末列宽度为 `112px`（两个 `size-9` 图标按钮 + 一个同尺寸的 `MoreVertical`），改列宽前先确认 4 个 `gap-0.5` 不会让卡片出现横向溢出。
   - 行容器 hover 用 `hover:bg-state-hover`（§3.5），暂停行的 `已暂停` 视觉用 `*:opacity-70` 只降内容、不降背景，理由见 §3.5。
   - **「启用状态」列只有 `Switch`，没有「已启用 / 已暂停」文字**：状态由开关本体（开/关）和任务名旁的 `已暂停` 胶囊表达，再加文字是重复。`Switch` 的 `aria-label` 已给出动作（「暂停 XXX」/「启用 XXX」），别删。窄屏下的小标签「启用状态」保留（仅 `lg:hidden`），它是移动端唯一的列名提示。该列宽度 `64px`（`Switch` 本体 `w-12` = 48px + 余量），**不要**再回到 `112px`。
@@ -508,10 +513,11 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 
 **新增批量操作**
 
-1. `SelectionToolbar` 的 `ActionKey` 加 key。
-2. `ACTIONS` 加 `{ key, label, icon, hint }`（icon 取自 lucide-react）。
+1. `BatchActionKey`（`data/mock-data.ts`）加 key。
+2. `ACTIONS`（`selection-toolbar.tsx`）加 `{ key, label, icon, hint }`（icon 取自 lucide-react）。
 3. `disabledReason` 返回值加同名 key（可用写 `null`）。
-4. 文案为中文短语，`hint` 说明该操作做什么。
+4. `BATCH_ACTION_SETTINGS[key]` 补 `SettingField[]`（找不到对应子任务时手写；能复用的直接指向 `SUBTASK_SETTINGS[...]`）。
+5. 文案为中文短语，`hint` 说明该操作做什么；字段 `hint` 说明该项怎么影响执行。
 
 **新增 mock 数据字段**
 
@@ -520,12 +526,12 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 
 **新增子任务设置项**
 
-1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels`），**不要**改 `SubtaskSettingsFields`。
+1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels`），**不要**改 `SettingsFields`（`components/settings-fields.tsx`）。
 2. `options` 只写显示文案；`key` 用 camelCase，与 `ScheduleTask.subtaskSettings` 里的字段名一致。需要为每个选项补一句说明时，加 `select` 专属的可选 `optionHints: Record<string, string>`（键为 option 原文），**不要**把选项改造成 `{ value, label }` 对象——持久化值、`MultiSelect` 标签展示、`initialTasks` 都按字符串比对，改结构会连带多处。
    - 说明文字必须经 `SelectItem` 的 `hint` 属性传入，由该基元渲染在 `SelectPrimitive.ItemText` **之外**：Radix 只把 `ItemText` 的内容回填到触发区，写进 `ItemText` 会让收起后也带上描述。这条对单选 Select 与多选下拉同样适用（多选标签只渲染 `option` 原文）。
 3. 未配置时的默认值一律由 `SettingRow` 回退，数据里无需预填：`multiselect` 取 `field.defaultValue`（缺省全选）；`levels` 取 `field.defaultValue`（缺省空数组）；`select` 取 `field.defaultValue`（缺省 `options[0]`）；`switch` 取 `field.defaultValue`（缺省 `false`）。
-4. 成组设置（如自动整理里的「音乐洗版」六项规则）给首个字段加 `group: '音乐洗版'`，后续同组字段也写同名 `group`；`SubtaskSettingsFields` 在组切换处插一行 11px 小节标题，不要为此加描边盒子或折叠容器。`levels` / `multiselect` / `directory` 都会整行占满，不需要额外布局处理。
-   - 若该组需要一个总开关控制整组显隐，把开关本身写成组内**第一个**字段、加 `kind: 'switch'` + `group`（同名）+ `groupToggle: true`，并显式 `defaultValue`（如「音乐洗版」取 `false`，默认不开启）。此时开关行自己承担分组标题职责（不再额外渲染 11px 小节标题），关闭时组内其余字段整块不渲染（不是禁用）。这套机制在 `SubtaskSettingsFields` 内部按 `groupToggle` 判定，新增分组无需改组件。
+4. 成组设置（如自动整理里的「音乐洗版」六项规则）给首个字段加 `group: '音乐洗版'`，后续同组字段也写同名 `group`；`SettingsFields` 在组切换处插一行 11px 小节标题，不要为此加描边盒子或折叠容器。`levels` / `multiselect` / `directory` 都会整行占满，不需要额外布局处理。
+   - 若该组需要一个总开关控制整组显隐，把开关本身写成组内**第一个**字段、加 `kind: 'switch'` + `group`（同名）+ `groupToggle: true`，并显式 `defaultValue`（如「音乐洗版」取 `false`，默认不开启）。此时开关行自己承担分组标题职责（不再额外渲染 11px 小节标题），关闭时组内其余字段整块不渲染（不是禁用）。这套机制在 `SettingsFields` 内部按 `groupToggle` 判定，新增分组无需改组件。
 5. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
 6. `npm run verify`，再在浏览器打开该子任务设置面板确认渲染。
 

@@ -11,20 +11,18 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { SUBTASK_SETTINGS } from '@/data/mock-data'
-import type { SettingField, SettingValue, SubtaskType } from '@/data/mock-data'
+import type { SettingField, SettingValue } from '@/data/mock-data'
 
-/** 一组子任务设置字段，渲染 `SUBTASK_SETTINGS[type]` 的 schema */
-export function SubtaskSettingsFields({
-  type,
+/** 一组设置字段，按传入的 `SettingField[]` schema 渲染；刮削子任务与批量操作共用 */
+export function SettingsFields({
+  fields,
   value,
   onChange,
 }: {
-  type: SubtaskType
+  fields: SettingField[]
   value: Record<string, SettingValue>
   onChange: (key: string, value: SettingValue) => void
 }) {
-  const fields = SUBTASK_SETTINGS[type]
   /** 该字段是否为分组总开关（渲染成分组标题行，并控制组内其余字段显隐） */
   const isGroupToggle = (field: SettingField) =>
     field.kind === 'switch' && field.groupToggle === true

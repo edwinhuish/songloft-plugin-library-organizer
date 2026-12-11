@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { ScheduleEditor } from '@/components/schedule-editor'
-import { SubtaskSettingsFields } from '@/components/subtask-settings-fields'
+import { SettingsFields } from '@/components/settings-fields'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -24,6 +24,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
   SUBTASK_CATALOG,
+  SUBTASK_SETTINGS,
   executionOrder,
   normalizeSubtaskOrder,
   normalizeSubtasks,
@@ -559,8 +560,8 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                     >
                       <div className="min-h-0">
                         <div className="flex flex-col gap-3 border-t border-outline-variant/40 px-3 pt-1 pb-3">
-                          <SubtaskSettingsFields
-                            type={type}
+                          <SettingsFields
+                            fields={SUBTASK_SETTINGS[type]}
                             value={settings ?? {}}
                             onChange={(key, value) => setSettingValue(type, key, value)}
                           />
