@@ -163,6 +163,8 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - 字号用**半像素精度**字面量：`text-[13px]`、`text-[11.5px]`、`text-[10.5px]`。
 - 深色模式：依赖 `.dark` class（由 `theme-provider` 切换），**不要**写 `dark:` 前缀以外的媒体查询。
 - **唯一例外**：底部批量操作栏按产品要求固定为白色（`bg-white` + `text-neutral-*`），不随主题变化。
+- **明暗层级约定（表单区）**：外层的「区块卡片」用 `bg-surface-lowest`（最亮）+ `elevation-1`；卡片**内部**的输入框、下拉、分段控件轨道、预览框一律用 `bg-surface-low`（更暗一级）。即「卡片白、控件浅紫」，靠明度差表达「哪个是可编辑的」。不要反过来（卡片浅紫、输入框白），那样卡片与控件互相争抢，也无法和旁边同级的白色卡片对齐。
+- 输入框 / 下拉框的 hover **只改边框**（`hover:border-outline-variant`），不要改背景（`hover:bg-accent` 会与上面的层级约定打架）。
 - 禁止新增 `*.css` 文件；新增令牌写进 `index.css` 的 `:root` 与 `.dark`。
 
 ### 3.6 响应式断点
@@ -222,7 +224,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - **TaskDialog 是六个同级小节**：`任务名称` → `执行目录` → `执行周期` → `预处理` → `匹配` → `文件整理`。三个环节**不是「子任务」的下级容器**，只是子任务区里的排版分隔（一行小字：环节名 + 说明 + `已启用 n/m`），子任务卡片直接跟在下面。
   - **每个子任务都是一张卡片**，背景统一 `bg-surface-lowest`，用边框区分状态：启用 = `border-outline-variant/60` + `elevation-1`；未启用 = `border-dashed border-outline-variant/70`。**不要**靠改背景色区分（会破坏与上方表单的视觉统一），也不要恢复「未启用不显示卡片」的版本——那样看不出子任务是一个个可操作的单元。
   - **卡片可折叠**：点名称区或右侧 `ChevronDown` 展开/收起该子任务的配置面板（`expanded: SubtaskType | null`，单开手风琴，避免 7 个子任务 × 3-5 字段把 `pageScroll` 表单撑爆）。**勾选即启用并自动展开**，停用则自动收起。行内是三段独立交互：勾选方块（`role="switch"`）、名称区（`<button aria-expanded>`）、箭头，不要把整行做成 `<button>`（内部还有 checkbox 与表单控件，嵌套会点击粘连）。
-  - 配置面板：`border-t` 分隔 + `pl-[2.75rem]` 与图标对齐，顶部一行「当前使用默认值 / 已自定义，随任务一起保存」+「恢复默认」，字段用 `divide-y` 平铺。没有第二个保存按钮，改动写进草稿的 `subtaskSettings`，随外层「创建任务」/「保存修改」一起提交；停用子任务时同步删除其设置。字段渲染抽成 `SubtaskSettingsFields`（与 `SubtaskSettingsDialog` 共用同一份 `SUBTASK_SETTINGS` schema）。
+  - 配置面板：`border-t` 分隔 + `pl-[2.75rem]` 与图标对齐，首行右端只有「恢复默认」按钮（**无自定义值时置灰，不要额外写「当前使用默认值 / 已自定义」之类的状态文案**——按钮灰掉本身就是状态），字段用 `divide-y` 平铺。没有第二个保存按钮，改动写进草稿的 `subtaskSettings`，随外层「创建任务」/「保存修改」一起提交；停用子任务时同步删除其设置。字段渲染抽成 `SubtaskSettingsFields`（与 `SubtaskSettingsDialog` 共用同一份 `SUBTASK_SETTINGS` schema）。
   - 环节小节用 `role="group"` + `aria-labelledby` 关联标题，不要用 `Label htmlFor`（环节本身不是表单控件）。
   - 历史演进（不要回退）：五层卡片嵌套 → 单层列表 + 分隔线（看不出可展开）→ 环节作为可展开节点 → 环节套整块描边盒子（三段大盒子，最丑）→ 「仅启用项成卡片」→ 现在的「全部成卡片 + 虚线区分未启用 + 可折叠」。
   - 列表页的 `SubtaskSettingsDialog`（左列索引 + 右侧面板 + 「保存设置」）**保留**：那里没有任务表单可供挂载内联面板，弹窗是唯一入口。
