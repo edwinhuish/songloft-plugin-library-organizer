@@ -251,8 +251,8 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                             className={cn(
                               'overflow-hidden rounded-xl border bg-surface-lowest transition-colors',
                               enabled
-                                ? 'border-outline-variant/60 elevation-1'
-                                : 'border-dashed border-outline-variant/70',
+                                ? 'border-outline-variant'
+                                : 'border-dashed border-outline-variant/60',
                             )}
                           >
                             <div className="flex items-center gap-2 px-3 py-2">
