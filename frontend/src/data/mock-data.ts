@@ -503,6 +503,8 @@ export type SettingField =
       min?: number
       max?: number
       suffix?: string
+      /** 未配置时的数值，缺省取 min（无 min 时取 0） */
+      defaultValue?: number
     }
   /** 开关：未配置时取 defaultValue（缺省 false） */
   | {
@@ -523,6 +525,8 @@ export type SettingField =
       hint?: string
       group?: string
       options: string[]
+      /** 选项的补充说明，按 option 文案索引；在下拉列表里显示为副标题 */
+      optionHints?: Record<string, string>
       defaultValue?: string[]
     }
   /** 目录层级：可增删的多行下拉，每行从 options 里选一项元数据，值按行序存放 */
@@ -867,12 +871,18 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
   ],
   duplicate: [
     {
-      kind: 'select',
+      kind: 'multiselect',
       key: 'mode',
       label: '比对方式',
-      hint: '声纹比对不受码率与格式影响',
-      options: ['声纹指纹', '文件哈希', '标签信息'],
-      defaultValue: '声纹指纹',
+      hint: '可同时启用多种方式，任意一种命中即视为重复',
+      options: ['Hash校验', '文件名校验', '元数据对比', '声纹检查'],
+      optionHints: {
+        Hash校验: '基于文件内容哈希值检测完全相同的文件',
+        文件名校验: '基于文件名相似度检测可能重复的文件',
+        元数据对比: '基于音乐收藏中标题、艺术家、专辑等元数据识别重复文件',
+        声纹检查: '通过音频特征识别重复文件，精度更高但速度相对较慢',
+      },
+      defaultValue: ['Hash校验', '文件名校验', '元数据对比', '声纹检查'],
     },
     {
       kind: 'number',
@@ -882,6 +892,7 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
       min: 50,
       max: 100,
       suffix: '%',
+      defaultValue: 80,
     },
     {
       kind: 'select',

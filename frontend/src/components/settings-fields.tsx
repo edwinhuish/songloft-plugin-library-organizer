@@ -193,6 +193,7 @@ function SettingRow({
           options={field.options}
           value={multiValue}
           onChange={onChange}
+          optionHints={field.optionHints}
           aria-label={field.label}
         />
       )}
@@ -230,10 +231,10 @@ function SettingRow({
             type="number"
             min={field.min}
             max={field.max}
-            value={typeof value === 'number' ? value : (field.min ?? 0)}
+            value={typeof value === 'number' ? value : (field.defaultValue ?? field.min ?? 0)}
             onChange={(event) => {
               const next = Number(event.target.value)
-              onChange(Number.isFinite(next) ? next : (field.min ?? 0))
+              onChange(Number.isFinite(next) ? next : (field.defaultValue ?? field.min ?? 0))
             }}
             className="h-9 rounded-lg pr-12 text-[12.5px] tabular-nums"
           />

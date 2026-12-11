@@ -12,6 +12,8 @@ type MultiSelectProps = {
   options: string[]
   value: string[]
   onChange: (value: string[]) => void
+  /** 选项的补充说明，按 option 文案索引；在下拉列表里显示为副标题 */
+  optionHints?: Record<string, string>
   /** 「全选」行的文案 */
   allLabel?: string
   /** 「反选」按钮的文案 */
@@ -32,6 +34,7 @@ export function MultiSelect({
   options,
   value,
   onChange,
+  optionHints,
   allLabel = '全选',
   invertLabel = '反选',
   placeholder = '未选择',
@@ -45,6 +48,7 @@ export function MultiSelect({
   const triggerRef = useRef<HTMLDivElement>(null)
 
   const allSelected = options.length > 0 && value.length === options.length
+  const hasHints = options.some((option) => optionHints?.[option])
   const keyword = query.trim().toLowerCase()
   const visible = keyword
     ? options.filter((option) => option.toLowerCase().includes(keyword))
@@ -191,9 +195,10 @@ export function MultiSelect({
         </div>
 
         <div className="max-h-[248px] overflow-y-auto p-1">
-          <div className="grid grid-cols-2 gap-x-1 gap-y-0.5">
+          <div className={cn('grid gap-x-1 gap-y-0.5', hasHints ? 'grid-cols-1' : 'grid-cols-2')}>
             {visible.map((option) => {
               const checked = value.includes(option)
+              const hint = optionHints?.[option]
               return (
                 <button
                   key={option}
@@ -205,10 +210,34 @@ export function MultiSelect({
                     stop(event)
                     toggle(option)
                   }}
-                  className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12px] outline-none select-none transition-[color] hover:bg-accent focus-visible:bg-accent"
+                  className={cn(
+                    'flex w-full cursor-pointer gap-1.5 rounded-lg px-2 text-left text-[12px] outline-none select-none transition-[color] hover:bg-accent focus-visible:bg-accent',
+                    hint ? 'items-start py-2' : 'items-center py-1.5',
+                  )}
                 >
-                  <span className="min-w-0 flex-1 truncate">{option}</span>
-                  {checked && (
+                  {/* 有副标题时勾选框靠上对齐标题行 */}
+                  {hint && (
+                    <span
+                      aria-hidden
+                      className={cn(
+                        'mt-0.5 grid size-3.5 shrink-0 place-items-center rounded-[3px] border transition-colors',
+                        checked
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : 'border-outline-variant',
+                      )}
+                    >
+                      {checked && <Check className="size-2.5" strokeWidth={3} />}
+                    </span>
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{option}</span>
+                    {hint && (
+                      <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                        {hint}
+                      </span>
+                    )}
+                  </span>
+                  {!hint && checked && (
                     <Check className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={2.5} />
                   )}
                 </button>

@@ -529,8 +529,9 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels`），**不要**改 `SettingsFields`（`components/settings-fields.tsx`）。
 2. `options` 只写显示文案；`key` 用 camelCase，与 `ScheduleTask.subtaskSettings` 里的字段名一致。需要为每个选项补一句说明时，加 `select` 专属的可选 `optionHints: Record<string, string>`（键为 option 原文），**不要**把选项改造成 `{ value, label }` 对象——持久化值、`MultiSelect` 标签展示、`initialTasks` 都按字符串比对，改结构会连带多处。
    - 说明文字必须经 `SelectItem` 的 `hint` 属性传入，由该基元渲染在 `SelectPrimitive.ItemText` **之外**：Radix 只把 `ItemText` 的内容回填到触发区，写进 `ItemText` 会让收起后也带上描述。这条对单选 Select 与多选下拉同样适用（多选标签只渲染 `option` 原文）。
-3. 未配置时的默认值一律由 `SettingRow` 回退，数据里无需预填：`multiselect` 取 `field.defaultValue`（缺省全选）；`levels` 取 `field.defaultValue`（缺省空数组）；`select` 取 `field.defaultValue`（缺省 `options[0]`）；`switch` 取 `field.defaultValue`（缺省 `false`）。
+3. 未配置时的默认值一律由 `SettingRow` 回退，数据里无需预填：`multiselect` 取 `field.defaultValue`（缺省全选）；`levels` 取 `field.defaultValue`（缺省空数组）；`select` 取 `field.defaultValue`（缺省 `options[0]`）；`switch` / `number` 取 `field.defaultValue`（分别缺省 `false` / `min`）。
    - 「联网检索」`scrape` 的 `defaultValue` 是产品定过的：匹配模式 `标准模式`、数据源 `QQ音乐 / 网易云音乐 / Spotify`、修改范围 = 除 `歌词(LRC文件)` 外的全部字段（不默认写 LRC，避免覆盖用户本地歌词）。改这三项前先确认，不要顺手「补齐」。凡是 `multiselect` 想默认全选以外的东西，都必须显式写 `defaultValue`。
+   - `select` 与 `multiselect` 都支持 `optionHints: Record<option, 副标题>`：`select` 在 `SelectItem` 的 `hint` 上渲染单行副标题；`multiselect` 在选项下方渲染 11px 灰色说明，且**只要有任一选项带 hint，整个下拉就切成单列**（双列塞不下副标题）、勾选框左移到文案上方对齐。「重复文件检查 → 比对方式」是首个用例。
 4. 成组设置（如自动整理里的「音乐洗版」六项规则）给首个字段加 `group: '音乐洗版'`，后续同组字段也写同名 `group`；`SettingsFields` 在组切换处插一行 11px 小节标题，不要为此加描边盒子或折叠容器。`levels` / `multiselect` / `directory` 都会整行占满，不需要额外布局处理。
    - 若该组需要一个总开关控制整组显隐，把开关本身写成组内**第一个**字段、加 `kind: 'switch'` + `group`（同名）+ `groupToggle: true`，并显式 `defaultValue`（如「音乐洗版」取 `false`，默认不开启）。此时开关行自己承担分组标题职责（不再额外渲染 11px 小节标题），关闭时组内其余字段整块不渲染（不是禁用）。这套机制在 `SettingsFields` 内部按 `groupToggle` 判定，新增分组无需改组件。
 5. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
