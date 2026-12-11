@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { Check, Plus, Settings2, Trash2 } from 'lucide-react'
+import { Check, Settings2 } from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { ScheduleEditor } from '@/components/schedule-editor'
 import { SubtaskSettingsDialog } from '@/components/subtask-settings-dialog'
@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { SUBTASK_CATALOG, SUBTASK_STAGES, sortSubtasks, subtaskLabel } from '@/data/mock-data'
+import { SUBTASK_CATALOG, SUBTASK_STAGES, sortSubtasks } from '@/data/mock-data'
 import type { ScheduleSpec, ScheduleTask, SubtaskSettings, SubtaskType } from '@/data/mock-data'
 import { describeSchedule, scheduleToCron, validateSchedule } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
@@ -84,26 +84,19 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
     setDraft((prev) => ({ ...prev, schedule: value, error: null }))
   const setError = (value: string | null) => setDraft((prev) => ({ ...prev, error: value }))
 
-  const addSubtask = (type: SubtaskType) => {
-    setDraft((prev) => ({
-      ...prev,
-      // 始终按流水线顺序落盘，与界面展示一致
-      subtasks: prev.subtasks.includes(type)
-        ? prev.subtasks
-        : sortSubtasks([...prev.subtasks, type]),
-      error: null,
-    }))
-  }
-
-  const removeSubtask = (type: SubtaskType) => {
+  const toggleSubtask = (type: SubtaskType) => {
     setDraft((prev) => {
-      const next = { ...prev.subtaskSettings }
-      delete next[type]
-      return {
-        ...prev,
-        subtasks: prev.subtasks.filter((item) => item !== type),
-        subtaskSettings: next,
+      if (prev.subtasks.includes(type)) {
+        const next = { ...prev.subtaskSettings }
+        delete next[type]
+        return {
+          ...prev,
+          subtasks: prev.subtasks.filter((item) => item !== type),
+          subtaskSettings: next,
+        }
       }
+      // 始终按流水线顺序落盘，与界面展示一致
+      return { ...prev, subtasks: sortSubtasks([...prev.subtasks, type]), error: null }
     })
   }
 
@@ -199,19 +192,21 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
               </p>
             </div>
 
-            {/* 子任务：按固定三环节分组，顺序由流水线决定，不开放排序 */}
+            {/* 子任务：固定三环节分组，全部列出，按需点亮；顺序由流水线决定，不开放排序 */}
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <Label>子任务</Label>
                 <span className="text-[11px] text-muted-foreground tabular-nums">
-                  {subtasks.length} 个 · 按环节顺序执行
+                  已启用 {subtasks.length} / {SUBTASK_CATALOG.length} · 按环节顺序执行
                 </span>
               </div>
 
-              <div className="flex flex-col gap-2 rounded-2xl border border-outline-variant/60 bg-surface-low p-2">
+              <div className="flex flex-col gap-2.5 rounded-2xl border border-outline-variant/60 bg-surface-low p-2">
                 {SUBTASK_STAGES.map((stage) => {
                   const stageItems = SUBTASK_CATALOG.filter((item) => item.stage === stage.key)
-                  const chosen = stageItems.filter((item) => subtasks.includes(item.type))
+                  const enabledCount = stageItems.filter((item) =>
+                    subtasks.includes(item.type),
+                  ).length
                   return (
                     <div key={stage.key} className="flex flex-col gap-1.5">
                       <div className="flex items-baseline gap-2 px-1">
@@ -221,77 +216,91 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                         <span className="truncate text-[10.5px] text-muted-foreground">
                           {stage.description}
                         </span>
+                        <span className="ml-auto shrink-0 text-[10.5px] text-muted-foreground tabular-nums">
+                          {enabledCount}/{stageItems.length}
+                        </span>
                       </div>
 
-                      {chosen.length === 0 ? (
-                        <p className="rounded-xl border border-dashed border-outline-variant/60 px-2.5 py-2 text-[11.5px] text-muted-foreground">
-                          未选择，本环节跳过
-                        </p>
-                      ) : (
-                        chosen.map((item) => {
-                          const Icon = SUBTASK_ICONS[item.type]
-                          return (
-                            <div
-                              key={item.type}
-                              className="flex items-center gap-2 rounded-xl bg-surface-lowest px-2.5 py-2 elevation-1"
+                      {stageItems.map((item) => {
+                        const Icon = SUBTASK_ICONS[item.type]
+                        const enabled = subtasks.includes(item.type)
+                        return (
+                          <div
+                            key={item.type}
+                            className={cn(
+                              'flex items-center gap-2 rounded-xl border px-2.5 py-2 transition-colors',
+                              enabled
+                                ? 'border-primary/30 bg-surface-lowest elevation-1'
+                                : 'border-dashed border-outline-variant/60 bg-transparent',
+                            )}
+                          >
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={enabled}
+                              aria-label={item.label}
+                              title={item.description}
+                              onClick={() => toggleSubtask(item.type)}
+                              className={cn(
+                                'grid size-4 shrink-0 place-items-center rounded-[5px] border transition-colors',
+                                enabled
+                                  ? 'border-primary bg-primary text-primary-foreground'
+                                  : 'border-outline-variant text-transparent hover:border-primary/50',
+                              )}
                             >
-                              <Icon className="size-4 shrink-0 text-primary" strokeWidth={1.8} />
-                              <span className="flex-1 truncate text-[12.5px]">
-                                {subtaskLabel(item.type)}
+                              <Check className="size-3" strokeWidth={3} />
+                            </button>
+
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              onClick={() => toggleSubtask(item.type)}
+                              title={item.description}
+                              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                            >
+                              <Icon
+                                className={cn(
+                                  'size-4 shrink-0',
+                                  enabled ? 'text-primary' : 'text-muted-foreground',
+                                )}
+                                strokeWidth={1.8}
+                              />
+                              <span
+                                className={cn(
+                                  'truncate text-[12.5px]',
+                                  enabled ? 'text-foreground' : 'text-muted-foreground',
+                                )}
+                              >
+                                {item.label}
                               </span>
-                              <div className="flex items-center gap-0.5">
-                                <IconButton
-                                  label={`设置「${subtaskLabel(item.type)}」`}
-                                  onClick={() => openSubtaskSettings(item.type)}
-                                >
-                                  <Settings2
-                                    className={cn(
-                                      'size-3.5',
-                                      subtaskSettings[item.type] && 'text-primary',
-                                    )}
-                                  />
-                                </IconButton>
-                                <IconButton
-                                  label="移除"
-                                  onClick={() => removeSubtask(item.type)}
-                                  danger
-                                >
-                                  <Trash2 className="size-3.5" />
-                                </IconButton>
-                              </div>
-                            </div>
-                          )
-                        })
-                      )}
+                            </button>
+
+                            {enabled ? (
+                              <IconButton
+                                label={`设置「${item.label}」`}
+                                onClick={() => openSubtaskSettings(item.type)}
+                              >
+                                <Settings2
+                                  className={cn(
+                                    'size-3.5',
+                                    subtaskSettings[item.type] && 'text-primary',
+                                  )}
+                                />
+                              </IconButton>
+                            ) : (
+                              <span className="w-7 shrink-0" aria-hidden />
+                            )}
+                          </div>
+                        )
+                      })}
                     </div>
                   )
                 })}
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                {SUBTASK_CATALOG.map((item) => {
-                  const Icon = SUBTASK_ICONS[item.type]
-                  const added = subtasks.includes(item.type)
-                  return (
-                    <button
-                      key={item.type}
-                      type="button"
-                      onClick={() => (added ? removeSubtask(item.type) : addSubtask(item.type))}
-                      title={item.description}
-                      className={cn(
-                        'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] transition-colors',
-                        added
-                          ? 'border-primary/40 bg-primary/12 text-primary'
-                          : 'border-outline-variant/70 text-foreground hover:bg-accent',
-                      )}
-                    >
-                      {added ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}
-                      <Icon className="size-3.5" strokeWidth={1.8} />
-                      <span className="truncate">{item.label}</span>
-                    </button>
-                  )
-                })}
-              </div>
+              <p className="px-1 text-[11px] text-muted-foreground">
+                点亮需要执行的子任务即可；同一环节内的先后由流水线固定，无需手动排序。
+              </p>
             </div>
 
             {error && <p className="text-[12px] text-destructive">{error}</p>}
@@ -324,14 +333,10 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
 function IconButton({
   label,
   onClick,
-  disabled,
-  danger,
   children,
 }: {
   label: string
   onClick: () => void
-  disabled?: boolean
-  danger?: boolean
   children: ReactNode
 }) {
   return (
@@ -340,14 +345,7 @@ function IconButton({
       aria-label={label}
       title={label}
       onClick={onClick}
-      disabled={disabled}
-      className={cn(
-        'grid size-7 place-items-center rounded-full text-muted-foreground transition-colors',
-        danger
-          ? 'hover:bg-destructive/12 hover:text-destructive'
-          : 'hover:bg-accent hover:text-foreground',
-        'disabled:pointer-events-none disabled:opacity-40',
-      )}
+      className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
     >
       {children}
     </button>
