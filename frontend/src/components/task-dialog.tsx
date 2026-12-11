@@ -249,7 +249,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                           <div
                             key={item.type}
                             className={cn(
-                              'overflow-hidden rounded-xl border bg-surface-lowest transition-colors',
+                              'overflow-hidden rounded-2xl border bg-surface-lowest transition-colors',
                               enabled
                                 ? 'border-outline-variant/60 elevation-1'
                                 : 'border-dashed border-outline-variant/70',
@@ -304,6 +304,20 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                                 )}
                               </button>
 
+                              {enabled && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="-mr-1 h-6 shrink-0 gap-1 px-1.5 text-[11px] text-muted-foreground"
+                                  title={settings ? '恢复默认' : '当前为默认值'}
+                                  disabled={!settings}
+                                  onClick={() => resetSubtask(item.type)}
+                                >
+                                  <RotateCcw className="size-3" />
+                                  恢复默认
+                                </Button>
+                              )}
+
                               <button
                                 type="button"
                                 disabled={!enabled}
@@ -327,20 +341,8 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                             {open && (
                               <div
                                 id={`subtask-panel-${item.type}`}
-                                className="animate-in border-t border-outline-variant/40 px-3 pb-1 pl-[2.75rem] fade-in-0 slide-in-from-top-1"
+                                className="animate-in border-t border-outline-variant/40 px-3 pt-1 pb-2 pl-[2.75rem] fade-in-0 slide-in-from-top-1"
                               >
-                                <div className="flex items-center justify-end py-1">
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-7 shrink-0 gap-1 px-2 text-[11px] text-muted-foreground"
-                                    disabled={!settings}
-                                    onClick={() => resetSubtask(item.type)}
-                                  >
-                                    <RotateCcw className="size-3" />
-                                    恢复默认
-                                  </Button>
-                                </div>
                                 <SubtaskSettingsFields
                                   type={item.type}
                                   value={settings ?? {}}

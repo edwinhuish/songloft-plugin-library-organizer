@@ -62,7 +62,7 @@ export function ScheduleEditor({ value, onChange, now = new Date() }: ScheduleEd
   const cron = scheduleToCron(value)
 
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-outline-variant/60 bg-surface-lowest p-3">
+    <div className="flex flex-col gap-3 rounded-2xl border border-outline-variant/60 bg-surface-lowest p-3 elevation-1">
       {/* 周期类型分段切换 */}
       <div
         role="tablist"
