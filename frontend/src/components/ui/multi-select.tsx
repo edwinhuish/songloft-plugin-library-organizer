@@ -173,7 +173,7 @@ export function MultiSelect({
               stop(event)
               onChange(allSelected ? [] : [...options])
             }}
-            className="shrink-0 cursor-pointer rounded-md px-1.5 py-1 text-[11px] text-muted-foreground outline-none transition-colors select-none hover:bg-accent hover:text-foreground focus-visible:bg-accent"
+            className="shrink-0 cursor-pointer rounded-md px-1.5 py-1 text-[11px] text-muted-foreground outline-none transition-[color] select-none hover:bg-accent hover:text-foreground focus-visible:bg-accent"
           >
             {allLabel}
           </button>
@@ -184,7 +184,7 @@ export function MultiSelect({
               stop(event)
               onChange(options.filter((option) => !value.includes(option)))
             }}
-            className="shrink-0 cursor-pointer rounded-md px-1.5 py-1 text-[11px] text-muted-foreground outline-none transition-colors select-none hover:bg-accent hover:text-foreground focus-visible:bg-accent"
+            className="shrink-0 cursor-pointer rounded-md px-1.5 py-1 text-[11px] text-muted-foreground outline-none transition-[color] select-none hover:bg-accent hover:text-foreground focus-visible:bg-accent"
           >
             {invertLabel}
           </button>
@@ -205,7 +205,7 @@ export function MultiSelect({
                     stop(event)
                     toggle(option)
                   }}
-                  className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12px] outline-none select-none transition-colors hover:bg-accent focus-visible:bg-accent"
+                  className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12px] outline-none select-none transition-[color] hover:bg-accent focus-visible:bg-accent"
                 >
                   <span className="min-w-0 flex-1 truncate">{option}</span>
                   {checked && (
