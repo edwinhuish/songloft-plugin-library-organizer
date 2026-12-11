@@ -249,12 +249,14 @@ export function ScheduledTasksPage() {
                 <div className="flex min-w-0 items-start gap-1.5">
                   <span className="mt-0.5 text-[11px] text-muted-foreground lg:hidden">目录</span>
                   <FolderOpen className="mt-px hidden size-3.5 shrink-0 text-muted-foreground lg:block" />
-                  <span
-                    className="truncate font-mono text-[11.5px] text-muted-foreground"
-                    title={task.directory}
-                  >
-                    {task.directory}
-                  </span>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="truncate font-mono text-[11.5px] text-muted-foreground">
+                        {task.directory}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent side="top">{task.directory}</TooltipContent>
+                  </Tooltip>
                 </div>
 
                 {/* 执行周期 */}

@@ -173,6 +173,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - **禁止整行 `opacity-*` 做「禁用态」**：整行透明度会把 hover 背景一起削弱，同一 hover 在不同行呈现两种深浅。禁用/暂停行改为只降内容不透明度（`*:opacity-70`），背景层保持不透明。
 - 禁止新增 `*.css` 文件；新增令牌写进 `index.css` 的 `:root` 与 `.dark`。
 - **Tooltip 跟随主题**：`components/ui/tooltip.tsx` 的 `TooltipContent` 用 `bg-popover text-popover-foreground` + `border border-outline-variant/60` + `elevation-2`，浅色下是白底深字、深色下是 `#24242b` 底浅字。**不要用 `bg-foreground text-background`**（反相配色）：深色主题里会变成浅色气泡，与整体暗色界面割裂。新增提示类浮层与此保持一致。
+- **禁止用 HTML 原生 `title` 属性做提示**：浏览器原生 tooltip 是黑色系统气泡，不受令牌与主题控制（明亮主题下会突然冒出一块黑底）。需要悬停提示时一律用 `Tooltip` + `TooltipTrigger asChild` + `TooltipContent`（`TooltipProvider` 已在 `App.tsx` 挂载，无需再包）。省略号截断的文本，把触发元素设为被截断的那个 `span` 本身。
 
 ### 3.6 响应式断点
 
