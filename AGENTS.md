@@ -169,6 +169,8 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - **其余卡片内部的分段控件轨道与预览框**仍用 `bg-surface-low`（比卡片暗一级），因为它们是「卡片里的凹槽」而不是可编辑输入框，凹下去更符合 Material 的分层语义。
 - **不要**把输入框改回「填充式（filled）」：填充式要求容器本身就是 surface-container 级背景，与当前白色表单卡冲突。
 - 输入框 / 下拉框的 hover **只改边框**（`hover:border-outline-variant`），不要改背景（`hover:bg-accent` 会让白底控件整块变灰，破坏 outlined 形态）。
+- **列表整行 hover 用状态层令牌 `hover:bg-state-hover`**（`--state-hover` → `@theme inline` 的 `--color-state-hover`，浅色 10% 主色 / 深色 14% 主色）：它是主色淡染，与表头 `bg-surface-low`（深色 `#1b1b21`）天然拉开色相与明度。**不要**用 `hover:bg-accent/40`——`accent` 在深色下算出的行 hover（≈`#1b1b22`）与表头几乎同色，悬停后失去层次。
+- **禁止整行 `opacity-*` 做「禁用态」**：整行透明度会把 hover 背景一起削弱，同一 hover 在不同行呈现两种深浅。禁用/暂停行改为只降内容不透明度（`*:opacity-70`），背景层保持不透明。
 - 禁止新增 `*.css` 文件；新增令牌写进 `index.css` 的 `:root` 与 `.dark`。
 - **Tooltip 跟随主题**：`components/ui/tooltip.tsx` 的 `TooltipContent` 用 `bg-popover text-popover-foreground` + `border border-outline-variant/60` + `elevation-2`，浅色下是白底深字、深色下是 `#24242b` 底浅字。**不要用 `bg-foreground text-background`**（反相配色）：深色主题里会变成浅色气泡，与整体暗色界面割裂。新增提示类浮层与此保持一致。
 
@@ -239,6 +241,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - **子任务参数在任务弹窗内联展开，不再有独立设置弹窗**：`SubtaskConfigDialog` 已删除（`task-dialog.tsx` 不再 import 它）。卡片头部的折叠/展开图标只有一个 `ChevronDown`，未展开时靠 `-rotate-90` 转为朝右（见下条），切换 `expandedType`，**同一时刻只展开一个**（再次点击同一张卡即收起）；展开面板复用 `SubtaskSettingsFields`，改动直接写入任务草稿，随外层「创建任务 / 保存修改」一起提交。<br>展开面板底部（页脚）固定三件事：① 「恢复默认值」用 `Button variant="ghost"` + `RotateCcw`，`disabled={!settings && !flags}`，点击 `resetSubtask(type)` **同时清空该子任务的 `subtaskSettings[type]` 与 `subtaskFlags[type]`**，让字段回到 `SUBTASK_SETTINGS` schema 预设；② 「出错停止」与「演练模式」是**分段式开关组**（一个 `bg-surface-low` 胶囊轨道里两个 `role="switch"` 按钮，选中项 `bg-surface-lowest` + `elevation-1` + 图标转 `text-primary`），存在 `ScheduleTask.subtaskFlags[type]`（`{ stopOnError, demo }`），与 `subtaskSettings` 分开存放，**不要**把这两个布尔塞进字段 schema；字段名保留 `demo`（旧数据兼容），但界面文案统一为「演练模式」。③ 「文件整理」的 schema 里**不要**再放 `dryRun` 开关——演练语义已由页脚的全局开关统一承担，重复一个会让用户困惑。
 - 列表页的子任务 chip 是**纯展示标签**（`<span>`，无 `onClick`、无 hover 变色、无 title）：子任务参数只能在任务弹窗里内联编辑。`SubtaskSettingsDialog` / `SubtaskOrderList` / `SettingsBadge` 与「更多操作 → 子任务设置」入口均已删除，**不要**恢复独立设置弹窗。字段渲染器 `SubtaskSettingsFields` 已拆到独立文件 `components/subtask-settings-fields.tsx`（含 `SettingRow` / `LevelsInput`），只由 `TaskDialog` 复用。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels`），新增设置项只改 schema，不改渲染器。`directory` 类的字段（如 `copy.targetDir`）渲染为 `DirectoryInput`（§4.15），整行占满宽度。`levels` 是「目录层级」——多行下拉，每行选一项元数据（专辑艺术家 / 专辑 / 艺术家…），可增删、可重复，值为 `string[]`（如 `organize.levels`）。字段带 `group` 时，相邻同组字段上方会插一行小节标题（当前仅「音乐洗版」用）；组内**每个**字段都要写同名 `group`，渲染器只在与前一个字段的 `group` 不同时才插标题。
 - **行内操作是「立即执行 / 运行日志 / 更多操作」三个按钮**：`ROW_GRID` 的末列宽度为 `112px`（两个 `size-9` 图标按钮 + 一个同尺寸的 `MoreVertical`），改列宽前先确认 4 个 `gap-0.5` 不会让卡片出现横向溢出。
+  - 行容器 hover 用 `hover:bg-state-hover`（§3.5），暂停行的 `已暂停` 视觉用 `*:opacity-70` 只降内容、不降背景，理由见 §3.5。
   - 两个图标按钮复用文件底部同文件的 `IconAction`：`size-9` 圆形 + `Tooltip side="top"`，class 与「更多操作」一致（`hover:bg-accent` + `focus-visible:ring-[3px]`），**新增行内操作一律走它**，不要单独写按钮。
   - 「更多操作」`DropdownMenu` 里的「立即执行」「运行日志」与行内按钮调用**同一个** `runTask` / `setLogTask`，两处入口必须同时存在，不要二选一。
   - `runTask` 是纯前端演示：只把该任务的 `lastRun` 改成「刚刚 手动执行」并 `toast.success`，不产生新的日志记录（日志来自 mock 的 `taskRunLogs`）。

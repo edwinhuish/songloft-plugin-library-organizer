@@ -215,9 +215,9 @@ export function ScheduledTasksPage() {
                 key={task.id}
                 className={cn(
                   ROW_GRID,
-                  'px-4 py-3.5 transition-colors hover:bg-accent/40',
+                  'px-4 py-3.5 transition-colors hover:bg-state-hover',
                   index !== tasks.length - 1 && 'border-b border-outline-variant/35',
-                  !task.enabled && 'opacity-70',
+                  !task.enabled && '*:opacity-70',
                 )}
               >
                 {/* 任务名称 */}
