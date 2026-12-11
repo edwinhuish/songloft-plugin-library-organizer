@@ -231,7 +231,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
   - **弹窗内部的卡片一律不加 `elevation-*`，只用描边分层**：弹窗本身已是 `elevation-3`，再给内部区块加阴影会出现「阴影叠阴影」的脏边，且白卡阴影落在白底上几乎看不出层次。内部卡片的写法统一为 `rounded-2xl border border-outline-variant/60 bg-surface-lowest`（行卡 `rounded-xl`），靠边框深浅（`outline-variant` vs `outline-variant/60`）与虚线/实线区分状态。`elevation-*` 只用于浮在页面之上的元素：弹窗本体（`elevation-3`）、下拉浮层（`elevation-3`）、分段控件的激活块（`elevation-1`）。
   - **卡片可折叠，且允许多个同时展开**：`expanded: SubtaskType[]`（**数组，不是单个值**）。点名称区或右侧 `ChevronDown` 切换该卡；勾选启用时确保该 type 在数组内（用 `Set` 去重），取消启用时移出。**不要**改回单开手风琴（`SubtaskType | null`）——用户需要在对照两个子任务的参数时同时看到它们。
   - **勾选与展开解耦但单向联动**：点勾选框只改启用状态并「确保展开」，不改动其他卡的展开状态；点名称区/箭头只改展开状态。此前写成 `prev.includes(type) ? 移除 : 添加` 会在「先手动展开未启用卡、再点勾选」时把卡片收起来，必须区分 `wasEnabled` 与「当前是否在 expanded 里」。
-  - **未启用时用 `<fieldset disabled>` 整组禁用**：`<fieldset disabled={!enabled} className="m-0 min-w-0 border-0 p-0">` 外层再叠 `opacity-55`。不要逐个字段传 `disabled`——`Select` / `MultiSelect` / `DirectoryInput` / `Switch` 都要单独接一遍；`fieldset` 一次性覆盖原生 `input` / `button` / `select`，`MultiSelect` 的触发按钮是原生 `<button>`，`DirectoryInput` 里是原生 `<input>`，都能被原生禁用。
+  - **未启用时用 `<fieldset disabled>` 整组禁用**：`<fieldset disabled={!enabled} className="m-0 min-w-0 border-0 p-0">` 外层再叠 `opacity-55`。不要逐个字段传 `disabled`——`Select` / `MultiSelect` / `DirectoryInput` / `Switch` 都要单独接一遍；`fieldset` 一次性覆盖原生 `input` / `button` / `select`，`DirectoryInput` 里是原生 `<input>`，能被原生禁用。**例外**：`MultiSelect` 的触发区是 `div role="combobox"`（内部有标签删除按钮，button 不能嵌套 button），不受 `fieldset` 原生禁用影响，靠组件内的 `locked()` 显式拦截，见 §4.11。
   - **「恢复默认」仅在启用且已自定义时出现**：未启用、或启用但仍是默认值时都不显示（`{enabled && settings && ...}`）。不要改成置灰常显——7 张卡右侧会排出一列灰按钮，噪音过大。
   - 字段用 `divide-y` 平铺。没有第二个保存按钮，改动写进草稿的 `subtaskSettings`，随外层「创建任务」/「保存修改」一起提交；停用子任务时同步删除其设置。字段渲染抽成 `SubtaskSettingsFields`（与 `SubtaskSettingsDialog` 共用同一份 `SUBTASK_SETTINGS` schema）。
   - 环节小节用 `role="group"` + `aria-labelledby` 关联标题，不要用 `Label htmlFor`（环节本身不是表单控件）。
@@ -288,15 +288,17 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 ### 4.11 `components/ui/multi-select.tsx`（多选下拉基元）
 
-子任务设置里「数据源」「修改范围」使用的自建多选控件，改动时保持以下不变量：
+子任务设置里「数据源」「修改范围」使用的自建多选控件（标签化 Select），改动时保持以下不变量：
 
-1. **不能换成 Radix `Select` 或 `DropdownMenuItem`**：两者选中后都会自动关闭菜单，与产品要求的「点其它项不收起」冲突。实现为 `DropdownMenu` + 原生 `<button role="menuitemcheckbox">`，在 `onClick` 里 `preventDefault()` + `stopPropagation()` 阻止 Radix 的关闭行为。
-2. 顶部固定「全选」行（`allLabel`，默认 `全选`）：全选 → `[...options]`，已全选时再点 → `[]`。
-3. 勾选标记为左侧 4px 圆角方块 + `Check` 图标（选中态 `bg-primary`），不要改成高亮背景。
-4. `onChange` 输出**按 `options` 顺序**排列（`options.filter(...)`），保证触发按钮摘要与持久化值稳定。
-5. 触发按钮摘要：全选 → `allLabel`；空 → `placeholder`（默认「未选择」）；否则 `已选 N 项`。页脚显示 `已选择全部` 或 `已选 N / M 项`。
-6. 通过 `aria-label` 传入字段名（如 `field.label`），否则同类下拉在屏幕阅读器里同名无法区分。
-7. `MultiSelect` 只是 UI 基元，**不含**默认值逻辑；「未配置时默认全选」由调用方（`SettingRow` 的 `multiValue`）负责。
+1. **不能换成 Radix `Select` 或 `DropdownMenuItem`**：两者选中后都会自动关闭菜单，与产品要求的「点其它项不收起」冲突。实现为 `DropdownMenu` + 原生 `<button role="menuitemcheckbox">`，在 `onPointerDown` / `onClick` 里 `preventDefault()` + `stopPropagation()` 阻止 Radix 的关闭行为。
+2. **触发区是 `div role="combobox"`（不是 `button`）**：内部要放标签删除按钮与清空按钮，button 不能嵌套 button；因此无法被 `<fieldset disabled>` 原生禁用，改用 `locked()` 读 `closest('fieldset:disabled')` 显式拦截展开，并加 `[fieldset:disabled_&]:` 变体兜底样式。
+3. **已选项在触发区以标签展示**：每个标签带一颗 `X` 删除按钮（`aria-label="移除「xxx」"`），末尾一枚圆形 ⊗ 清空全部；空值显示 `placeholder`。不是「已选 N 项」摘要文案。
+4. **下拉是一个工具区**：首行 = 搜索框 +「全选」+「反选」横排，**「全选」必须在「反选」左侧**。
+5. 选项为**两列网格**（`grid grid-cols-2`），勾选项右侧显示 `Check`，文字颜色不变；**选项格子不加灰色底**，只在 hover / focus 时 `bg-accent`。
+6. 搜索词由 `query` 状态控制，收起时清空；无匹配时渲染「没有匹配的选项」空态。
+7. `onChange` 输出**按 `options` 顺序**排列（`options.filter(...)`），保证标签顺序与持久化值稳定。全选 = `[...options]`，已全选时再点 = `[]`；反选 = `options.filter((o) => !value.includes(o))`。
+8. 通过 `aria-label` 传入字段名（如 `field.label`），否则同类下拉在屏幕阅读器里同名无法区分。
+9. `MultiSelect` 只是 UI 基元，**不含**默认值逻辑；「未配置时默认全选」由调用方（`SettingRow` 的 `multiValue`）负责。
 
 ### 4.12 `lib/schedule.ts`（执行周期纯函数）
 
@@ -478,7 +480,7 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 **新增子任务设置项**
 
 1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `text` / `directory` / `number` / `switch` / `multiselect`），**不要**改 `SubtaskSettingsDialog` 或 `SubtaskSettingsFields`。
-2. `options` 只写显示文案；`key` 用 camelCase，与 `ScheduleTask.subtaskSettings` 里的字段名一致。需要为每个选项补一句说明时，加 `select` 专属的可选 `optionHints: Record<string, string>`（键为 option 原文），**不要**把选项改造成 `{ value, label }` 对象——持久化值、`MultiSelect` 摘要、`initialTasks` 都按字符串比对，改结构会连带多处。
+2. `options` 只写显示文案；`key` 用 camelCase，与 `ScheduleTask.subtaskSettings` 里的字段名一致。需要为每个选项补一句说明时，加 `select` 专属的可选 `optionHints: Record<string, string>`（键为 option 原文），**不要**把选项改造成 `{ value, label }` 对象——持久化值、`MultiSelect` 标签展示、`initialTasks` 都按字符串比对，改结构会连带多处。
 3. 多选默认「全选」由 `SettingRow` 的 `multiValue` 回退处理，无需在数据里预填。
 4. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
 5. `npm run verify`，再在浏览器打开该子任务设置面板确认渲染。
