@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
 import { FolderOpen } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { folderTree } from '@/data/mock-data'
-import { listFolderPaths, suggestDirectories } from '@/lib/library'
+import { listFolderPaths, isKnownDirectory, suggestDirectories } from '@/lib/library'
 import { cn } from '@/lib/utils'
 
 /** 下拉最大高度（px），空间不足时按可用空间收缩 */
@@ -40,7 +39,9 @@ export function DirectoryInput({
 
   const paths = useMemo(() => listFolderPaths(folderTree), [])
   const suggestions = useMemo(() => suggestDirectories(paths, value), [paths, value])
-  const expanded = open && suggestions.length > 0
+  const knownDirectory = useMemo(() => isKnownDirectory(paths, value), [paths, value])
+  // 选中叶子目录时虽无候选，仍保持下拉展开并给出空态提示
+  const expanded = open && (suggestions.length > 0 || knownDirectory)
 
   /** 根据输入框与视口的相对位置决定展开方向与可用高度 */
   const updatePlacement = useCallback(() => {
@@ -59,18 +60,10 @@ export function DirectoryInput({
     setOpen(true)
   }, [updatePlacement])
 
+  /** 选中后回填整段路径但保持下拉展开，直接进入该目录继续挑选子目录 */
   const select = (path: string) => {
     onChange(path)
-    setOpen(false)
-  }
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Escape' && expanded) {
-      // 只收起下拉，不连带关闭外层弹窗
-      event.preventDefault()
-      event.stopPropagation()
-      setOpen(false)
-    }
+    updatePlacement()
   }
 
   // 点击外部或焦点移出时收起；展开期间跟随滚动与窗口尺寸变化重新计算方向
@@ -88,13 +81,26 @@ export function DirectoryInput({
     const handleScroll = (event: Event) => {
       if (!isInside(event.target)) updatePlacement()
     }
+    /**
+     * Escape 只收起下拉：Radix 的 DismissableLayer 在 document 捕获阶段监听 Escape，
+     * React 合成事件（根容器冒泡）拦不住它，因此必须用 window 捕获阶段抢在前面，
+     * 否则一次 Escape 会连外层弹窗一起关掉。
+     */
+    const handleKeydown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(false)
+    }
     document.addEventListener('pointerdown', handlePointerDown)
     document.addEventListener('focusin', handleFocusIn)
+    window.addEventListener('keydown', handleKeydown, true)
     window.addEventListener('resize', updatePlacement)
     window.addEventListener('scroll', handleScroll, true)
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown)
       document.removeEventListener('focusin', handleFocusIn)
+      window.removeEventListener('keydown', handleKeydown, true)
       window.removeEventListener('resize', updatePlacement)
       window.removeEventListener('scroll', handleScroll, true)
     }
@@ -114,7 +120,6 @@ export function DirectoryInput({
           }}
           onFocus={openMenu}
           onClick={openMenu}
-          onKeyDown={handleKeyDown}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={expanded}
@@ -134,23 +139,29 @@ export function DirectoryInput({
           onMouseDown={(event) => event.preventDefault()}
         >
           <ul id={listId} role="listbox" aria-label="候选目录">
-            {suggestions.map((path) => (
-              <li key={path}>
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={path === value}
-                  onClick={() => select(path)}
-                  className={cn(
-                    'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none select-none',
-                    'hover:bg-accent focus-visible:bg-accent',
-                  )}
-                >
-                  <FolderOpen className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} />
-                  <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{path}</span>
-                </button>
+            {suggestions.length === 0 ? (
+              <li className="px-2.5 py-2 text-[11.5px] text-muted-foreground">
+                该目录下没有子目录
               </li>
-            ))}
+            ) : (
+              suggestions.map((path) => (
+                <li key={path}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={path === value}
+                    onClick={() => select(path)}
+                    className={cn(
+                      'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none select-none',
+                      'hover:bg-accent focus-visible:bg-accent',
+                    )}
+                  >
+                    <FolderOpen className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} />
+                    <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{path}</span>
+                  </button>
+                </li>
+              ))
+            )}
           </ul>
         </div>
       )}

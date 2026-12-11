@@ -62,6 +62,11 @@ export function suggestDirectories(paths: string[], input: string): string[] {
   return paths.filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'))
 }
 
+/** 归一化后的输入是否正好等于某个已知目录（忽略末尾多余斜杠） */
+export function isKnownDirectory(paths: string[], input: string): boolean {
+  return paths.includes(normalizeQuery(input))
+}
+
 function normalizeQuery(input: string): string {
   const trimmed = input.trim()
   // 根路径 `/` 只保留一个斜杠，其余去掉尾部的斜杠
