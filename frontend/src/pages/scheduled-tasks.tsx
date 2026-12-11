@@ -166,7 +166,7 @@ export function ScheduledTasksPage() {
           <div>
             <h1 className="text-[22px] leading-7 font-medium tracking-tight">刮削任务</h1>
             <p className="mt-1 text-[12.5px] text-muted-foreground">
-              按周期自动扫描执行目录，依次完成预处理、刮削与文件整理
+              按周期自动扫描执行目录，依次完成预处理、匹配与文件整理
             </p>
           </div>
           <Button onClick={openCreate} className="gap-1.5">
@@ -212,7 +212,7 @@ export function ScheduledTasksPage() {
               </span>
               <p className="text-[14px] font-medium">还没有刮削任务</p>
               <p className="max-w-xs text-[12px] text-muted-foreground">
-                创建第一个任务，让曲库在后台自动整理、刮削与转换
+                创建第一个任务，让曲库在后台自动整理、匹配与转换
               </p>
               <Button variant="tonal" size="sm" onClick={openCreate}>
                 新建任务

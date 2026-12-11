@@ -49,7 +49,12 @@ type ActionMeta = {
 }
 
 const ACTIONS: ActionMeta[] = [
-  { key: 'scrape', label: '刮削', icon: Sparkles, hint: '从音乐库抓取标签、封面与年份' },
+  {
+    key: 'scrape',
+    label: '联网检索',
+    icon: Sparkles,
+    hint: '到在线音乐数据库检索并匹配标签、封面',
+  },
   {
     key: 'organize',
     label: '整理文件',

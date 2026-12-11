@@ -349,7 +349,7 @@ export type SubtaskType =
 
 /**
  * 任务流水线的固定环节。子任务之间有硬依赖（整理依赖最终元数据、
- * 刮削依赖干净的文件名），顺序由系统保证，不开放给用户调整。
+ * 匹配依赖干净的文件名），顺序由系统保证，不开放给用户调整。
  */
 export type SubtaskStage = 'preprocess' | 'scrape' | 'organize'
 
@@ -365,7 +365,7 @@ export const SUBTASK_STAGES: SubtaskStageMeta[] = [
     label: '预处理',
     description: '修正文件名与轨道结构，为检索元数据打基础',
   },
-  { key: 'scrape', label: '刮削', description: '按文本标签或声纹指纹补全元数据' },
+  { key: 'scrape', label: '匹配', description: '联网检索或声纹比对，补全缺失的元数据' },
   { key: 'organize', label: '文件整理', description: '按最终元数据重命名归类，可同时输出副本' },
 ]
 
@@ -399,8 +399,8 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
   {
     type: 'scrape',
     stage: 'scrape',
-    label: '元数据刮削',
-    description: '从音乐数据库抓取封面、专辑、年份等信息',
+    label: '联网检索',
+    description: '按曲名、歌手等标签到在线音乐数据库检索并匹配条目',
   },
   {
     type: 'voiceprint',
@@ -548,7 +548,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       kind: 'switch',
       key: 'sameDirAsAlbum',
       label: '同目录解释为同个专辑',
-      hint: '把同一文件夹内的曲目视为一张专辑，整体刮削',
+      hint: '把同一文件夹内的曲目视为一张专辑，整体检索匹配',
     },
   ],
   garbled: [
@@ -617,7 +617,7 @@ export const initialTasks: ScheduleTask[] = [
   },
   {
     id: 'task-2',
-    name: '新专辑刮削与简繁统一',
+    name: '新专辑匹配与简繁统一',
     enabled: true,
     directory: '/volume1/媒体库/音乐/华语流行',
     schedule: { kind: 'weekly', weekdays: [1, 4], time: '03:00' },

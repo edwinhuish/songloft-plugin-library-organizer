@@ -153,7 +153,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
           <DialogHeader>
             <DialogTitle>{task ? '编辑刮削任务' : '新建刮削任务'}</DialogTitle>
             <DialogDescription>
-              任务按设定周期扫描执行目录，并按「预处理 → 刮削 → 文件整理」三个环节依次执行
+              任务按设定周期扫描执行目录，并按「预处理 → 匹配 → 文件整理」三个环节依次执行
             </DialogDescription>
           </DialogHeader>
 
