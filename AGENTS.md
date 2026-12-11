@@ -9,7 +9,7 @@
 | §1 项目核心概述 | 项目是什么、边界在哪 |
 | §2 技术栈说明 | 依赖与版本、什么不存在 |
 | §3 代码架构规范 | 目录、分层、命名、TS、ESLint/Prettier、样式、断点 |
-| §4 关键模块说明 | 13 个核心模块的行为不变量 |
+| §4 关键模块说明 | 14 个核心模块的行为不变量 |
 | §5 开发工作流 | 命令、提交前门禁、手工验证清单、常见任务步骤 |
 | §6 代码提交规范 | 提交信息、粒度、发布 |
 | §7 常见问题排查 | 现象 → 原因 → 处理 |
@@ -213,6 +213,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 - 任务状态持久化到 `localStorage['media-library-tasks']`，`loadTasks()` 解析失败或空数组时回退 `initialTasks`；旧数据缺 `schedule` 时补默认「每天 02:00」。
 - 删除操作为二次确认 `Dialog`，编辑/新建共用 `TaskDialog`。
+- **TaskDialog 为整页滚动**：`<DialogContent pageScroll>`（见 §4.14）。卡片自身不设 `max-h` / `overflow-y`，内容超出视口时由 `DialogContent` 整层滚动，头部标题与底部按钮随内容一起移动。**不要**再给 `DialogContent` 加 `max-h-[90dvh] overflow-y-auto`。
 - 周期配置为结构化对象 `ScheduleTask.schedule`（`ScheduleSpec`），**不再存文案字符串**；列表展示的周期摘要与 cron 均由 `lib/schedule.ts` 派生。子任务来自 `SUBTASK_CATALOG`，图标映射在 `lib/subtask-icons.ts`（`SUBTASK_ICONS`）。
 - **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。列表页入口两处——行内「更多操作 → 子任务设置」菜单项、子任务 chip 点击（直达对应子任务）；任务名旁 `SettingsBadge` 只是**纯展示**的自定义计数徽标，不可点击。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `number` / `switch` / `multiselect`），新增设置项只改 schema，不改对话框。
 - **新建/编辑即配置**：`TaskDialog` 的草稿包含 `subtaskSettings`，子任务行内有齿轮按钮可直接打开 `SubtaskSettingsDialog`，改的是草稿而非已保存任务（传入的是由草稿拼出的 `draftTask` 快照），随「创建任务」/「保存修改」一并提交。移除子任务时同步删除其设置；因此新建任务无需先保存再回列表配置。
@@ -302,6 +303,23 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - 每周用 7 个胶囊、每月用 7 列日期网格，均为原生 `<button aria-pressed>`，选中态 `border-primary/40 bg-primary/12 text-primary`。
 - 底部校验/预览区：有待办错误时只渲染 `role="alert"` 的 `text-destructive` 文案；合法时渲染「接下来 3 次执行」时间胶囊与 cron（cron 为空则不显示）。
 - 组件只接收 `value` / `onChange`，不持有内部状态；`now` 可注入，便于固定基准时间。
+
+### 4.14 `components/ui/dialog.tsx`（弹窗基元）
+
+`DialogContent` 有两种排版模式，由 `pageScroll` 开关切换，**默认仍是居中固定弹窗**：
+
+| 模式 | 用法 | 行为 |
+| --- | --- | --- |
+| 默认 | `<DialogContent>` | `fixed top-1/2 left-1/2` 居中，卡片自带圆角/阴影，适合短内容 |
+| 整页滚动 | `<DialogContent pageScroll>` | `Content` 自身 `fixed inset-0 overflow-y-auto`，内层 `min-h-full` 居中容器包住卡片 |
+
+整页滚动模式的关键点：
+
+1. **卡片本体不设高度上限、不加 `overflow-y`**：`max-h-*` / `overflow-y-auto` 会重新引入内部滚动条，与整页滚动目标冲突。
+2. 滚动容器用 `DialogPrimitive.Content` 本身（而非额外 div），因为 Radix 的模态滚动锁会把 Content 加入滚动白名单；套一层普通 div 会出现「滚不动」。
+3. 卡片样式拆成 `CARD_CLASS` / `ANIMATION_CLASS` 两个常量复用，两种模式视觉一致（圆角 `rounded-3xl`、`elevation-3`、`p-6`）。
+4. 内层 `p-4 sm:p-6` 提供小屏边距，`min-h-full` 保证内容不足时仍然垂直居中。
+5. 关闭按钮为 `absolute top-4 right-4`，两种模式下都相对卡片定位。
 
 ---
 
