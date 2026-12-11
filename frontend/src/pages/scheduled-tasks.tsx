@@ -33,13 +33,16 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
-import { initialTasks, subtaskLabel } from '@/data/mock-data'
+import { initialTasks, subtaskLabel, SUBTASK_CATALOG } from '@/data/mock-data'
 import type { ScheduleTask, SubtaskSettings, SubtaskType } from '@/data/mock-data'
 import { computeNextRuns, describeSchedule, formatRunTime, scheduleToCron } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
 import { cn } from '@/lib/utils'
 
 const STORAGE_KEY = 'media-library-tasks'
+
+/** 当前有效的子任务类型，用于过滤 localStorage 里的历史数据 */
+const VALID_SUBTASKS = new Set<SubtaskType>(SUBTASK_CATALOG.map((item) => item.type))
 
 const ROW_GRID =
   'grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.45fr)_112px_minmax(0,1.15fr)_136px_minmax(0,1.5fr)_40px] lg:items-center lg:gap-2'
@@ -50,11 +53,21 @@ function loadTasks(): ScheduleTask[] {
     if (!raw) return initialTasks
     const parsed = JSON.parse(raw) as ScheduleTask[]
     if (!Array.isArray(parsed) || parsed.length === 0) return initialTasks
-    // 旧版本只存了 cycle/cron 字符串，缺少 schedule 时回落到默认每日 02:00
-    return parsed.map((task) => ({
-      ...task,
-      schedule: task.schedule ?? { kind: 'daily', time: '02:00' },
-    }))
+    return parsed.map((task) => {
+      // 丢弃已下线的子任务类型（如旧版的「声纹识别」已并入元数据刮削）
+      const subtasks = task.subtasks.filter((type) => VALID_SUBTASKS.has(type))
+      return {
+        ...task,
+        // 旧版本只存了 cycle/cron 字符串，缺少 schedule 时回落到默认每日 02:00
+        schedule: task.schedule ?? { kind: 'daily', time: '02:00' },
+        subtasks,
+        subtaskSettings: Object.fromEntries(
+          Object.entries(task.subtaskSettings ?? {}).filter(([type]) =>
+            subtasks.includes(type as SubtaskType),
+          ),
+        ),
+      }
+    })
   } catch {
     return initialTasks
   }

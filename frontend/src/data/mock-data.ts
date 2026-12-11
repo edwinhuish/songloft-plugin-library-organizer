@@ -344,8 +344,7 @@ export const tracks: Track[] = [
    定时任务
    ============================================================ */
 
-export type SubtaskType =
-  'copy' | 'split-cue' | 'voiceprint' | 'scrape' | 'garbled' | 'zh-convert' | 'organize'
+export type SubtaskType = 'copy' | 'split-cue' | 'scrape' | 'garbled' | 'zh-convert' | 'organize'
 
 export type SubtaskMeta = {
   type: SubtaskType
@@ -355,7 +354,6 @@ export type SubtaskMeta = {
 
 export const SUBTASK_CATALOG: SubtaskMeta[] = [
   { type: 'copy', label: '复制文件', description: '按规则把匹配的文件复制到目标目录' },
-  { type: 'voiceprint', label: '声纹识别', description: '用声纹指纹比对，自动补全歌手与曲名' },
   { type: 'garbled', label: '乱码修复', description: '还原 GBK / Big5 被误识别为 UTF-8 的文件名' },
   { type: 'zh-convert', label: '简繁转换', description: '统一标签与文件名为简体或繁体' },
   { type: 'split-cue', label: '切割CUE音轨', description: '按 .cue 索引把整轨文件拆成单曲' },
@@ -371,23 +369,23 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
 /** 设置项的值类型；multiselect 用字符串数组存多选结果 */
 export type SettingValue = string | number | boolean | string[]
 
+type SettingFieldBase = {
+  key: string
+  label: string
+  hint?: string
+  /** 条件显示：仅当同组 key 字段的生效值属于 values 时才渲染本项 */
+  showWhen?: { key: string; values: string[] }
+}
+
 export type SettingField =
-  | { kind: 'select'; key: string; label: string; hint?: string; options: string[] }
-  | { kind: 'text'; key: string; label: string; hint?: string; placeholder?: string }
+  | (SettingFieldBase & { kind: 'select'; options: string[] })
+  | (SettingFieldBase & { kind: 'text'; placeholder?: string })
   /** 目录路径输入：带已知目录补全下拉 */
-  | { kind: 'directory'; key: string; label: string; hint?: string; placeholder?: string }
-  | {
-      kind: 'number'
-      key: string
-      label: string
-      hint?: string
-      min?: number
-      max?: number
-      suffix?: string
-    }
-  | { kind: 'switch'; key: string; label: string; hint?: string }
+  | (SettingFieldBase & { kind: 'directory'; placeholder?: string })
+  | (SettingFieldBase & { kind: 'number'; min?: number; max?: number; suffix?: string })
+  | (SettingFieldBase & { kind: 'switch' })
   /** 多选下拉：含「全选」项，未配置时默认全选 */
-  | { kind: 'multiselect'; key: string; label: string; hint?: string; options: string[] }
+  | (SettingFieldBase & { kind: 'multiselect'; options: string[] })
 
 export type SubtaskSettingsMeta = SubtaskMeta & {
   /** 该子任务的设置项描述（空数组表示无可配置项） */
@@ -425,11 +423,31 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       hint: '校验全部音轨成功后才删除',
     },
   ],
-  voiceprint: [
-    { kind: 'number', key: 'threshold', label: '相似度阈值', min: 50, max: 100, suffix: '%' },
-    { kind: 'switch', key: 'onlyUnknown', label: '仅处理未知曲目', hint: '跳过已有完整标签的文件' },
-  ],
   scrape: [
+    {
+      kind: 'select',
+      key: 'identifyMode',
+      label: '识别方式',
+      hint: '声纹指纹用音频特征比对，可处理无标签或标签错误的文件',
+      options: ['元数据文本', '声纹指纹', '自动'],
+    },
+    {
+      kind: 'number',
+      key: 'voiceprintThreshold',
+      label: '声纹相似度阈值',
+      hint: '低于阈值的候选不予采纳',
+      min: 50,
+      max: 100,
+      suffix: '%',
+      showWhen: { key: 'identifyMode', values: ['声纹指纹', '自动'] },
+    },
+    {
+      kind: 'switch',
+      key: 'voiceprintOnlyUnknown',
+      label: '声纹仅处理未知曲目',
+      hint: '跳过已有完整标签的文件',
+      showWhen: { key: 'identifyMode', values: ['声纹指纹', '自动'] },
+    },
     {
       kind: 'select',
       key: 'matchMode',
@@ -541,6 +559,7 @@ export const initialTasks: ScheduleTask[] = [
       garbled: { encoding: '自动检测', renameFiles: true },
       'split-cue': { outputFormat: 'FLAC', fadeMs: 120, deleteSource: false },
       scrape: {
+        identifyMode: '元数据文本',
         matchMode: '标准模式',
         sources: ['QQ音乐', '网易云音乐', 'MusicBrainz'],
         fields: ['标题', '艺术家', '专辑', '专辑封面', '年份', '音轨号'],
@@ -574,11 +593,23 @@ export const initialTasks: ScheduleTask[] = [
   },
   {
     id: 'task-4',
-    name: '现场录音声纹补全',
+    name: '现场录音元数据补全',
     enabled: true,
     directory: '/volume1/媒体库/音乐/古典音乐/影视原声',
     schedule: { kind: 'interval', every: 1, unit: 'hour' },
-    subtasks: ['voiceprint', 'scrape'],
+    subtasks: ['scrape'],
+    subtaskSettings: {
+      scrape: {
+        identifyMode: '声纹指纹',
+        voiceprintThreshold: 85,
+        voiceprintOnlyUnknown: true,
+        matchMode: '宽松模式',
+        sources: ['MusicBrainz', 'iTunes'],
+        fields: ['标题', '艺术家', '专辑', '专辑封面'],
+        skipMatched: true,
+        sameDirAsAlbum: false,
+      },
+    },
     lastRun: '今天 21:00 成功',
   },
 ]

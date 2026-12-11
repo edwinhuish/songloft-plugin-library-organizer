@@ -72,6 +72,23 @@ export function SubtaskSettingsDialog({
     ...(draft[type] ?? {}),
   })
 
+  /**
+   * 按 `showWhen` 过滤设置项。判断依据是同组字段的**生效值**：
+   * 未配置时 select 回退首项（与 SettingRow 的默认值一致），否则取已存值。
+   */
+  const visibleFields = (type: SubtaskType): SettingField[] => {
+    const current = values(type)
+    return SUBTASK_SETTINGS[type].filter((field) => {
+      const condition = field.showWhen
+      if (!condition) return true
+      const raw = current[condition.key]
+      if (typeof raw === 'string') return condition.values.includes(raw)
+      const dependency = SUBTASK_SETTINGS[type].find((item) => item.key === condition.key)
+      const fallback = dependency?.kind === 'select' ? dependency.options[0] : undefined
+      return fallback !== undefined && condition.values.includes(fallback)
+    })
+  }
+
   const setValue = (type: SubtaskType, key: string, value: SettingValue) => {
     setDraft((prev) => ({ ...prev, [type]: { ...values(type), [key]: value } }))
   }
@@ -169,7 +186,7 @@ export function SubtaskSettingsDialog({
                   </Button>
                 </div>
 
-                {SUBTASK_SETTINGS[active].map((field) => (
+                {visibleFields(active).map((field) => (
                   <SettingRow
                     key={field.key}
                     field={field}
