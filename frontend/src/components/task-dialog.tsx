@@ -329,10 +329,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                                 id={`subtask-panel-${item.type}`}
                                 className="animate-in border-t border-outline-variant/40 px-3 pb-1 pl-[2.75rem] fade-in-0 slide-in-from-top-1"
                               >
-                                <div className="flex items-center justify-between gap-2 py-1">
-                                  <p className="text-[11px] text-muted-foreground">
-                                    {settings ? '已自定义，随任务一起保存' : '当前使用默认值'}
-                                  </p>
+                                <div className="flex items-center justify-end py-1">
                                   <Button
                                     variant="ghost"
                                     size="sm"

@@ -62,12 +62,12 @@ export function ScheduleEditor({ value, onChange, now = new Date() }: ScheduleEd
   const cron = scheduleToCron(value)
 
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-outline-variant/60 bg-surface-low p-3">
+    <div className="flex flex-col gap-3 rounded-2xl border border-outline-variant/60 bg-surface-lowest p-3">
       {/* 周期类型分段切换 */}
       <div
         role="tablist"
         aria-label="执行周期类型"
-        className="flex flex-wrap gap-1 rounded-full bg-surface-container p-1"
+        className="flex flex-wrap gap-1 rounded-full bg-surface-low p-1"
       >
         {KINDS.map(({ kind, label, icon: Icon }) => {
           const active = value.kind === kind
@@ -277,7 +277,7 @@ export function ScheduleEditor({ value, onChange, now = new Date() }: ScheduleEd
       )}
 
       {/* 校验与预览 */}
-      <div className="rounded-xl bg-surface-lowest px-3 py-2.5 elevation-1">
+      <div className="rounded-xl bg-surface-low px-3 py-2.5">
         {error ? (
           <p className="text-[11.5px] text-destructive" role="alert">
             {error}
