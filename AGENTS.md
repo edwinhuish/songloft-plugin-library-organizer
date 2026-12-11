@@ -328,12 +328,13 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 `DirectoryInput({ value, onChange, id, placeholder })`，TaskDialog 的「执行目录」字段专用，把 `Input` + 候选下拉封装为一个受控组件（自身不持有输入值，只持有「是否展开/展开方向/高度上限」）。
 
 1. **候选来源唯一**：`suggestDirectories(listFolderPaths(folderTree), value)`，不要在组件内另写过滤逻辑（见 §4.7）。
-2. **展开时机**：`onFocus` / `onClick` / `onChange` 都会展开；`input` 值变化时立即重新计算候选。无候选（如输入已是叶子目录）时不渲染下拉，`expanded = open && suggestions.length > 0`。
+2. **展开时机**：`onFocus` / `onClick` / `onChange` 都会展开；`input` 值变化时立即重新计算候选。`expanded = open && (suggestions.length > 0 || isKnownDirectory(...))` —— 选中叶子目录时无候选但仍保持展开，渲染「该目录下没有子目录」空态行。
 3. **点击外部或焦点移出收起**：`pointerdown` + `focusin` 两个 document 监听器判断目标是否在 wrapper 内；下拉容器 `onMouseDown` 里 `preventDefault()`，避免点选项时输入框先失焦导致下拉提前关闭。
 4. **方向自适应**：`updatePlacement()` 读 wrapper 的 `getBoundingClientRect()`，`spaceBelow = innerHeight - rect.bottom - 16`、`spaceAbove = rect.top - 16`；当 `spaceBelow < 132` 且 `spaceAbove > spaceBelow` 时向上翻转（`bottom-full mb-1`），否则向下（`top-full mt-1`）。`maxHeight` 取可用空间并夹在 `132–264px`。
 5. **展开期间随视口更新**：监听 `resize` 与捕获阶段 `scroll`（跳过下拉自身滚动），滚动整页弹窗时重新定位方向。
-6. 键盘仅处理 `Escape`：收起下拉，且 `stopPropagation()`，**不要**让它冒泡到外层 Radix Dialog 导致整个弹窗关闭。
-7. 下拉项为原生 `<button role="option">`，点击即整段回填并收起；不要换成 Radix `Select`（会与输入框的受控编辑冲突）。
+6. **点击候选后不收起**：`select()` 只 `onChange(path)` + `updatePlacement()`，让下拉原地刷新为该目录的子目录，用户可继续逐级下钻；收起只由点击外部 / 焦点移出 / Escape 触发。
+7. **Escape 必须用 window 捕获阶段**：Radix `DismissableLayer` 在 `document` **捕获**阶段监听 Escape，React 合成事件（根容器冒泡）里 `stopPropagation()` 拦不住，一次 Escape 会连外层弹窗一起关掉。正确写法是在 `useEffect` 里 `window.addEventListener('keydown', handler, true)`，命中后 `preventDefault()` + `stopPropagation()` + `setOpen(false)`。**不要**改成 `onKeyDown` 合成事件。
+8. 下拉项为原生 `<button role="option">`，不要换成 Radix `Select`（会与输入框的受控编辑冲突）。
 
 ---
 
