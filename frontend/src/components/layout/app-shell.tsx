@@ -10,18 +10,17 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import type { RouteKey } from '@/lib/router'
 import { cn } from '@/lib/utils'
 
-export type PageKey = 'library' | 'tasks'
-
-const NAV_ITEMS: { key: PageKey; label: string; hint: string; icon: typeof Library }[] = [
+const NAV_ITEMS: { key: RouteKey; label: string; hint: string; icon: typeof Library }[] = [
   { key: 'library', label: '曲库工作台', hint: '文件夹与曲目管理', icon: Library },
   { key: 'tasks', label: '定时任务', hint: '周期化自动处理', icon: CalendarClock },
 ]
 
 type AppShellProps = {
-  page: PageKey
-  onPageChange: (page: PageKey) => void
+  page: RouteKey
+  onPageChange: (page: RouteKey) => void
   mobileOpen: boolean
   onMobileOpenChange: (open: boolean) => void
   children: ReactNode
