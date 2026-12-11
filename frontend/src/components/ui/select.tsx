@@ -54,7 +54,7 @@ function SelectContent({
           className={cn(
             'p-0',
             position === 'popper' &&
-              'h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]',
+              'w-full min-w-[var(--radix-select-trigger-width)] min-h-[var(--radix-select-trigger-height)]',
           )}
         >
           {children}
@@ -73,14 +73,14 @@ function SelectItem({
     <SelectPrimitive.Item
       className={cn(
         'relative flex w-full cursor-pointer items-center rounded-lg py-2 pr-8 pl-3 text-sm outline-none select-none',
-        'focus:bg-accent data-[state=checked]:bg-secondary',
+        'focus:bg-accent data-[state=checked]:text-primary',
         'data-[disabled]:pointer-events-none data-[disabled]:opacity-40',
         className,
       )}
       {...props}
     >
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-      <span className="absolute right-2.5 flex size-3.5 items-center justify-center">
+      <span className="absolute top-1/2 right-2.5 flex size-3.5 -translate-y-1/2 items-center justify-center">
         <SelectPrimitive.ItemIndicator>
           <Check className="size-4 text-primary" />
         </SelectPrimitive.ItemIndicator>

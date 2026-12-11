@@ -436,7 +436,15 @@ export function sortSubtasks(types: SubtaskType[]): SubtaskType[] {
 export type SettingValue = string | number | boolean | string[]
 
 export type SettingField =
-  | { kind: 'select'; key: string; label: string; hint?: string; options: string[] }
+  | {
+      kind: 'select'
+      key: string
+      label: string
+      hint?: string
+      options: string[]
+      /** 选项的补充说明，按 option 文案索引；仅用于下拉列表展示，不参与取值 */
+      optionHints?: Record<string, string>
+    }
   | { kind: 'text'; key: string; label: string; hint?: string; placeholder?: string }
   /** 目录路径输入：带已知目录补全下拉 */
   | { kind: 'directory'; key: string; label: string; hint?: string; placeholder?: string }
@@ -500,6 +508,11 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       label: '匹配模式',
       hint: '越严格对专辑名与音轨时长的容忍度越低',
       options: ['宽松模式', '标准模式', '严格模式'],
+      optionHints: {
+        宽松模式: '满足标题包含即可，但也优先选完全一致',
+        标准模式: '三个指标必须为包含或完全一致，但也优先选完全一致',
+        严格模式: '三个指标必须都为完全一致',
+      },
     },
     {
       kind: 'multiselect',
