@@ -6,7 +6,17 @@ import tseslint from 'typescript-eslint'
 import importPlugin from 'eslint-plugin-import'
 
 export default tseslint.config(
-  { ignores: ['node_modules', 'dist', 'static', 'frontend/dist', 'frontend/node_modules'] },
+  {
+    ignores: [
+      'node_modules',
+      'dist',
+      'static',
+      'frontend/dist',
+      'frontend/node_modules',
+      'pnpm-lock.yaml',
+      'package-lock.json',
+    ],
+  },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['src/**/*.ts', 'frontend/src/**/*.{ts,tsx}'],
