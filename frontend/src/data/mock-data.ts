@@ -511,6 +511,8 @@ export type SettingField =
       label: string
       hint?: string
       group?: string
+      /** 作为分组总开关：渲染为分组标题行，关闭时组内其余字段不显示 */
+      groupToggle?: boolean
       defaultValue?: boolean
     }
   /** 多选下拉：含「全选」项，未配置时默认全选（可用 defaultValue 覆盖） */
@@ -671,6 +673,15 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       hint: '自上而下代表目录嵌套顺序，可增删',
       options: ['专辑艺术家', '专辑', '艺术家', '年份', '格式', '音轨号', '标题'],
       defaultValue: ['专辑艺术家', '专辑'],
+    },
+    {
+      kind: 'switch',
+      key: 'songWash',
+      label: '音乐洗版',
+      hint: '同一首曲子存在多个版本时，按下列规则保留一个、处理其余',
+      group: '音乐洗版',
+      groupToggle: true,
+      defaultValue: false,
     },
     {
       kind: 'multiselect',

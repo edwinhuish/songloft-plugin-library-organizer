@@ -296,21 +296,38 @@ export function SubtaskSettingsFields({
   onChange: (key: string, value: SettingValue) => void
 }) {
   const fields = SUBTASK_SETTINGS[type]
+  /** 该字段是否为分组总开关（渲染成分组标题行，并控制组内其余字段显隐） */
+  const isGroupToggle = (field: SettingField) =>
+    field.kind === 'switch' && field.groupToggle === true
+  /** 分组总开关是否开启；组内字段只有在开关打开时才渲染 */
+  const groupEnabled = (group?: string) => {
+    if (!group) return true
+    const toggle = fields.find(
+      (item) => item.kind === 'switch' && item.groupToggle && item.group === group,
+    )
+    if (!toggle || toggle.kind !== 'switch') return true
+    const raw = value[toggle.key]
+    return raw === undefined ? Boolean(toggle.defaultValue) : Boolean(raw)
+  }
   return (
     <div className="divide-y divide-outline-variant/40">
-      {fields.map((field, index) => (
-        <div key={field.key}>
-          {/* 开新分组时插一行小节标题，把「音乐洗版」这类成组设置收在一起 */}
-          {field.group && field.group !== fields[index - 1]?.group && (
-            <p className="pt-3 pb-1 text-[11px] font-medium text-foreground/70">{field.group}</p>
-          )}
-          <SettingRow
-            field={field}
-            value={value[field.key]}
-            onChange={(next) => onChange(field.key, next)}
-          />
-        </div>
-      ))}
+      {fields.map((field, index) => {
+        // 组内其余字段跟随总开关显隐；总开关自身始终可见
+        if (!isGroupToggle(field) && !groupEnabled(field.group)) return null
+        return (
+          <div key={field.key}>
+            {/* 开新分组时插一行小节标题；总开关自己就是分组标题，不重复加 */}
+            {field.group && field.group !== fields[index - 1]?.group && !isGroupToggle(field) && (
+              <p className="pt-3 pb-1 text-[11px] font-medium text-foreground/70">{field.group}</p>
+            )}
+            <SettingRow
+              field={field}
+              value={value[field.key]}
+              onChange={(next) => onChange(field.key, next)}
+            />
+          </div>
+        )
+      })}
     </div>
   )
 }
