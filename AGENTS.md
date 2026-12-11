@@ -228,6 +228,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 4. 重算触发依赖：容器尺寸、栏体尺寸、`selectedCount`、`selectedFolders.length`。
 5. 统计区有两种口径：显式选了曲目显示「已选 N 首 / 大小 · 文件夹数」+ `ListMusic` 图标；只选了文件夹显示「已选 N 个文件夹 / 首数 · 大小」+ `FolderSearch` 图标。两种口径的 `selectedCount` 都是本次操作实际覆盖的曲目数。
 6. `disabledReason: Record<ActionKey, string | null>` 是按钮可用性的唯一来源；`null` = 可用，字符串 = 禁用原因（同时作为 tooltip / 菜单副标题）。新增操作须同步补 `ActionKey`、`ACTIONS`、`disabledReason` 三处。
+   - 「清理文件夹」是**递归**语义：遍历所选文件夹**及其全部子文件夹**找空目录，因此父目录里有音乐也会**保持可用**。判断走 `countEmptyFolders(selectedFolders)`（`lib/library.ts` 内部 `flatMap(flattenFolders)` 后过滤 `isFolderEmpty`）。**不要**只对顶层选中项调用 `isFolderEmpty`——那会让「选了整个曲库根目录」时永远禁用。
 7. `parseSizeToMb` 为共享尺寸换算工具，改尺寸格式时一并更新。
 8. **点击任一操作按钮先打开设置抽屉，不直接提交**：`BatchActionDrawer`（`components/batch-action-drawer.tsx`）浮在操作栏正上方的居中卡片（`max-w-[440px]`、`rounded-2xl`、`elevation-3`、`animate-in slide-in-from-bottom-3`），底部固定「取消 / 开始执行」，只有「开始执行」才回调 `onAction(label)` 触发原来的 toast。
    - 抽屉由 `configuring: BatchActionKey | null` 单状态控制（`null` 即关闭），点击同一个按钮二次点击收起、`Esc` 与右上角 × 关闭。`Esc` 监听挂在 `document` 上（抽屉不抢焦点，元素级 `onKeyDown` 收不到）。
@@ -294,7 +295,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 ### 4.7 `lib/library.ts`
 
-纯函数集合：`flattenFolders`、`collectFolderIds`、`findFolder`、`tracksUnderFolders`、`countTracks`、`isFolderEmpty`、`listFolderPaths`、`suggestDirectories`。所有文件夹与曲目的关联计算必须走这里，**不要在组件内重写递归**。
+纯函数集合：`flattenFolders`、`collectFolderIds`、`findFolder`、`tracksUnderFolders`、`countTracks`、`isFolderEmpty`、`countEmptyFolders`、`listFolderPaths`、`suggestDirectories`。所有文件夹与曲目的关联计算必须走这里，**不要在组件内重写递归**。
 
 `suggestDirectories(paths, input)` 是目录补全的唯一来源，**任何情况下都只列一层**：输入**恰好等于**某已知目录时返回其**直接**子目录；否则把输入拆成「父目录 + 末尾片段」，返回父目录下以该片段开头的**直接**子目录（不跨层级前缀匹配）；输入为空时只返回最浅层的目录。末尾 `/` 会被忽略（`/` 根路径除外）。输入是叶子目录时返回空数组（无子目录可建议），由调用方决定是否展示空下拉。**不要**改回「前缀匹配全部目录」——那样会把整棵子树的深层目录一次性铺进下拉。
 

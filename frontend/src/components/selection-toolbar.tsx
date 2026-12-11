@@ -26,7 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { BatchActionKey, FolderNode, Track } from '@/data/mock-data'
-import { isFolderEmpty } from '@/lib/library'
+import { countEmptyFolders } from '@/lib/library'
 import { cn } from '@/lib/utils'
 
 type ActionKey = BatchActionKey | 'close'
@@ -55,7 +55,12 @@ const ACTIONS: ActionMeta[] = [
     hint: '按「歌手 / 专辑 / 音轨」规则重命名',
   },
   { key: 'duplicate', label: '重复文件检查', icon: CopyCheck, hint: '多种方式比对重复曲目' },
-  { key: 'clean', label: '清理文件夹', icon: FolderMinus, hint: '删除曲库中的空目录' },
+  {
+    key: 'clean',
+    label: '清理文件夹',
+    icon: FolderMinus,
+    hint: '递归清理所选目录中的空文件夹',
+  },
   { key: 'convert', label: '格式转换', icon: FileOutput, hint: '批量转为 FLAC / MP3 / ALAC' },
   { key: 'replace', label: '替换文本', icon: Replace, hint: '批量替换标签与文件名中的文本' },
   { key: 'index', label: '文件索引', icon: ListTree, hint: '重建曲库索引与波形缓存' },
@@ -95,18 +100,19 @@ export function SelectionToolbar({
     const hasCue = formats.has('CUE')
     const audioOnly = selectedTracks.every((track) => track.format !== 'CUE')
     const garbledCount = selectedTracks.filter((track) => track.garbled).length
-    const emptyFolderCount = selectedFolders.filter(isFolderEmpty).length
+    const emptyFolderCount = countEmptyFolders(selectedFolders)
     const totalSize = selectedTracks.reduce((sum, track) => sum + parseSizeToMb(track.size), 0)
 
     return {
       scrape: null,
       organize: null,
+      // 清理是「遍历所选文件夹及其子目录」，父目录里有音乐不代表子目录不是空的
       clean:
-        emptyFolderCount > 0
-          ? null
-          : selectedFolders.length === 0
-            ? '请先在左侧选择要清理的文件夹'
-            : '所选文件夹内仍有音乐，没有可清理的空目录',
+        selectedFolders.length === 0
+          ? '请先在左侧选择要清理的文件夹'
+          : emptyFolderCount > 0
+            ? null
+            : '所选文件夹及其子目录内没有可清理的空目录',
       convert: audioOnly ? null : 'CUE 是索引文件，请先切割音轨再转换',
       split: hasCue ? null : '需选中 .cue 分轨文件',
       replace: null,

@@ -37,9 +37,17 @@ export function countTracks(folder: FolderNode): number {
   return tracks.filter((track) => ids.has(track.folderId)).length
 }
 
-/** 该文件夹是否还有音乐（用于判断「清理文件夹」是否可用） */
+/** 该文件夹（含子文件夹）内是否没有任何音乐 */
 export function isFolderEmpty(folder: FolderNode): boolean {
   return countTracks(folder) === 0
+}
+
+/**
+ * 选中文件夹**及其全部子文件夹**中没有任何音乐的目录数量。
+ * 「清理文件夹」是递归语义：父目录里有音乐不代表它的子目录不是空的。
+ */
+export function countEmptyFolders(folders: FolderNode[]): number {
+  return folders.flatMap(flattenFolders).filter(isFolderEmpty).length
 }
 
 /** 全部已知目录的完整路径，保持树的深度优先顺序 */
