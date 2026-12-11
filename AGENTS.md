@@ -417,6 +417,12 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 5. 若涉及 `SelectionToolbar` 的宽度逻辑，额外在窄窗口（约 700px 宽）验证 ⋯ 折叠与展开。
 6. 若改动影响构建产物（`vite.config.ts`、`index.html`、依赖），追加 `npm run build` 确认 `static/` 生成成功。
 
+> **浏览器自动化必须无头运行，不得抢占用户焦点。** 用户会在同一台机器上并行工作，任何弹出的可见浏览器窗口都会打断其输入。AI 代理用 chrome-devtools MCP 做验证时，须确认该 MCP 以无头模式启动：
+>
+> - 插件配置文件 `~/.trae-cn/plugins/trae-remote-official/chrome-devtools/0.1.0/.mcp.json` 的 `args` 必须含 `--headless`（建议同时加 `--isolated`，避免复用/激活用户正在使用的 Chrome 实例）。修改后需在插件管理中重载 chrome-devtools 才生效。
+> - **不要**用 `open` / `xdg-open` / 启动有界面 Chrome 的方式验证页面，也不要连接用户已开的调试端口。
+> - 验证手段改为：无头加载 `http://localhost:5173/#/<route>` → 读 `take_snapshot` 的 DOM 结构 → 检查控制台 error → 必要时 `take_screenshot` 存图查看。能力上与有界面模式等价，只是没有可视窗口。
+
 ### 5.5 常见任务操作步骤
 
 **新增业务组件**
@@ -548,6 +554,7 @@ Conventional Commits，**描述用中文**：
 | 中文显示为豆腐块/方框 | 字符不在字体子集内（超出 GB2312） | 按 §5.5「更新字体子集」重新裁剪 `noto-sans-sc-var.woff2`，并确认 `unicode-range` 覆盖该码位 |
 | 字体请求 404 或页面用系统字体 | `index.css` 中 `url('./assets/fonts/...')` 路径错误，或字体文件被删除 | 确认两文件存在于 `frontend/src/assets/fonts/`；路径是相对 `index.css` 的 |
 | 首屏字体加载慢 | `noto-sans-sc-var.woff2` 约 2 MB 且无预加载 | 可加 `<link rel="preload" as="font" type="font/woff2" crossorigin>`；不要删 `unicode-range` 分工 |
+| AI 验证页面时弹出浏览器窗口、抢走输入焦点 | chrome-devtools MCP 默认以有界面模式启动并激活标签页 | 在插件 `.mcp.json` 的 `args` 加 `--headless --isolated` 并重载插件，见 §5.4 |
 
 ---
 
@@ -558,7 +565,7 @@ Conventional Commits，**描述用中文**：
 - 改代码前先读目标文件；改动限定在任务范围内。
 - 每次代码改动后执行 `npm run verify`（Prettier + ESLint + tsc），报告结果。
 - **每个任务完成（改动已验证）后立即 `git commit`**，无需用户提醒；粒度与信息格式遵循 §6。`pre-commit` hook 会自动复跑 `verify`，不要绕过。
-- UI 相关改动在浏览器中实测（至少桌面 + 窄屏各一次）。
+- UI 相关改动在浏览器中实测（至少桌面 + 窄屏各一次）；**浏览器自动化一律无头运行，不得抢占用户焦点**（见 §5.4 末尾说明）。
 - 新增依赖前先确认现有依赖能否满足；能复用 `components/ui/` 基元就不要自造。
 - lint / format / typecheck 配置与脚本只维护在仓库根；`frontend/package.json` 不承载这些脚本。
 - 提交前用 `git status` 确认暂存区只含本次任务的改动。
@@ -577,3 +584,4 @@ Conventional Commits，**描述用中文**：
 - 不要用 `any`、`@ts-ignore`、`@ts-expect-error` 绕过类型错误；应修正类型本身。
 - 不要改 `plugin.json` 的权限列表或哈希字段（`permissions` 影响宿主授权）。
 - 不要把非本次任务产生的遗留改动顺手提交，先询问用户。
+- 不要用可见浏览器窗口（含 `open` / `xdg-open` / 有界面 Chrome）做页面验证，也不要连接用户已开的调试端口；见 §5.4。
