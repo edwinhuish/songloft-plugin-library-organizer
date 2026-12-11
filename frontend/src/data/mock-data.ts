@@ -894,13 +894,6 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
       suffix: '%',
       defaultValue: 80,
     },
-    {
-      kind: 'select',
-      key: 'scope',
-      label: '比对范围',
-      options: ['仅选中曲目', '整个曲库'],
-      defaultValue: '仅选中曲目',
-    },
   ],
   clean: [
     {
