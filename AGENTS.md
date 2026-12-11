@@ -9,7 +9,7 @@
 | §1 项目核心概述 | 项目是什么、边界在哪 |
 | §2 技术栈说明 | 依赖与版本、什么不存在 |
 | §3 代码架构规范 | 目录、分层、命名、TS、ESLint/Prettier、样式、断点 |
-| §4 关键模块说明 | 15 个核心模块的行为不变量 |
+| §4 关键模块说明 | 16 个核心模块的行为不变量 |
 | §5 开发工作流 | 命令、提交前门禁、手工验证清单、常见任务步骤 |
 | §6 代码提交规范 | 提交信息、粒度、发布 |
 | §7 常见问题排查 | 现象 → 原因 → 处理 |
@@ -40,7 +40,7 @@
 
 | 类别 | 选型 | 版本 | 备注 |
 | --- | --- | --- | --- |
-| 框架 | React | 19.2 | 函数组件 + Hooks，无路由库 |
+| 框架 | React | 19.2 | 函数组件 + Hooks，路由为自建 hash 实现 |
 | 构建 | Vite | 7.1 | `@vitejs/plugin-react`，`base: './'` |
 | 语言 | TypeScript | 5.9 | `strict` + `noUnusedLocals` + `noUnusedParameters` |
 | 样式 | Tailwind CSS | 4.1 | 通过 `@tailwindcss/vite`，**无 `tailwind.config.*`** |
@@ -62,7 +62,7 @@
 ### 2.3 缺失项（不要假设其存在）
 
 - ❌ 无测试框架（无 vitest / jest / playwright 配置）
-- ❌ 无前端路由（页面切换靠 `useState<PageKey>`）
+- ❌ 无第三方路由库（页面切换由自建 hash 路由驱动，见 §4.16）
 
 > ESLint / Prettier 已配置，见 §2.2 与 §5.2；**不要**新增路由库或测试框架，这是刻意的精简决策。
 
@@ -89,7 +89,7 @@
 │       ├── App.tsx              # 顶层组合：ThemeProvider + AppShell + 页面
 │       ├── main.tsx             # React 挂载
 │       ├── index.css            # 设计令牌 + 全局样式（唯一 CSS 文件）
-│       ├── pages/               # 页面级组件（每个 PageKey 一个文件）
+│       ├── pages/               # 页面级组件（每个 RouteKey 一个文件）
 │       ├── components/
 │       │   ├── layout/          # 布局骨架（app-shell.tsx）
 │       │   ├── ui/              # shadcn 基元，勿写业务逻辑
@@ -177,7 +177,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 ### 4.1 `frontend/src/App.tsx`
 
-顶层组合。持有 `page: PageKey` 与 `mobileOpen` 两个状态，按 `page` 渲染 `LibraryWorkbenchPage` / `ScheduledTasksPage`。新增页面：扩展 `PageKey` → 加 `NAV_ITEMS` 项 → 在 `App.tsx` 增加分支。
+顶层组合。用 `useSyncExternalStore` 订阅 `hashchange` 得到 `page: RouteKey`（见 §4.16），配合 `mobileOpen` 渲染 `LibraryWorkbenchPage` / `ScheduledTasksPage`。新增页面：扩展 `RouteKey` 与 `ROUTE_PATHS` → 加 `NAV_ITEMS` 项 → 在 `App.tsx` 增加分支。
 
 ### 4.2 `components/layout/app-shell.tsx`
 
@@ -342,6 +342,25 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 9. **Escape 必须用 window 捕获阶段**：Radix `DismissableLayer` 在 `document` **捕获**阶段监听 Escape，React 合成事件（根容器冒泡）里 `stopPropagation()` 拦不住，一次 Escape 会连外层弹窗一起关掉。正确写法是在 `useEffect` 里 `window.addEventListener('keydown', handler, true)`，命中后 `preventDefault()` + `stopPropagation()` + `setOpen(false)`。**不要**改成 `onKeyDown` 合成事件。
 10. 下拉项为原生 `<button role="option">`，不要换成 Radix `Select`（会与输入框的受控编辑冲突）。
 
+### 4.16 `lib/router.ts`（自建 hash 路由）
+
+插件以静态产物加载（`base: './'`，宿主内无服务端 rewrite），因此用 hash 表达当前页面，**不引入第三方路由库**。
+
+| 导出 | 作用 |
+| --- | --- |
+| `RouteKey` | 路由键联合类型（当前为 `library` / `tasks`） |
+| `DEFAULT_ROUTE` | 空 hash 或未知路径的落地页 |
+| `parseHash(hash)` | 解析 `location.hash` 为 `RouteKey`，未知值回退默认路由 |
+| `toHash(route)` | 路由键 → `#/xxx` |
+
+关键约定：
+
+1. `ROUTE_PATHS` 是路由键与 URL 段的唯一映射，新增页面两处都要加（`RouteKey` + `ROUTE_PATHS`）。
+2. 本文件只放纯函数；`hashchange` 订阅与 `history` 操作留在 `App.tsx`（`useSyncExternalStore(subscribeHash, getHashSnapshot)`），保持 `lib/*` 无 DOM 依赖。
+3. 导航一律写 `window.location.hash`，不要用 `pushState` 手拼，避免与浏览器历史不同步。
+4. 地址栏归一化在 `App.tsx` 的 effect 里用 `history.replaceState` 完成（空 hash、未知路径、末尾斜杠都重写为规范形式），**不要**用赋值 hash 归一化，否则会往历史里塞多余记录。
+5. hash 不带查询参数与嵌套层级；若将来需要状态化的深链（如选中某个任务），先扩展 `parseHash` 的返回结构，不要在组件里直接 `substring` 解析 hash。
+
 ---
 
 ## 5. 开发工作流
@@ -407,10 +426,11 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 **新增页面**
 
 1. `pages/<name>.tsx` 导出 `export function XxxPage()`。
-2. `App.tsx` 扩展 `PageKey` 联合类型。
+2. `lib/router.ts` 扩展 `RouteKey` 联合类型与 `ROUTE_PATHS` 映射（漏一处 tsc 会报错）。
 3. `app-shell.tsx` 的 `NAV_ITEMS` 追加 `{ key, label, hint, icon }`（桌面导航与移动下拉菜单自动共享同一份数据）。
 4. `App.tsx` 的条件渲染补分支。
 5. 页面根容器需 `h-full` 且自带滚动（`overflow-y-auto`）；不要自行加顶部留白，56px 由根容器 `pt-14` 统一处理。
+6. 浏览器实测：直接访问 `#/<新路由>`（冷启动）、点击导航切换、刷新与后退各一次。
 
 **新增批量操作**
 
