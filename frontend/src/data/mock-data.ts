@@ -904,3 +904,185 @@ export const initialTasks: ScheduleTask[] = [
 export function subtaskLabel(type: SubtaskType) {
   return SUBTASK_CATALOG.find((item) => item.type === type)?.label ?? type
 }
+
+/** 运行日志的级别：决定行内图标与配色 */
+export type RunLogLevel = 'info' | 'success' | 'warn' | 'error'
+
+/** 一次运行的完整日志 */
+export type TaskRunLog = {
+  /** 开始时间，展示用 */
+  startedAt: string
+  /** 结束时间；仍在运行时为空 */
+  finishedAt?: string
+  duration: string
+  status: 'success' | 'failed' | 'running'
+  entries: RunLogEntry[]
+}
+
+export type RunLogEntry = {
+  time: string
+  level: RunLogLevel
+  /** 产生该行的子任务；缺省表示调度层的记录 */
+  subtask?: SubtaskType
+  message: string
+}
+
+/** 各任务最近一次运行的日志；没有记录的任务在抽屉里显示空态 */
+export const taskRunLogs: Record<string, TaskRunLog> = {
+  'task-1': {
+    startedAt: '今天 02:00',
+    finishedAt: '今天 02:03',
+    duration: '3 分 02 秒',
+    status: 'success',
+    entries: [
+      {
+        time: '02:00:00',
+        level: 'info',
+        message: '开始执行，扫描目录 /volume1/媒体库/音乐/待整理',
+      },
+      {
+        time: '02:00:01',
+        level: 'info',
+        subtask: 'garbled',
+        message: '发现 128 个文件，其中 3 个文件名疑似乱码',
+      },
+      {
+        time: '02:00:03',
+        level: 'success',
+        subtask: 'garbled',
+        message: '已修复 3 个乱码文件名，跳过 1 个只读文件',
+      },
+      {
+        time: '02:00:04',
+        level: 'info',
+        subtask: 'split-cue',
+        message: '检测到 2 张带 CUE 的整轨专辑',
+      },
+      {
+        time: '02:01:12',
+        level: 'success',
+        subtask: 'split-cue',
+        message: '已按 CUE 切割出 24 首音轨，输出 FLAC',
+      },
+      { time: '02:01:13', level: 'info', subtask: 'scrape', message: '开始联网检索元数据' },
+      {
+        time: '02:01:48',
+        level: 'warn',
+        subtask: 'scrape',
+        message: '「雨下一整晚」未匹配到专辑，保留原有标签',
+      },
+      {
+        time: '02:02:10',
+        level: 'success',
+        subtask: 'scrape',
+        message: '24 首曲目已匹配 23 首，写入封面 23 张',
+      },
+      {
+        time: '02:02:11',
+        level: 'info',
+        subtask: 'organize',
+        message: '按「专辑艺术家 / 专辑」层级归位',
+      },
+      {
+        time: '02:02:29',
+        level: 'success',
+        subtask: 'organize',
+        message: '已整理 23 首曲目，清理重复音轨 2 个',
+      },
+      { time: '02:03:02', level: 'success', message: '任务执行完成，耗时 3 分 02 秒' },
+    ],
+  },
+  'task-2': {
+    startedAt: '12-07 03:00',
+    finishedAt: '12-07 03:01',
+    duration: '1 分 14 秒',
+    status: 'success',
+    entries: [
+      {
+        time: '03:00:00',
+        level: 'info',
+        message: '开始执行，扫描目录 /volume1/媒体库/音乐/华语流行',
+      },
+      {
+        time: '03:00:02',
+        level: 'info',
+        subtask: 'zh-convert',
+        message: '发现 46 个标签含繁体字段',
+      },
+      {
+        time: '03:00:19',
+        level: 'success',
+        subtask: 'zh-convert',
+        message: '已将 46 个标签与文件名转为简体',
+      },
+      { time: '03:00:20', level: 'info', subtask: 'scrape', message: '开始联网检索元数据' },
+      { time: '03:00:58', level: 'success', subtask: 'scrape', message: '8 张专辑全部匹配成功' },
+      {
+        time: '03:01:14',
+        level: 'success',
+        subtask: 'organize',
+        message: '已整理 8 张专辑到目标目录',
+      },
+      { time: '03:01:14', level: 'success', message: '任务执行完成，耗时 1 分 14 秒' },
+    ],
+  },
+  'task-3': {
+    startedAt: '11-01 03:30',
+    finishedAt: '11-01 03:34',
+    duration: '4 分 51 秒',
+    status: 'failed',
+    entries: [
+      { time: '03:30:00', level: 'info', message: '开始执行，扫描目录 /volume1/媒体库/音乐' },
+      {
+        time: '03:30:04',
+        level: 'info',
+        subtask: 'copy',
+        message: '待复制文件 3 812 个，合计 148.6 GB',
+      },
+      {
+        time: '03:34:12',
+        level: 'error',
+        subtask: 'copy',
+        message: '目标目录 /mnt/usb/Music 空间不足，剩余 12.4 GB，需要 148.6 GB',
+      },
+      {
+        time: '03:34:15',
+        level: 'warn',
+        subtask: 'copy',
+        message: '已复制 214 个文件，因「出错停止」中止后续子任务',
+      },
+      { time: '03:34:51', level: 'error', message: '任务执行失败，耗时 4 分 51 秒' },
+    ],
+  },
+  'task-4': {
+    startedAt: '今天 21:00',
+    duration: '正在执行',
+    status: 'running',
+    entries: [
+      {
+        time: '21:00:00',
+        level: 'info',
+        message: '开始执行，扫描目录 /volume1/媒体库/音乐/古典音乐/影视原声',
+      },
+      { time: '21:00:03', level: 'info', subtask: 'scrape', message: '发现 132 首待处理曲目' },
+      {
+        time: '21:00:47',
+        level: 'success',
+        subtask: 'scrape',
+        message: '已匹配 118 首，写入封面 118 张',
+      },
+      {
+        time: '21:00:48',
+        level: 'info',
+        subtask: 'voiceprint',
+        message: '开始计算声纹指纹，共 14 首未匹配曲目',
+      },
+      {
+        time: '21:01:26',
+        level: 'warn',
+        subtask: 'voiceprint',
+        message: '「Track 07」相似度 0.62 低于阈值 0.75，已跳过',
+      },
+    ],
+  },
+}

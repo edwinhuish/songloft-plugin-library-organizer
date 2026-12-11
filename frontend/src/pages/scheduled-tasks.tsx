@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { ComponentType } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import {
   CalendarClock,
   CalendarPlus,
@@ -10,10 +10,12 @@ import {
   Play,
   Plus,
   Power,
+  ScrollText,
   Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { TaskDialog } from '@/components/task-dialog'
+import { TaskRunLogDrawer } from '@/components/task-run-log-drawer'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -31,6 +33,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   initialTasks,
   normalizeSubtaskOrder,
@@ -45,7 +48,7 @@ import { cn } from '@/lib/utils'
 const STORAGE_KEY = 'media-library-tasks'
 
 const ROW_GRID =
-  'grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.45fr)_112px_minmax(0,1.15fr)_136px_minmax(0,1.5fr)_40px] lg:items-center lg:gap-2'
+  'grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.45fr)_112px_minmax(0,1.15fr)_136px_minmax(0,1.5fr)_112px] lg:items-center lg:gap-2'
 
 function loadTasks(): ScheduleTask[] {
   try {
@@ -74,6 +77,8 @@ export function ScheduledTasksPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<ScheduleTask | null>(null)
   const [pendingDelete, setPendingDelete] = useState<ScheduleTask | null>(null)
+  /** 运行日志抽屉当前展示的任务；为 null 表示抽屉关闭 */
+  const [logTask, setLogTask] = useState<ScheduleTask | null>(null)
 
   useEffect(() => {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks))
@@ -135,6 +140,13 @@ export function ScheduledTasksPage() {
     setTasks((prev) => prev.filter((task) => task.id !== pendingDelete.id))
     toast.success('任务已删除', { description: pendingDelete.name })
     setPendingDelete(null)
+  }
+
+  const runTask = (task: ScheduleTask) => {
+    setTasks((prev) =>
+      prev.map((item) => (item.id === task.id ? { ...item, lastRun: '刚刚 手动执行' } : item)),
+    )
+    toast.success(`已手动触发「${task.name}」`, { description: '可在「运行日志」查看执行过程' })
   }
 
   return (
@@ -284,7 +296,13 @@ export function ScheduledTasksPage() {
                 </div>
 
                 {/* 操作 */}
-                <div className="flex justify-end">
+                <div className="flex items-center justify-end gap-0.5">
+                  <IconAction label="立即执行" onClick={() => runTask(task)}>
+                    <Play className="size-4" />
+                  </IconAction>
+                  <IconAction label="运行日志" onClick={() => setLogTask(task)}>
+                    <ScrollText className="size-4" />
+                  </IconAction>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <button
@@ -300,11 +318,13 @@ export function ScheduledTasksPage() {
                         <Pencil />
                         编辑
                       </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onSelect={() => toast.success(`已手动触发「${task.name}」`)}
-                      >
+                      <DropdownMenuItem onSelect={() => runTask(task)}>
                         <Play />
                         立即执行
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setLogTask(task)}>
+                        <ScrollText />
+                        运行日志
                       </DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => toggleTask(task, !task.enabled)}>
                         <Power />
@@ -330,6 +350,8 @@ export function ScheduledTasksPage() {
           共 5 种周期类型可选 · 任务变更仅保存在当前浏览器（演示用），接入后端后由服务端调度
         </p>
       </div>
+
+      <TaskRunLogDrawer task={logTask} onOpenChange={(open) => !open && setLogTask(null)} />
 
       <TaskDialog
         open={dialogOpen}
@@ -361,6 +383,33 @@ export function ScheduledTasksPage() {
         </DialogContent>
       </Dialog>
     </div>
+  )
+}
+
+/** 行内的图标按钮：悬停显示中文提示，与「更多操作」同尺寸 */
+function IconAction({
+  label,
+  onClick,
+  children,
+}: {
+  label: string
+  onClick: () => void
+  children: ReactNode
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          onClick={onClick}
+          className="grid size-9 place-items-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40"
+        >
+          {children}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top">{label}</TooltipContent>
+    </Tooltip>
   )
 }
 
