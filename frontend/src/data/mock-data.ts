@@ -479,7 +479,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       kind: 'select',
       key: 'outputFormat',
       label: '输出格式',
-      options: ['保持原格式', 'FLAC', 'WAV'],
+      options: ['维持源格式', 'MP3', 'WAV', 'FLAC', 'WMA', 'OGG'],
     },
     { kind: 'number', key: 'fadeMs', label: '轨间淡入淡出', min: 0, max: 2000, suffix: 'ms' },
     {
