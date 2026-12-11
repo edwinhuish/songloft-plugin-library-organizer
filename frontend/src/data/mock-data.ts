@@ -585,6 +585,12 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
         全面模式: '处理所有音乐',
       },
     },
+    {
+      kind: 'switch',
+      key: 'ignoreCache',
+      label: '忽略声纹缓存',
+      hint: '不复用已缓存的声纹指纹，每次重新计算',
+    },
     { kind: 'number', key: 'threshold', label: '相似度阈值', min: 50, max: 100, suffix: '%' },
   ],
   scrape: [
