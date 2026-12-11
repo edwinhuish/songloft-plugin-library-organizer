@@ -672,7 +672,6 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       options: ['专辑艺术家', '专辑', '艺术家', '年份', '格式', '音轨号', '标题'],
       defaultValue: ['专辑艺术家', '专辑'],
     },
-    { kind: 'switch', key: 'dryRun', label: '演练模式', hint: '只生成移动计划，不实际改动' },
     {
       kind: 'multiselect',
       key: 'formatPriority',
@@ -750,7 +749,7 @@ export type SubtaskSettings = Partial<Record<SubtaskType, Record<string, Setting
 export type SubtaskRunFlags = {
   /** 出错即停止后续子任务 */
   stopOnError: boolean
-  /** 演示模式：只预览结果，不写入磁盘 */
+  /** 演练模式：只预览结果，不写入磁盘 */
   demo: boolean
 }
 
@@ -781,7 +780,7 @@ export type ScheduleTask = {
   subtaskOrder: SubtaskType[]
   /** 各子任务的设置值，键为子任务 type；未配置的字段在 UI 中回退默认值 */
   subtaskSettings?: SubtaskSettings
-  /** 各子任务的运行开关（出错停止 / 演示模式） */
+  /** 各子任务的运行开关（出错停止 / 演练模式） */
   subtaskFlags?: SubtaskFlags
   lastRun: string
 }
@@ -816,7 +815,6 @@ export const initialTasks: ScheduleTask[] = [
       organize: {
         rootDir: '/volume1/媒体库/音乐',
         levels: ['专辑艺术家', '专辑'],
-        dryRun: false,
         formatPriority: ['FLAC', 'WAV', 'AIFF', 'APE', 'M4A', 'MP3', 'OGG'],
         sizeRule: '删除较小文件',
         bitrateRule: '删除较小比特率',

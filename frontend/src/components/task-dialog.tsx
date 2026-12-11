@@ -1,6 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import { Check, ChevronDown, GripVertical, RotateCcw } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  FlaskConical,
+  GripVertical,
+  OctagonAlert,
+  RotateCcw,
+} from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { ScheduleEditor } from '@/components/schedule-editor'
 import { SubtaskSettingsFields } from '@/components/subtask-settings-dialog'
@@ -15,7 +22,6 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
 import {
   SUBTASK_CATALOG,
   executionOrder,
@@ -318,7 +324,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
     })
   }
 
-  /** 出错停止 / 演示模式：独立开关，与设置值分开存放 */
+  /** 出错停止 / 演练模式：独立开关，与设置值分开存放 */
   const setSubtaskFlag = (type: SubtaskType, key: keyof SubtaskRunFlags, value: boolean) => {
     setDraft((prev) => ({
       ...prev,
@@ -568,29 +574,41 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                               恢复默认值
                             </Button>
 
-                            <div className="flex items-center gap-3">
-                              <span className="flex items-center gap-1.5">
-                                <span className="text-[11.5px] text-muted-foreground">
-                                  出错停止
-                                </span>
-                                <Switch
-                                  checked={flags?.stopOnError ?? false}
-                                  onCheckedChange={(value) =>
-                                    setSubtaskFlag(type, 'stopOnError', value)
-                                  }
-                                  aria-label={`${label}出错停止`}
-                                />
-                              </span>
-                              <span className="flex items-center gap-1.5">
-                                <span className="text-[11.5px] text-muted-foreground">
-                                  演示模式
-                                </span>
-                                <Switch
-                                  checked={flags?.demo ?? false}
-                                  onCheckedChange={(value) => setSubtaskFlag(type, 'demo', value)}
-                                  aria-label={`${label}演示模式`}
-                                />
-                              </span>
+                            <div className="flex items-center gap-1 rounded-full bg-surface-low p-0.5">
+                              {(
+                                [
+                                  { key: 'stopOnError', text: '出错停止', Icon: OctagonAlert },
+                                  { key: 'demo', text: '演练模式', Icon: FlaskConical },
+                                ] as const
+                              ).map(({ key, text, Icon }) => {
+                                const active = flags?.[key] ?? false
+                                return (
+                                  <button
+                                    key={key}
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={active}
+                                    aria-label={`${label}${text}`}
+                                    onClick={() => setSubtaskFlag(type, key, !active)}
+                                    className={cn(
+                                      'flex h-6 items-center gap-1 rounded-full px-2 text-[11.5px] outline-none transition-colors duration-200',
+                                      'focus-visible:ring-[3px] focus-visible:ring-ring/30',
+                                      active
+                                        ? 'bg-surface-lowest text-foreground elevation-1'
+                                        : 'text-muted-foreground hover:text-foreground',
+                                    )}
+                                  >
+                                    <Icon
+                                      className={cn(
+                                        'size-3.5 shrink-0',
+                                        active ? 'text-primary' : 'text-muted-foreground/60',
+                                      )}
+                                      strokeWidth={2}
+                                    />
+                                    {text}
+                                  </button>
+                                )
+                              })}
                             </div>
                           </div>
                         </div>
