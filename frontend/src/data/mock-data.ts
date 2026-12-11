@@ -605,6 +605,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
         标准模式: '三个指标必须为包含或完全一致，但也优先选完全一致',
         严格模式: '三个指标必须都为完全一致',
       },
+      defaultValue: '标准模式',
     },
     {
       kind: 'multiselect',
@@ -621,6 +622,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
         'Spotify',
         'MusicBrainz',
       ],
+      defaultValue: ['QQ音乐', '网易云音乐', 'Spotify'],
     },
     {
       kind: 'multiselect',
@@ -636,6 +638,21 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
         '年份',
         '歌词',
         '歌词(LRC文件)',
+        '光盘编号',
+        '音轨号',
+        '作曲家',
+        '作词家',
+        '语言',
+      ],
+      // 默认不写歌词文件：LRC 会覆盖用户已有的本地歌词，默认留给用户主动勾选
+      defaultValue: [
+        '标题',
+        '艺术家',
+        '专辑',
+        '专辑艺术家',
+        '专辑封面',
+        '年份',
+        '歌词',
         '光盘编号',
         '音轨号',
         '作曲家',
