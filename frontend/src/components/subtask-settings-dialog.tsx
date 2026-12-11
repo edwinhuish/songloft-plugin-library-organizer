@@ -205,7 +205,7 @@ export function SubtaskSettingsFields({
   onChange: (key: string, value: SettingValue) => void
 }) {
   return (
-    <>
+    <div className="divide-y divide-outline-variant/40">
       {SUBTASK_SETTINGS[type].map((field) => (
         <SettingRow
           key={field.key}
@@ -214,7 +214,7 @@ export function SubtaskSettingsFields({
           onChange={(next) => onChange(field.key, next)}
         />
       ))}
-    </>
+    </div>
   )
 }
 
@@ -231,109 +231,110 @@ function SettingRow({
   const multiValue =
     field.kind === 'multiselect' ? (Array.isArray(value) ? value : field.options) : []
 
-  return (
-    <div
-      className={cn(
-        'flex items-start gap-3 rounded-xl bg-surface-lowest px-3 py-2.5 elevation-1',
-        field.kind === 'switch' || field.kind === 'multiselect'
-          ? 'flex-col gap-2'
-          : 'flex-col gap-2 sm:flex-row sm:items-center sm:gap-3',
+  const label = (
+    <div className="min-w-0">
+      <Label className="text-[12.5px] text-foreground">{field.label}</Label>
+      {field.hint && (
+        <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{field.hint}</p>
       )}
-    >
-      <div
-        className={cn(
-          'min-w-0 flex-1',
-          field.kind === 'switch' && 'flex items-center justify-between gap-3 self-stretch',
-          field.kind === 'multiselect' && 'w-full',
-        )}
-      >
-        <div className="min-w-0">
-          <Label className="text-[12.5px] text-foreground">{field.label}</Label>
-          {field.hint && (
-            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{field.hint}</p>
-          )}
-        </div>
-        {field.kind === 'switch' && (
-          <Switch checked={Boolean(value)} onCheckedChange={onChange} aria-label={field.label} />
-        )}
+    </div>
+  )
+
+  // 开关：标题与控件同行，右侧对齐
+  if (field.kind === 'switch') {
+    return (
+      <div className="flex items-center justify-between gap-3 py-3">
+        {label}
+        <Switch checked={Boolean(value)} onCheckedChange={onChange} aria-label={field.label} />
       </div>
+    )
+  }
 
-      {field.kind !== 'switch' && (
-        <div
-          className={cn(
-            'shrink-0',
-            field.kind === 'multiselect' || field.kind === 'directory'
-              ? 'w-full'
-              : 'w-full sm:w-[210px]',
-          )}
+  const control = (
+    <>
+      {field.kind === 'select' && (
+        <Select
+          value={typeof value === 'string' ? value : field.options[0]}
+          onValueChange={onChange}
         >
-          {field.kind === 'select' && (
-            <Select
-              value={typeof value === 'string' ? value : field.options[0]}
-              onValueChange={onChange}
-            >
-              <SelectTrigger className="h-9 text-[12.5px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {field.options.map((option) => (
-                  <SelectItem key={option} value={option}>
-                    {option}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
+          <SelectTrigger className="h-9 text-[12.5px]">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {field.options.map((option) => (
+              <SelectItem key={option} value={option}>
+                {option}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
 
-          {field.kind === 'multiselect' && (
-            <MultiSelect
-              options={field.options}
-              value={multiValue}
-              onChange={onChange}
-              aria-label={field.label}
-            />
-          )}
+      {field.kind === 'multiselect' && (
+        <MultiSelect
+          options={field.options}
+          value={multiValue}
+          onChange={onChange}
+          aria-label={field.label}
+        />
+      )}
 
-          {field.kind === 'text' && (
-            <Input
-              value={typeof value === 'string' ? value : ''}
-              onChange={(event) => onChange(event.target.value)}
-              placeholder={field.placeholder}
-              className="h-9 rounded-lg font-mono text-[12px]"
-            />
-          )}
+      {field.kind === 'text' && (
+        <Input
+          value={typeof value === 'string' ? value : ''}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={field.placeholder}
+          className="h-9 rounded-lg font-mono text-[12px]"
+        />
+      )}
 
-          {field.kind === 'directory' && (
-            <DirectoryInput
-              value={typeof value === 'string' ? value : ''}
-              onChange={onChange}
-              placeholder={field.placeholder}
-              className="h-9 rounded-lg text-[12px]"
-            />
-          )}
+      {field.kind === 'directory' && (
+        <DirectoryInput
+          value={typeof value === 'string' ? value : ''}
+          onChange={onChange}
+          placeholder={field.placeholder}
+          className="h-9 rounded-lg text-[12px]"
+        />
+      )}
 
-          {field.kind === 'number' && (
-            <div className="relative">
-              <Input
-                type="number"
-                min={field.min}
-                max={field.max}
-                value={typeof value === 'number' ? value : (field.min ?? 0)}
-                onChange={(event) => {
-                  const next = Number(event.target.value)
-                  onChange(Number.isFinite(next) ? next : (field.min ?? 0))
-                }}
-                className="h-9 rounded-lg pr-12 text-[12.5px] tabular-nums"
-              />
-              {field.suffix && (
-                <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[11px] text-muted-foreground">
-                  {field.suffix}
-                </span>
-              )}
-            </div>
+      {field.kind === 'number' && (
+        <div className="relative">
+          <Input
+            type="number"
+            min={field.min}
+            max={field.max}
+            value={typeof value === 'number' ? value : (field.min ?? 0)}
+            onChange={(event) => {
+              const next = Number(event.target.value)
+              onChange(Number.isFinite(next) ? next : (field.min ?? 0))
+            }}
+            className="h-9 rounded-lg pr-12 text-[12.5px] tabular-nums"
+          />
+          {field.suffix && (
+            <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[11px] text-muted-foreground">
+              {field.suffix}
+            </span>
           )}
         </div>
       )}
+    </>
+  )
+
+  // 多选与目录：控件整行占满，上下堆叠
+  if (field.kind === 'multiselect' || field.kind === 'directory') {
+    return (
+      <div className="flex flex-col gap-2 py-3">
+        {label}
+        {control}
+      </div>
+    )
+  }
+
+  // 其余：窄屏堆叠，宽屏标题左、控件右
+  return (
+    <div className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+      {label}
+      <div className="w-full shrink-0 sm:w-[210px]">{control}</div>
     </div>
   )
 }

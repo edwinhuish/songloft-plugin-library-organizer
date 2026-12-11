@@ -212,16 +212,21 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
               </span>
             </div>
 
-            <div className="flex flex-col gap-2.5 rounded-2xl border border-outline-variant/60 bg-surface-low p-2">
-              {SUBTASK_STAGES.map((stage) => {
+            <div className="overflow-hidden rounded-2xl border border-outline-variant/60 bg-surface-lowest">
+              {SUBTASK_STAGES.map((stage, stageIndex) => {
                 const stageItems = SUBTASK_CATALOG.filter((item) => item.stage === stage.key)
                 const enabledCount = stageItems.filter((item) =>
                   subtasks.includes(item.type),
                 ).length
                 return (
-                  <div key={stage.key} className="flex flex-col gap-1.5">
-                    <div className="flex items-baseline gap-2 px-1">
-                      <span className="text-[11.5px] font-medium tracking-wide text-foreground/85">
+                  <div key={stage.key}>
+                    <div
+                      className={cn(
+                        'flex items-baseline gap-2 border-b border-outline-variant/40 bg-surface-low/70 px-3 py-1.5',
+                        stageIndex > 0 && 'border-t',
+                      )}
+                    >
+                      <span className="text-[11px] font-medium tracking-wide text-foreground/80">
                         {stage.label}
                       </span>
                       <span className="truncate text-[10.5px] text-muted-foreground">
@@ -232,7 +237,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                       </span>
                     </div>
 
-                    {stageItems.map((item) => {
+                    {stageItems.map((item, index) => {
                       const Icon = SUBTASK_ICONS[item.type]
                       const enabled = subtasks.includes(item.type)
                       const open = enabled && expanded === item.type
@@ -240,14 +245,14 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                       return (
                         <div
                           key={item.type}
-                          className={cn(
-                            'overflow-hidden rounded-xl border transition-colors',
-                            enabled
-                              ? 'border-primary/30 bg-surface-lowest elevation-1'
-                              : 'border-dashed border-outline-variant/60 bg-transparent',
-                          )}
+                          className={cn(index > 0 && 'border-t border-outline-variant/25')}
                         >
-                          <div className="flex items-center gap-2 px-2.5 py-2">
+                          <div
+                            className={cn(
+                              'flex items-center gap-2 px-3 py-1.5 transition-colors',
+                              open ? 'bg-accent/30' : 'hover:bg-accent/40',
+                            )}
+                          >
                             <button
                               type="button"
                               role="switch"
@@ -323,9 +328,9 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                           {open && (
                             <div
                               id={`subtask-panel-${item.type}`}
-                              className="animate-in flex flex-col gap-2 border-t border-outline-variant/50 bg-surface-low px-2.5 py-2.5 fade-in-0 slide-in-from-top-1"
+                              className="animate-in border-t border-outline-variant/25 bg-surface-low/40 px-3 pt-2 pb-3 fade-in-0 slide-in-from-top-1"
                             >
-                              <div className="flex items-center justify-between gap-2 px-0.5">
+                              <div className="mb-1 flex items-center justify-between gap-2">
                                 <p className="text-[11px] text-muted-foreground">
                                   {settings ? '已自定义，随任务一起保存' : '当前使用默认值'}
                                 </p>
