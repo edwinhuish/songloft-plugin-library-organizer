@@ -33,7 +33,13 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
-import { initialTasks, sortSubtasks, subtaskLabel } from '@/data/mock-data'
+import {
+  executionOrder,
+  initialTasks,
+  normalizeSubtaskOrder,
+  normalizeSubtasks,
+  subtaskLabel,
+} from '@/data/mock-data'
 import type { ScheduleTask, SubtaskSettings, SubtaskType } from '@/data/mock-data'
 import { computeNextRuns, describeSchedule, formatRunTime, scheduleToCron } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
@@ -51,12 +57,16 @@ function loadTasks(): ScheduleTask[] {
     const parsed = JSON.parse(raw) as ScheduleTask[]
     if (!Array.isArray(parsed) || parsed.length === 0) return initialTasks
     // 旧版本只存了 cycle/cron 字符串，缺少 schedule 时回落到默认每日 02:00
-    // 子任务按流水线顺序归一化，修正历史数据里用户自定义过的排序
-    return parsed.map((task) => ({
-      ...task,
-      schedule: task.schedule ?? { kind: 'daily', time: '02:00' },
-      subtasks: sortSubtasks(task.subtasks),
-    }))
+    // 子任务只做去重与非法值清理，保留用户设定的执行顺序；位次缺失时按启用顺序补全
+    return parsed.map((task) => {
+      const subtasks = normalizeSubtasks(task.subtasks)
+      return {
+        ...task,
+        schedule: task.schedule ?? { kind: 'daily', time: '02:00' },
+        subtasks,
+        subtaskOrder: normalizeSubtaskOrder(task.subtaskOrder ?? subtasks),
+      }
+    })
   } catch {
     return initialTasks
   }
@@ -104,10 +114,19 @@ export function ScheduledTasksPage() {
     setSettingsOpen(true)
   }
 
-  const submitSettings = (subtaskSettings: SubtaskSettings) => {
+  const submitSettings = (subtaskSettings: SubtaskSettings, subtaskOrder: SubtaskType[]) => {
     if (!settingsTask) return
     setTasks((prev) =>
-      prev.map((task) => (task.id === settingsTask.id ? { ...task, subtaskSettings } : task)),
+      prev.map((task) =>
+        task.id === settingsTask.id
+          ? {
+              ...task,
+              subtaskSettings,
+              subtaskOrder,
+              subtasks: executionOrder(subtaskOrder, task.subtasks),
+            }
+          : task,
+      ),
     )
     const customCount = Object.keys(subtaskSettings).length
     toast.success('子任务设置已保存', {
@@ -166,7 +185,7 @@ export function ScheduledTasksPage() {
           <div>
             <h1 className="text-[22px] leading-7 font-medium tracking-tight">刮削任务</h1>
             <p className="mt-1 text-[12.5px] text-muted-foreground">
-              按周期自动扫描执行目录，依次完成预处理、匹配与文件整理
+              按周期自动扫描执行目录，按子任务设定的顺序依次运行
             </p>
           </div>
           <Button onClick={openCreate} className="gap-1.5">

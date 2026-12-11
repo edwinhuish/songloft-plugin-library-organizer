@@ -347,84 +347,103 @@ export const tracks: Track[] = [
 export type SubtaskType =
   'copy' | 'split-cue' | 'voiceprint' | 'scrape' | 'garbled' | 'zh-convert' | 'organize'
 
-/**
- * 任务流水线的固定环节。子任务之间有硬依赖（整理依赖最终元数据、
- * 匹配依赖干净的文件名），顺序由系统保证，不开放给用户调整。
- */
-export type SubtaskStage = 'preprocess' | 'scrape' | 'organize'
-
-export type SubtaskStageMeta = {
-  key: SubtaskStage
-  label: string
-  description: string
-}
-
-export const SUBTASK_STAGES: SubtaskStageMeta[] = [
-  {
-    key: 'preprocess',
-    label: '预处理',
-    description: '修正文件名与轨道结构，为检索元数据打基础',
-  },
-  { key: 'scrape', label: '匹配', description: '联网检索或声纹比对，补全缺失的元数据' },
-  { key: 'organize', label: '文件整理', description: '按最终元数据重命名归类，可同时输出副本' },
-]
-
 export type SubtaskMeta = {
   type: SubtaskType
-  stage: SubtaskStage
   label: string
   description: string
 }
 
-/** 目录顺序即执行顺序：先按环节分组，组内也是固定先后 */
+/** 目录顺序即新建任务时的默认执行顺序；实际顺序由用户在子任务设置里调整 */
 export const SUBTASK_CATALOG: SubtaskMeta[] = [
   {
     type: 'garbled',
-    stage: 'preprocess',
     label: '乱码修复',
     description: '还原 GBK / Big5 被误识别为 UTF-8 的文件名',
   },
   {
     type: 'zh-convert',
-    stage: 'preprocess',
     label: '简繁转换',
     description: '统一标签与文件名为简体或繁体',
   },
   {
     type: 'split-cue',
-    stage: 'preprocess',
     label: '切割CUE音轨',
     description: '按 .cue 索引把整轨文件拆成单曲',
   },
   {
     type: 'scrape',
-    stage: 'scrape',
     label: '联网检索',
     description: '按曲名、歌手等标签到在线音乐数据库检索并匹配条目',
   },
   {
     type: 'voiceprint',
-    stage: 'scrape',
     label: '声纹识别',
     description: '用声纹指纹比对，自动补全歌手与曲名',
   },
   {
     type: 'organize',
-    stage: 'organize',
     label: '文件整理',
     description: '按选定的目录层级归类，并可清理重复的劣版文件',
   },
   {
     type: 'copy',
-    stage: 'organize',
     label: '复制文件',
     description: '按规则把匹配的文件复制到目标目录',
   },
 ]
 
-/** 按流水线顺序重排子任务，丢弃未知类型；用于渲染与保存前归一化 */
-export function sortSubtasks(types: SubtaskType[]): SubtaskType[] {
-  return SUBTASK_CATALOG.filter((item) => types.includes(item.type)).map((item) => item.type)
+/** 保留用户设定的执行顺序，仅去重并丢弃未知类型；用于读取与保存前归一化 */
+export function normalizeSubtasks(types: SubtaskType[]): SubtaskType[] {
+  const known = new Set(SUBTASK_CATALOG.map((item) => item.type))
+  return types.filter((type, index) => known.has(type) && types.indexOf(type) === index)
+}
+
+/**
+ * 任务内全部子任务的位次：保留已有顺序、去重并丢弃未知类型，
+ * 缺失的目录项按目录顺序补到末尾。位次连续覆盖全部子任务，不跳过未启用项。
+ */
+export function normalizeSubtaskOrder(order: SubtaskType[]): SubtaskType[] {
+  const known = new Set(SUBTASK_CATALOG.map((item) => item.type))
+  const kept = order.filter((type, index) => known.has(type) && order.indexOf(type) === index)
+  const missing = SUBTASK_CATALOG.map((item) => item.type).filter((type) => !kept.includes(type))
+  return [...kept, ...missing]
+}
+
+/** 实际执行顺序：全量位次中已启用的那部分 */
+export function executionOrder(order: SubtaskType[], enabled: SubtaskType[]): SubtaskType[] {
+  return order.filter((type) => enabled.includes(type))
+}
+
+/** 该方向上是否还有可交换的已启用子任务（中间的未启用项可跨越） */
+export function canMoveSubtask(
+  order: SubtaskType[],
+  enabled: SubtaskType[],
+  type: SubtaskType,
+  offset: -1 | 1,
+): boolean {
+  const index = order.indexOf(type)
+  if (index < 0 || !enabled.includes(type)) return false
+  for (let i = index + offset; i >= 0 && i < order.length; i += offset) {
+    if (enabled.includes(order[i])) return true
+  }
+  return false
+}
+
+/** 与相邻的已启用子任务交换位次；中间的未启用项保持原位 */
+export function moveSubtask(
+  order: SubtaskType[],
+  enabled: SubtaskType[],
+  type: SubtaskType,
+  offset: -1 | 1,
+): SubtaskType[] {
+  if (!canMoveSubtask(order, enabled, type, offset)) return order
+  const index = order.indexOf(type)
+  let target = index + offset
+  while (!enabled.includes(order[target])) target += offset
+  const next = [...order]
+  next[index] = order[target]
+  next[target] = type
+  return next
 }
 
 /* ------------------------------------------------------------
@@ -736,7 +755,10 @@ export type ScheduleTask = {
   directory: string
   /** 执行周期配置；展示用的周期文案与 cron 由 lib/schedule.ts 派生 */
   schedule: ScheduleSpec
+  /** 已启用的子任务，顺序即执行顺序（由 subtaskOrder 过滤得出） */
   subtasks: SubtaskType[]
+  /** 全部子任务的位次，连续覆盖 7 项，未启用项也占位 */
+  subtaskOrder: SubtaskType[]
   /** 各子任务的设置值，键为子任务 type；未配置的字段在 UI 中回退默认值 */
   subtaskSettings?: SubtaskSettings
   lastRun: string
@@ -750,6 +772,15 @@ export const initialTasks: ScheduleTask[] = [
     directory: '/volume1/媒体库/音乐/待整理',
     schedule: { kind: 'daily', time: '02:00' },
     subtasks: ['garbled', 'split-cue', 'scrape', 'organize'],
+    subtaskOrder: [
+      'garbled',
+      'zh-convert',
+      'split-cue',
+      'scrape',
+      'voiceprint',
+      'organize',
+      'copy',
+    ],
     subtaskSettings: {
       garbled: { encoding: '自动检测', renameFiles: true },
       'split-cue': { outputFormat: 'FLAC', fadeMs: 120, deleteSource: false },
@@ -781,6 +812,15 @@ export const initialTasks: ScheduleTask[] = [
     directory: '/volume1/媒体库/音乐/华语流行',
     schedule: { kind: 'weekly', weekdays: [1, 4], time: '03:00' },
     subtasks: ['zh-convert', 'scrape', 'organize'],
+    subtaskOrder: [
+      'garbled',
+      'zh-convert',
+      'split-cue',
+      'scrape',
+      'voiceprint',
+      'organize',
+      'copy',
+    ],
     subtaskSettings: {
       'zh-convert': { target: '简体', includeTags: true },
     },
@@ -793,6 +833,15 @@ export const initialTasks: ScheduleTask[] = [
     directory: '/volume1/媒体库/音乐',
     schedule: { kind: 'monthly', days: [1, 15], time: '03:30' },
     subtasks: ['copy'],
+    subtaskOrder: [
+      'garbled',
+      'zh-convert',
+      'split-cue',
+      'scrape',
+      'voiceprint',
+      'organize',
+      'copy',
+    ],
     lastRun: '11-01 03:30 失败',
   },
   {
@@ -802,6 +851,15 @@ export const initialTasks: ScheduleTask[] = [
     directory: '/volume1/媒体库/音乐/古典音乐/影视原声',
     schedule: { kind: 'interval', every: 1, unit: 'hour' },
     subtasks: ['scrape', 'voiceprint'],
+    subtaskOrder: [
+      'garbled',
+      'zh-convert',
+      'split-cue',
+      'scrape',
+      'voiceprint',
+      'organize',
+      'copy',
+    ],
     lastRun: '今天 21:00 成功',
   },
 ]

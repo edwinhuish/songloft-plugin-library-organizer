@@ -217,37 +217,40 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 ### 4.5 `pages/scheduled-tasks.tsx`（刮削任务）
 
-- 任务状态持久化到 `localStorage['media-library-tasks']`，`loadTasks()` 解析失败或空数组时回退 `initialTasks`；旧数据缺 `schedule` 时补默认「每天 02:00」，并用 `sortSubtasks()` 把子任务归一到流水线顺序。
+- 任务状态持久化到 `localStorage['media-library-tasks']`，`loadTasks()` 解析失败或空数组时回退 `initialTasks`；旧数据缺 `schedule` 时补默认「每天 02:00」，并用 `normalizeSubtasks()` 去重、剔除未知类型（**保留用户设定的先后**），同时用 `normalizeSubtaskOrder()` 补齐缺失的 `subtaskOrder`。
 - 删除操作为二次确认 `Dialog`，编辑/新建共用 `TaskDialog`。
 - **TaskDialog 为整页滚动**：`<DialogContent pageScroll>`（见 §4.14）。卡片自身不设 `max-h` / `overflow-y`，内容超出视口时由 `DialogContent` 整层滚动，头部标题与底部按钮随内容一起移动。**不要**再给 `DialogContent` 加 `max-h-[90dvh] overflow-y-auto`。
 - 周期配置为结构化对象 `ScheduleTask.schedule`（`ScheduleSpec`），**不再存文案字符串**；列表展示的周期摘要与 cron 均由 `lib/schedule.ts` 派生。子任务来自 `SUBTASK_CATALOG`，图标映射在 `lib/subtask-icons.ts`（`SUBTASK_ICONS`）。
-- **子任务不允许自定义排序**：`SubtaskMeta.stage` 声明它属于哪个环节，`SUBTASK_STAGES` 固定 `预处理 → 匹配 → 文件整理` 三段，`SUBTASK_CATALOG` 的数组顺序**就是**执行顺序。TaskDialog 里三个环节是小节标题（一行小字：环节名 + 说明 + `已启用 n/m`，`role="group"` + `aria-labelledby`），**不是**可折叠容器、也**不是**描边盒子；下面直接平铺该环节的全部子任务卡片。没有上移下移、没有序号。新增子任务时把它插到 `SUBTASK_CATALOG` 中对应环节的正确位置，**不要**恢复排序 UI（理由见下述依赖链）。
-  - 依赖链：文件整理消费最终元数据，必须最后；匹配（联网检索 / 声纹识别）依赖干净文件名，必须在乱码修复/简繁转换之后；CUE 切割要在单曲匹配之前。放开排序只会让用户排出跑不通的顺序。
-  - 落盘一律走 `sortSubtasks()`（保存前与 `loadTasks` 各一次），保证 UI、localStorage、初始数据三处顺序一致。
-- **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。列表页入口两处——行内「更多操作 → 子任务设置」菜单项、子任务 chip 点击（直达对应子任务）；任务名旁 `SettingsBadge` 只是**纯展示**的自定义计数徽标，不可点击。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels`），新增设置项只改 schema，不改对话框。`directory` 类的字段（如 `copy.targetDir`）渲染为 `DirectoryInput`（§4.15），整行占满宽度。`levels` 是「目录层级」——多行下拉，每行选一项元数据（专辑艺术家 / 专辑 / 艺术家…），可增删、可重复，值为 `string[]`（如 `organize.levels`）。字段带 `group` 时，相邻同组字段上方会插一行小节标题（当前仅「音乐洗版」用）；组内**每个**字段都要写同名 `group`，渲染器只在与前一个字段的 `group` 不同时才插标题。
-- **TaskDialog 是六个同级小节**：`任务名称` → `执行目录` → `执行周期` → `预处理` → `匹配` → `文件整理`。三个环节**不是「子任务」的下级容器**，只是子任务区里的排版分隔（一行小字：环节名 + 说明 + `已启用 n/m`），子任务卡片直接跟在下面。
+- **子任务不再分环节、顺序由用户决定**：`SubtaskMeta` 只有 `type` / `label` / `description`，没有 `stage`；`SUBTASK_STAGES` 已删除。`SUBTASK_CATALOG` 的数组顺序仅代表**新建任务时的默认排列**（按依赖关系排好的推荐顺序：乱码修复 → 简繁转换 → 切割CUE音轨 → 联网检索 → 声纹识别 → 文件整理 → 复制文件）。
+  - **位次模型：`subtaskOrder` 存全量顺序，`subtasks` 存启用集合**。`ScheduleTask.subtaskOrder: SubtaskType[]` 连续覆盖全部 7 个子任务（含未启用项，索引不跳过未启用项）；`ScheduleTask.subtasks: SubtaskType[]` 只存已启用项，由 `executionOrder(order, enabled)` 从位次过滤得出，**其数组顺序恒等于位次顺序**，`handleSubmit` 与 `submitSettings` 落库前都会重算，**不要**把 `subtasks` 当成独立可排序的数据。
+  - 排序入口有两处，都不做拖拽（无头验证困难、移动端易误触，上下按钮已满足需求）：**主入口在任务弹窗的子任务列表**（7 张卡按位次排列，卡片上直接带序号与上移/下移按钮）；列表页的 `SubtaskSettingsDialog` 左列也保留上下移动。
+  - `normalizeSubtaskOrder(order)` 是位次归一入口：保留已有顺序、去重、剔除未知类型，缺失的目录项按目录顺序补到末尾，保证结果恒为 7 项且无空缺。`normalizeSubtasks(types)` 仍负责启用集合的去重与非法值清理，**两者都不重排用户设定的先后**。保存前与 `loadTasks()` 各调一次；**不要**改回强制按目录顺序归位，否则用户调整的顺序会被悄悄还原。
+  - 依赖链仍作为**默认顺序**存在（文件整理消费最终元数据，排最后；匹配依赖干净文件名，排在预处理之后；CUE 切割在单曲匹配之前）。新增子任务插到 `SUBTASK_CATALOG` 里语义最接近的位置，用户可在弹窗里改。
+- **子任务设置有两处入口，共用同一套 UI 基元**：任务弹窗内每张卡片右侧的「设置」按钮（打开 `SubtaskConfigDialog`，只管参数，改动写入任务草稿，随外层「创建任务 / 保存修改」一起提交；顺序已改由任务列表直接调整）；列表页的行内「更多操作 → 子任务设置」与子任务 chip 点击（打开 `SubtaskSettingsDialog`，带「保存设置」按钮，直接落库，左列可调顺序）。参数面板共用 `SubtaskSettingsFields`（右栏字段），顺序列表共用 `SubtaskOrderList`（入参为全量位次 `order` + 启用集合 `enabled`，左列序号取全量位次，上移/下移由 `onMove` 可选挂载、`onlyEnabled` 控制是否隐藏未启用项——任务弹窗内的参数面板传 `onlyEnabled` 只列已启用项，但序号仍是全量位次）。任务名旁 `SettingsBadge` 只是**纯展示**的自定义计数徽标，不可点击。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels`），新增设置项只改 schema，不改对话框。`directory` 类的字段（如 `copy.targetDir`）渲染为 `DirectoryInput`（§4.15），整行占满宽度。`levels` 是「目录层级」——多行下拉，每行选一项元数据（专辑艺术家 / 专辑 / 艺术家…），可增删、可重复，值为 `string[]`（如 `organize.levels`）。字段带 `group` 时，相邻同组字段上方会插一行小节标题（当前仅「音乐洗版」用）；组内**每个**字段都要写同名 `group`，渲染器只在与前一个字段的 `group` 不同时才插标题。
+- **TaskDialog 是四个同级小节**：`任务名称` → `执行目录` → `执行周期` → `子任务`。
+  - **子任务区是一列平铺卡片，没有环节标题与描述**：按 `subtaskOrder` 平铺渲染，每张卡一行（勾选框 → 序号 → 图标 → 名称 → 已自定义圆点 → 上移/下移 → 「设置」按钮）。三段标题区（环节名 + 说明 + `已启用 n/m`）已按产品要求删除，**不要**恢复任何分组标题、小节说明或空占位容器。
+  - **7 张卡按全量位次排列，序号始终显示且连续**：渲染与顺序都来自 `subtaskOrder`（`SUBTASK_CATALOG` 只提供图标的查表依据），序号 = 位次下标 + 1，**未启用项也显示序号**（灰色 `text-muted-foreground/50`），保证「索引分配不跳过未启用项」。
+  - **未启用项不可移动，已启用项的移动可跨越未启用项**：上移/下移按钮对所有卡片都渲染，但 `disabled={!canMoveSubtask(order, enabled, type, ±1)}`——未启用项恒为禁用；已启用项会跳过中间的未启用项，与「上一个/下一个已启用项」交换位次（`moveSubtask`），未启用项自身位置不动。
+  - **启停切换不重排、不留空**：勾选只增删 `subtasks`（启用集合），`subtaskOrder` 保持原样，因此停用某子任务后它仍在原位次，勾选回来也回到原位次。
+  - 历史演进（不要回退）：… → 「无环节分组 + 一列平铺卡片 + 设置弹窗承载参数」→ 「任务弹窗列表内直接排序（序号 + 上下按钮）+ 设置弹窗只管参数」→ 现在的「位次覆盖全部子任务、未启用项占位不可移动、已启用项可跨越」。
   - **每个子任务都是一张卡片**，背景统一 `bg-surface-lowest`，用边框区分状态：启用 = `border-outline-variant`；未启用 = `border-dashed border-outline-variant/60`。**不要**靠改背景色区分（会破坏与上方表单的视觉统一），也不要恢复「未启用不显示卡片」的版本——那样看不出子任务是一个个可操作的单元。
   - **子任务卡片用 `rounded-xl`（12px），不要用 `rounded-2xl`（16px）**：单行卡片高约 37px，16px 圆角会让两端接近半圆、整体看起来像胶囊药丸，与「Material 圆角矩形」的意图不符。12px 与同表单的 `Input` / `Select` 圆角一致。
   - **弹窗内部的卡片一律不加 `elevation-*`，只用描边分层**：弹窗本身已是 `elevation-3`，再给内部区块加阴影会出现「阴影叠阴影」的脏边，且白卡阴影落在白底上几乎看不出层次。内部卡片的写法统一为 `rounded-2xl border border-outline-variant/60 bg-surface-lowest`（行卡 `rounded-xl`），靠边框深浅（`outline-variant` vs `outline-variant/60`）与虚线/实线区分状态。`elevation-*` 只用于浮在页面之上的元素：弹窗本体（`elevation-3`）、下拉浮层（`elevation-3`）、分段控件的激活块（`elevation-1`）。
-  - **卡片可折叠，且允许多个同时展开**：`expanded: SubtaskType[]`（**数组，不是单个值**）。点名称区或右侧 `ChevronDown` 切换该卡；勾选启用时确保该 type 在数组内（用 `Set` 去重），取消启用时移出。**不要**改回单开手风琴（`SubtaskType | null`）——用户需要在对照两个子任务的参数时同时看到它们。
-  - **勾选与展开解耦但单向联动**：点勾选框只改启用状态并「确保展开」，不改动其他卡的展开状态；点名称区/箭头只改展开状态。此前写成 `prev.includes(type) ? 移除 : 添加` 会在「先手动展开未启用卡、再点勾选」时把卡片收起来，必须区分 `wasEnabled` 与「当前是否在 expanded 里」。
-  - **未启用时用 `<fieldset disabled>` 整组禁用**：`<fieldset disabled={!enabled} className="m-0 min-w-0 border-0 p-0">` 外层再叠 `opacity-55`。不要逐个字段传 `disabled`——`Select` / `MultiSelect` / `DirectoryInput` / `Switch` 都要单独接一遍；`fieldset` 一次性覆盖原生 `input` / `button` / `select`，`DirectoryInput` 里是原生 `<input>`，能被原生禁用。**例外**：`MultiSelect` 的触发区是 `div role="combobox"`（内部有标签删除按钮，button 不能嵌套 button），不受 `fieldset` 原生禁用影响，靠组件内的 `locked()` 显式拦截，见 §4.11。
-  - **「恢复默认」仅在启用且已自定义时出现**：未启用、或启用但仍是默认值时都不显示（`{enabled && settings && ...}`）。不要改成置灰常显——7 张卡右侧会排出一列灰按钮，噪音过大。
-  - 字段用 `divide-y` 平铺。没有第二个保存按钮，改动写进草稿的 `subtaskSettings`，随外层「创建任务」/「保存修改」一起提交；停用子任务时同步删除其设置。字段渲染抽成 `SubtaskSettingsFields`（与 `SubtaskSettingsDialog` 共用同一份 `SUBTASK_SETTINGS` schema）。
-  - 环节小节用 `role="group"` + `aria-labelledby` 关联标题，不要用 `Label htmlFor`（环节本身不是表单控件）。
-  - 历史演进（不要回退）：五层卡片嵌套 → 单层列表 + 分隔线（看不出可展开）→ 环节作为可展开节点 → 环节套整块描边盒子（三段大盒子，最丑）→ 「仅启用项成卡片」→「全部成卡片 + 虚线区分未启用 + 单开手风琴」→「全部常驻展开」→ 现在的「全部成卡片 + 可折叠且多开 + 未启用虚线描边且字段由 fieldset 禁用」。
-  - 列表页的 `SubtaskSettingsDialog`（左列索引 + 右侧面板 + 「保存设置」）**保留**：那里没有任务表单可供挂载内联面板，弹窗是唯一入口。
+  - **卡片不再展开**：早期版本的 `ChevronDown` 折叠 + `expanded: SubtaskType[]` 多开数组已删除，配置改由独立弹窗承载。**不要**把 `SubtaskSettingsFields` 再塞回卡片内部——任务弹窗本就比视口高，内联面板会让整页滚动长达数屏。
+  - **「恢复默认」移进设置弹窗**：只在已自定义时可用（`disabled={!settings}`），不再出现在任务弹窗的卡片行上。
+  - 勾选框 `role="switch"` + `aria-checked` + `aria-label={subtaskLabel(type)}`；停用子任务时同步删除其 `subtaskSettings[type]`，但**保留其位次**（不重排、不留空）。
+  - 历史演进（不要回退）：五层卡片嵌套 → 单层列表 + 分隔线 → 环节作为可展开节点 → 环节套整块描边盒子 → 「仅启用项成卡片」→「全部成卡片 + 虚线区分未启用 + 单开手风琴」→「全部常驻展开 + 可折叠多开」→「无环节分组 + 一列平铺卡片 + 设置弹窗承载参数」→「任务弹窗列表内直接排序（序号 + 上下按钮）+ 设置弹窗只管参数」→ 现在的「位次覆盖全部子任务、未启用项占位不可移动、已启用项可跨越」。
 - 页面容器 `max-w-[1280px]` 居中。
 
 ### 4.6 `data/mock-data.ts`
 
 全部 mock 的唯一来源，导出：
 
-- 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskStage`、`SubtaskStageMeta`、`SubtaskMeta`、`SettingValue`、`SettingField`、`SubtaskSettings`、`IntervalUnit`、`ScheduleSpec`、`ScheduleTask`
-- 数据：`LIBRARY_ROOT`、`folderTree`、`tracks`、`SUBTASK_STAGES`、`SUBTASK_CATALOG`、`SUBTASK_SETTINGS`、`initialTasks`
-- 工具：`subtaskLabel(type)`、`sortSubtasks(types)`
+- 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskMeta`、`SettingValue`、`SettingField`、`SubtaskSettings`、`IntervalUnit`、`ScheduleSpec`、`ScheduleTask`
+- 数据：`LIBRARY_ROOT`、`folderTree`、`tracks`、`SUBTASK_CATALOG`、`SUBTASK_SETTINGS`、`initialTasks`
+- 工具：`subtaskLabel(type)`、`normalizeSubtasks(types)`、`normalizeSubtaskOrder(order)`、`executionOrder(order, enabled)`、`canMoveSubtask(order, enabled, type, offset)`、`moveSubtask(order, enabled, type, offset)`
 
-`SUBTASK_CATALOG` 的数组顺序即流水线执行顺序，每项带 `stage` 归属；`sortSubtasks()` 是唯一的重排入口。`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。`ScheduleTask.subtaskSettings` 按子任务 type 分组存字段值，键必须与 `SUBTASK_SETTINGS` 的 `key` 一致；值类型统一为 `SettingValue = string | number | boolean | string[]`（`multiselect` 用 `string[]`）。`ScheduleSpec` 是判别联合（`kind` 为 `interval` / `daily` / `weekly` / `monthly` / `once`），只存结构化参数，不存文案。
+`SUBTASK_CATALOG` 的数组顺序仅是**新建任务时的默认顺序**。任务的位次由 `ScheduleTask.subtaskOrder` 决定（恒为 7 项、连续无空缺，含未启用项），实际执行顺序是它的已启用子集，即 `executionOrder(subtaskOrder, subtasks)`；`ScheduleTask.subtasks` 只存启用集合，落库前的顺序恒与位次一致。排序相关的三条纯函数都在这里：`normalizeSubtaskOrder()` 补齐缺失项（不重排已有顺序），`canMoveSubtask()` 判断该方向是否还有可交换的已启用项（中间未启用项可跨越，未启用项自身恒返回 `false`），`moveSubtask()` 据此与相邻已启用项交换位次、未启用项位置不动。`normalizeSubtasks()` 只去重并剔除未知类型，**不重排**。`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。`ScheduleTask.subtaskSettings` 按子任务 type 分组存字段值，键必须与 `SUBTASK_SETTINGS` 的 `key` 一致；值类型统一为 `SettingValue = string | number | boolean | string[]`（`multiselect` 用 `string[]`）。`ScheduleSpec` 是判别联合（`kind` 为 `interval` / `daily` / `weekly` / `monthly` / `once`），只存结构化参数，不存文案。
 
 ### 4.7 `lib/library.ts`
 
@@ -492,9 +495,9 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 
 **新增子任务类型**
 
-1. `SubtaskType` 追加类型 → `SUBTASK_CATALOG` 插入一项并**放到所属环节的正确位置**（数组顺序即执行顺序）→ `SUBTASK_SETTINGS` 加同名分组 → `SUBTASK_ICONS` 加图标（见 §4.5 的依赖链说明）。
+1. `SubtaskType` 追加类型 → `SUBTASK_CATALOG` 插入一项并**放到依赖关系上合适的位置**（数组顺序即新建任务的默认顺序）→ `SUBTASK_SETTINGS` 加同名分组 → `SUBTASK_ICONS` 加图标（见 §4.5 的依赖链说明）。
 2. `Record<SubtaskType, ...>` 是穷尽映射，漏一处 tsc 直接报错，别用 `as` 绕过。
-3. 不要在 `TaskDialog` 里加任何排序、拖拽或手工序号 UI；分组渲染由 `SUBTASK_STAGES` 驱动，自动包含新子任务。
+3. `TaskDialog` 按 `subtaskOrder` 渲染（`SUBTASK_CATALOG` 提供默认位次与图标），新类型会被 `normalizeSubtaskOrder()` 自动补到位次末尾、无需改渲染逻辑；排序能力在任务弹窗的子任务列表（序号 + 上移/下移）与列表页设置弹窗左列，**不要**加拖拽实现。
 
 **新增执行周期类型**
 
@@ -574,7 +577,7 @@ Conventional Commits，**描述用中文**：
 | 插件加载失败 / 清单校验不通过 | `plugin.json` 哈希或 `entryPath` 与实际产物不符 | 跑 `npm run validate`；哈希由 `songloft-plugin build` 生成，勿手填 |
 | 前端请求接口 404 | 前端目前**未接**后端，仅有 mock | 期望行为；如需接入，先确认 `src/main.ts` 已实现对应路由并同步改 mock 层 |
 | 刮削任务刷新后丢失/异常 | `localStorage['media-library-tasks']` 内容非法 | `loadTasks()` 会回退 `initialTasks`；排查时清空该 key 即可复位 |
-| 子任务顺序与保存前不一致 | 用户手改过 localStorage，或旧版本自定义过排序 | `loadTasks()` 用 `sortSubtasks()` 归一化，属预期行为；不要在 UI 里恢复排序能力 |
+| 子任务顺序与保存前不一致 | 顺序由用户在任务弹窗的子任务列表（或列表页设置弹窗左列）设定，`normalizeSubtaskOrder()` / `normalizeSubtasks()` 只去重且不重排；未启用项恒占原位次、不可移动，因此「启用项变少但序号跳跃」是预期 | 清空 `localStorage['media-library-tasks']` 复位，或在任务弹窗里重新调整顺序后保存 |
 | 旧任务周期显示为「每天 02:00」 | 旧版本只存 `cycle` / `cron` 字符串，无 `schedule` 字段 | `loadTasks()` 已补默认值；需要保留原周期时重建该任务 |
 | 周期预览时间与预期差一天 | 间隔类按 cron 步进对齐（分钟取模、小时整点、天按 UTC 天序号），不是「从创建时刻起算」 | 属预期语义；如需「从创建时刻起算」需另加字段，不要改 `computeNextRuns` 的既有对齐 |
 | 深色模式下局部颜色不跟随 | 使用了硬编码颜色而非令牌 | 替换为 `bg-surface-*` / `text-muted-foreground` / `border-outline-variant` 等 |

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Plus, RotateCcw, Settings2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Plus, RotateCcw, Settings2, X } from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { Button } from '@/components/ui/button'
 import {
@@ -21,7 +21,13 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { SUBTASK_SETTINGS, subtaskLabel } from '@/data/mock-data'
+import {
+  SUBTASK_SETTINGS,
+  canMoveSubtask,
+  moveSubtask,
+  normalizeSubtaskOrder,
+  subtaskLabel,
+} from '@/data/mock-data'
 import type {
   ScheduleTask,
   SettingField,
@@ -38,7 +44,7 @@ type SubtaskSettingsDialogProps = {
   task: ScheduleTask | null
   /** 打开时默认展开的子任务（例如从任务行某个子任务 chip 点进来） */
   initialSubtask?: SubtaskType | null
-  onSubmit: (subtaskSettings: SubtaskSettings) => void
+  onSubmit: (subtaskSettings: SubtaskSettings, subtaskOrder: SubtaskType[]) => void
 }
 
 /** 设置对话框：左侧为该任务包含的子任务列表，右侧展示所选子任务的设置项 */
@@ -52,20 +58,28 @@ export function SubtaskSettingsDialog({
   const subtasks = task?.subtasks ?? []
   const [active, setActive] = useState<SubtaskType | null>(subtasks[0] ?? null)
   const [draft, setDraft] = useState<SubtaskSettings>({})
+  const [order, setOrder] = useState<SubtaskType[]>(normalizeSubtaskOrder(subtasks))
   const [renderedKey, setRenderedKey] = useState<string | null>(null)
 
   // 打开上下文变化时，在渲染期重置选中项与草稿（官方推荐的 state 调整模式）
   const nextKey = open ? `${task?.id ?? ''}:${initialSubtask ?? ''}` : null
   if (renderedKey !== nextKey) {
     setRenderedKey(nextKey)
+    const nextSubtasks = task?.subtasks ?? []
+    setOrder(normalizeSubtaskOrder(task?.subtaskOrder ?? nextSubtasks))
     if (open) {
-      const valid = initialSubtask && subtasks.includes(initialSubtask)
-      setActive(valid ? initialSubtask : (subtasks[0] ?? null))
+      const valid = initialSubtask && nextSubtasks.includes(initialSubtask)
+      setActive(valid ? initialSubtask : (nextSubtasks[0] ?? null))
       setDraft(task?.subtaskSettings ?? {})
     } else {
       setActive(null)
       setDraft({})
     }
+  }
+
+  /** 与相邻的已启用子任务交换位次，可跨越中间的未启用项 */
+  const move = (type: SubtaskType, offset: -1 | 1) => {
+    setOrder((prev) => moveSubtask(prev, subtasks, type, offset))
   }
 
   const values = (type: SubtaskType): Record<string, SettingValue> => ({
@@ -86,7 +100,7 @@ export function SubtaskSettingsDialog({
 
   const handleSubmit = () => {
     if (!task) return
-    onSubmit(draft)
+    onSubmit(draft, order)
   }
 
   if (!task) return null
@@ -96,53 +110,20 @@ export function SubtaskSettingsDialog({
       <DialogContent className="flex max-h-[85dvh] max-w-[640px] flex-col overflow-hidden">
         <DialogHeader>
           <DialogTitle>子任务设置</DialogTitle>
-          <DialogDescription>为「{task.name}」的各子任务单独配置执行细节</DialogDescription>
+          <DialogDescription>
+            上下移动可调整执行先后，顺序自上而下依次执行；右侧配置当前子任务的参数
+          </DialogDescription>
         </DialogHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
-          {/* 左侧：子任务列表（手风琴索引） */}
-          <div className="flex shrink-0 flex-col gap-1 md:w-[172px]">
-            {subtasks.map((type, index) => {
-              const Icon = SUBTASK_ICONS[type]
-              const selected = type === active
-              const configured = Boolean(draft[type])
-              return (
-                <button
-                  key={type}
-                  type="button"
-                  onClick={() => setActive(type)}
-                  className={cn(
-                    'flex items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors',
-                    selected ? 'bg-primary-container text-on-primary-container' : 'hover:bg-accent',
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-medium tabular-nums',
-                      selected
-                        ? 'bg-surface-lowest text-on-primary-container'
-                        : 'bg-surface-container text-muted-foreground',
-                    )}
-                  >
-                    {index + 1}
-                  </span>
-                  <Icon
-                    className={cn(
-                      'size-4 shrink-0',
-                      selected ? 'text-primary' : 'text-muted-foreground',
-                    )}
-                    strokeWidth={1.9}
-                  />
-                  <span className="flex-1 truncate text-[12.5px] font-medium">
-                    {subtaskLabel(type)}
-                  </span>
-                  {configured && !selected && (
-                    <span className="size-1.5 shrink-0 rounded-full bg-primary" />
-                  )}
-                </button>
-              )
-            })}
-          </div>
+          <SubtaskOrderList
+            order={order}
+            enabled={subtasks}
+            active={active}
+            configured={(type) => Boolean(draft[type])}
+            onSelect={setActive}
+            onMove={move}
+          />
 
           {/* 右侧：当前子任务的设置项 */}
           <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-outline-variant/50 bg-surface-low p-3.5">
@@ -191,6 +172,116 @@ export function SubtaskSettingsDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/**
+ * 子任务顺序列表：按全量位次展示（未启用项占位但不可移动），可选中查看配置。
+ * 传入 `onMove` 时额外渲染上移/下移按钮，仅对已启用项生效；任务弹窗内的配置面板只读，不传即可。
+ */
+export function SubtaskOrderList({
+  order,
+  enabled,
+  active,
+  configured,
+  onSelect,
+  onMove,
+  onlyEnabled = false,
+}: {
+  order: SubtaskType[]
+  enabled: SubtaskType[]
+  active: SubtaskType | null
+  configured: (type: SubtaskType) => boolean
+  onSelect: (type: SubtaskType) => void
+  onMove?: (type: SubtaskType, offset: -1 | 1) => void
+  /** 只列出已启用项（用于参数面板），序号仍取全量位次 */
+  onlyEnabled?: boolean
+}) {
+  const rows = order
+    .map((type, index) => ({ type, index }))
+    .filter(({ type }) => !onlyEnabled || enabled.includes(type))
+
+  return (
+    <div className="flex flex-col gap-1 md:min-h-0 md:w-[248px] md:shrink-0 md:overflow-y-auto">
+      {rows.map(({ type, index }) => {
+        const Icon = SUBTASK_ICONS[type]
+        const isEnabled = enabled.includes(type)
+        const selected = type === active
+        const label = subtaskLabel(type)
+        return (
+          <div
+            key={type}
+            className={cn(
+              'flex items-center gap-1 rounded-xl pr-1 transition-colors',
+              selected ? 'bg-primary-container text-on-primary-container' : 'hover:bg-accent',
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => onSelect(type)}
+              aria-current={selected ? 'true' : undefined}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-2 text-left"
+            >
+              <span
+                className={cn(
+                  'grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-medium tabular-nums',
+                  selected
+                    ? 'bg-surface-lowest text-on-primary-container'
+                    : isEnabled
+                      ? 'bg-surface-container text-muted-foreground'
+                      : 'bg-transparent text-muted-foreground/50',
+                )}
+                aria-label={`排序第 ${index + 1} 位`}
+              >
+                {index + 1}
+              </span>
+              <Icon
+                className={cn(
+                  'size-4 shrink-0',
+                  selected ? 'text-primary' : 'text-muted-foreground',
+                  !isEnabled && 'opacity-50',
+                )}
+                strokeWidth={1.9}
+              />
+              <span
+                className={cn(
+                  'flex-1 truncate text-[12.5px] font-medium',
+                  !isEnabled && 'text-muted-foreground',
+                )}
+              >
+                {label}
+              </span>
+              {isEnabled && configured(type) && !selected && (
+                <span className="size-1.5 shrink-0 rounded-full bg-primary" />
+              )}
+            </button>
+
+            {onMove && (
+              <span className="flex shrink-0 items-center">
+                <button
+                  type="button"
+                  aria-label={`上移「${label}」`}
+                  disabled={!canMoveSubtask(order, enabled, type, -1)}
+                  onClick={() => onMove(type, -1)}
+                  className="grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+                >
+                  <ArrowUp className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`下移「${label}」`}
+                  disabled={!canMoveSubtask(order, enabled, type, 1)}
+                  onClick={() => onMove(type, 1)}
+                  className="grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+                >
+                  <ArrowDown className="size-3.5" />
+                </button>
+              </span>
+            )}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
