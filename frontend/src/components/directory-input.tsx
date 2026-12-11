@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { FolderOpen } from 'lucide-react'
+import { createPortal } from 'react-dom'
 import { Input } from '@/components/ui/input'
 import { folderTree } from '@/data/mock-data'
 import { listFolderPaths, isKnownDirectory, suggestDirectories } from '@/lib/library'
@@ -11,6 +12,8 @@ const MENU_MAX_HEIGHT = 264
 const MENU_MIN_HEIGHT = 132
 /** 与视口边缘保留的间距（px） */
 const VIEWPORT_MARGIN = 16
+/** 下拉与输入框之间的间距（px） */
+const MENU_OFFSET = 4
 
 type DirectoryInputProps = {
   value: string
@@ -20,9 +23,22 @@ type DirectoryInputProps = {
   className?: string
 }
 
+/** 下拉的视口定位信息；向下展开用 top，向上展开用 bottom */
+type MenuBox = {
+  placement: 'below' | 'above'
+  top: number
+  bottom: number
+  left: number
+  width: number
+  maxHeight: number
+}
+
 /**
  * 目录输入框：输入或聚焦时按路径补全展开候选目录，
  * 下拉默认向下展开，视口下方空间不足时自动向上翻转。
+ *
+ * 下拉通过 portal 渲染到 body 并采用 fixed 定位，
+ * 这样放在任意 `overflow-*` 容器（如子任务设置弹窗的滚动区）里都不会被裁切。
  */
 export function DirectoryInput({
   value,
@@ -32,10 +48,10 @@ export function DirectoryInput({
   className,
 }: DirectoryInputProps) {
   const wrapperRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const listId = useId()
   const [open, setOpen] = useState(false)
-  const [placement, setPlacement] = useState<'below' | 'above'>('below')
-  const [menuMaxHeight, setMenuMaxHeight] = useState(MENU_MAX_HEIGHT)
+  const [menu, setMenu] = useState<MenuBox | null>(null)
 
   const paths = useMemo(() => listFolderPaths(folderTree), [])
   const suggestions = useMemo(() => suggestDirectories(paths, value), [paths, value])
@@ -43,16 +59,22 @@ export function DirectoryInput({
   // 选中叶子目录时虽无候选，仍保持下拉展开并给出空态提示
   const expanded = open && (suggestions.length > 0 || knownDirectory)
 
-  /** 根据输入框与视口的相对位置决定展开方向与可用高度 */
+  /** 根据输入框与视口的相对位置决定展开方向、高度上限与坐标 */
   const updatePlacement = useCallback(() => {
     const rect = wrapperRef.current?.getBoundingClientRect()
     if (!rect) return
     const spaceBelow = window.innerHeight - rect.bottom - VIEWPORT_MARGIN
     const spaceAbove = rect.top - VIEWPORT_MARGIN
-    const next = spaceBelow < MENU_MIN_HEIGHT && spaceAbove > spaceBelow ? 'above' : 'below'
-    const space = next === 'below' ? spaceBelow : spaceAbove
-    setPlacement(next)
-    setMenuMaxHeight(Math.max(MENU_MIN_HEIGHT, Math.min(MENU_MAX_HEIGHT, space)))
+    const placement = spaceBelow < MENU_MIN_HEIGHT && spaceAbove > spaceBelow ? 'above' : 'below'
+    const space = placement === 'below' ? spaceBelow : spaceAbove
+    setMenu({
+      placement,
+      top: rect.bottom + MENU_OFFSET,
+      bottom: window.innerHeight - rect.top + MENU_OFFSET,
+      left: rect.left,
+      width: rect.width,
+      maxHeight: Math.max(MENU_MIN_HEIGHT, Math.min(MENU_MAX_HEIGHT, space)),
+    })
   }, [])
 
   const openMenu = useCallback(() => {
@@ -66,20 +88,18 @@ export function DirectoryInput({
     updatePlacement()
   }
 
-  // 点击外部或焦点移出时收起；展开期间跟随滚动与窗口尺寸变化重新计算方向
+  // 点击外部/焦点移出收起；展开期间跟随滚动与窗口尺寸变化重新定位
   useEffect(() => {
     if (!expanded) return
     const isInside = (target: EventTarget | null) =>
-      Boolean(wrapperRef.current?.contains(target as Node))
+      Boolean(
+        wrapperRef.current?.contains(target as Node) || menuRef.current?.contains(target as Node),
+      )
     const handlePointerDown = (event: PointerEvent) => {
       if (!isInside(event.target)) setOpen(false)
     }
     const handleFocusIn = (event: FocusEvent) => {
       if (!isInside(event.target)) setOpen(false)
-    }
-    // 下拉自身的滚动不影响定位，跳过
-    const handleScroll = (event: Event) => {
-      if (!isInside(event.target)) updatePlacement()
     }
     /**
      * Escape 只收起下拉：Radix 的 DismissableLayer 在 document 捕获阶段监听 Escape，
@@ -96,13 +116,14 @@ export function DirectoryInput({
     document.addEventListener('focusin', handleFocusIn)
     window.addEventListener('keydown', handleKeydown, true)
     window.addEventListener('resize', updatePlacement)
-    window.addEventListener('scroll', handleScroll, true)
+    // 捕获阶段监听滚动：任何祖先容器滚动（含整页弹窗）都重新贴住输入框
+    window.addEventListener('scroll', updatePlacement, true)
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown)
       document.removeEventListener('focusin', handleFocusIn)
       window.removeEventListener('keydown', handleKeydown, true)
       window.removeEventListener('resize', updatePlacement)
-      window.removeEventListener('scroll', handleScroll, true)
+      window.removeEventListener('scroll', updatePlacement, true)
     }
   }, [expanded, updatePlacement])
 
@@ -128,43 +149,51 @@ export function DirectoryInput({
         />
       </div>
 
-      {expanded && (
-        <div
-          className={cn(
-            'absolute z-50 w-full overflow-y-auto overscroll-contain rounded-xl border border-outline-variant/60 bg-surface-lowest p-1 elevation-3 animate-in fade-in-0 zoom-in-95',
-            placement === 'below' ? 'top-full mt-1' : 'bottom-full mb-1',
-          )}
-          style={{ maxHeight: menuMaxHeight }}
-          // 避免点击选项时输入框先失焦
-          onMouseDown={(event) => event.preventDefault()}
-        >
-          <ul id={listId} role="listbox" aria-label="候选目录">
-            {suggestions.length === 0 ? (
-              <li className="px-2.5 py-2 text-[11.5px] text-muted-foreground">
-                该目录下没有子目录
-              </li>
-            ) : (
-              suggestions.map((path) => (
-                <li key={path}>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={path === value}
-                    onClick={() => select(path)}
-                    className={cn(
-                      'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none select-none',
-                      'hover:bg-accent focus-visible:bg-accent',
-                    )}
-                  >
-                    <FolderOpen className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} />
-                    <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{path}</span>
-                  </button>
+      {expanded &&
+        menu &&
+        createPortal(
+          <div
+            ref={menuRef}
+            // pointer-events-auto：Radix 模态会给 body 加 pointer-events:none，portal 到 body 后必须显式放开
+            className="pointer-events-auto fixed z-[60] overflow-y-auto overscroll-contain rounded-xl border border-outline-variant/60 bg-surface-lowest p-1 elevation-3 animate-in fade-in-0 zoom-in-95"
+            style={{
+              top: menu.placement === 'below' ? menu.top : undefined,
+              bottom: menu.placement === 'above' ? menu.bottom : undefined,
+              left: menu.left,
+              width: menu.width,
+              maxHeight: menu.maxHeight,
+            }}
+            // 避免点击选项时输入框先失焦
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            <ul id={listId} role="listbox" aria-label="候选目录">
+              {suggestions.length === 0 ? (
+                <li className="px-2.5 py-2 text-[11.5px] text-muted-foreground">
+                  该目录下没有子目录
                 </li>
-              ))
-            )}
-          </ul>
-        </div>
-      )}
+              ) : (
+                suggestions.map((path) => (
+                  <li key={path}>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={path === value}
+                      onClick={() => select(path)}
+                      className={cn(
+                        'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none select-none',
+                        'hover:bg-accent focus-visible:bg-accent',
+                      )}
+                    >
+                      <FolderOpen className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} />
+                      <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{path}</span>
+                    </button>
+                  </li>
+                ))
+              )}
+            </ul>
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }

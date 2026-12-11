@@ -374,6 +374,8 @@ export type SettingValue = string | number | boolean | string[]
 export type SettingField =
   | { kind: 'select'; key: string; label: string; hint?: string; options: string[] }
   | { kind: 'text'; key: string; label: string; hint?: string; placeholder?: string }
+  /** 目录路径输入：带已知目录补全下拉 */
+  | { kind: 'directory'; key: string; label: string; hint?: string; placeholder?: string }
   | {
       kind: 'number'
       key: string
@@ -394,7 +396,12 @@ export type SubtaskSettingsMeta = SubtaskMeta & {
 
 export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
   copy: [
-    { kind: 'text', key: 'targetDir', label: '目标目录', placeholder: '/volume1/backup/music' },
+    {
+      kind: 'directory',
+      key: 'targetDir',
+      label: '目标目录',
+      placeholder: '/volume1/backup/music',
+    },
     {
       kind: 'select',
       key: 'onConflict',

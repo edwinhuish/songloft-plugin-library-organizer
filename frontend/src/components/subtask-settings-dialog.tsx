@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { RotateCcw, Settings2 } from 'lucide-react'
+import { DirectoryInput } from '@/components/directory-input'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -240,7 +241,9 @@ function SettingRow({
         <div
           className={cn(
             'shrink-0',
-            field.kind === 'multiselect' ? 'w-full' : 'w-full sm:w-[210px]',
+            field.kind === 'multiselect' || field.kind === 'directory'
+              ? 'w-full'
+              : 'w-full sm:w-[210px]',
           )}
         >
           {field.kind === 'select' && (
@@ -276,6 +279,15 @@ function SettingRow({
               onChange={(event) => onChange(event.target.value)}
               placeholder={field.placeholder}
               className="h-9 rounded-lg font-mono text-[12px]"
+            />
+          )}
+
+          {field.kind === 'directory' && (
+            <DirectoryInput
+              value={typeof value === 'string' ? value : ''}
+              onChange={onChange}
+              placeholder={field.placeholder}
+              className="h-9 rounded-lg text-[12px]"
             />
           )}
 
