@@ -67,8 +67,12 @@ function SelectContent({
 function SelectItem({
   className,
   children,
+  hint,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Item>) {
+}: React.ComponentProps<typeof SelectPrimitive.Item> & {
+  /** 展开时的补充说明；不会出现在收起后的选中展示区 */
+  hint?: React.ReactNode
+}) {
   return (
     <SelectPrimitive.Item
       className={cn(
@@ -79,7 +83,15 @@ function SelectItem({
       )}
       {...props}
     >
-      <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+      {/* 只有 ItemText 的内容会被 Radix 回填到触发区，说明文字必须留在外面 */}
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+        {hint && (
+          <span className="text-[11px] leading-relaxed font-normal text-muted-foreground">
+            {hint}
+          </span>
+        )}
+      </div>
       <span className="absolute top-1/2 right-2.5 flex size-3.5 -translate-y-1/2 items-center justify-center">
         <SelectPrimitive.ItemIndicator>
           <Check className="size-4 text-primary" />

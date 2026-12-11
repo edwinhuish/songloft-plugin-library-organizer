@@ -261,26 +261,16 @@ function SettingRow({
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="min-w-[var(--radix-select-trigger-width)]">
-            {field.options.map((option) => {
-              const description = field.optionHints?.[option]
-              return (
-                <SelectItem
-                  key={option}
-                  value={option}
-                  className={description ? 'items-start py-2.5' : undefined}
-                >
-                  <span className="flex flex-col gap-0.5">
-                    <span className="text-[13px] leading-5">{option}</span>
-                    {description && (
-                      /* 说明文字用 muted，且不允许换行挤压勾选位 */
-                      <span className="max-w-[248px] text-[11px] leading-snug font-normal text-muted-foreground">
-                        {description}
-                      </span>
-                    )}
-                  </span>
-                </SelectItem>
-              )
-            })}
+            {field.options.map((option) => (
+              <SelectItem
+                key={option}
+                value={option}
+                hint={field.optionHints?.[option]}
+                className={field.optionHints?.[option] ? 'items-start py-2.5' : undefined}
+              >
+                <span className="text-[13px] leading-5">{option}</span>
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
       )}
