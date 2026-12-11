@@ -9,7 +9,7 @@
 | §1 项目核心概述 | 项目是什么、边界在哪 |
 | §2 技术栈说明 | 依赖与版本、什么不存在 |
 | §3 代码架构规范 | 目录、分层、命名、TS、ESLint/Prettier、样式、断点 |
-| §4 关键模块说明 | 14 个核心模块的行为不变量 |
+| §4 关键模块说明 | 15 个核心模块的行为不变量 |
 | §5 开发工作流 | 命令、提交前门禁、手工验证清单、常见任务步骤 |
 | §6 代码提交规范 | 提交信息、粒度、发布 |
 | §7 常见问题排查 | 现象 → 原因 → 处理 |
@@ -231,7 +231,9 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 ### 4.7 `lib/library.ts`
 
-纯函数集合：`flattenFolders`、`collectFolderIds`、`findFolder`、`tracksUnderFolders`、`countTracks`、`isFolderEmpty`。所有文件夹与曲目的关联计算必须走这里，**不要在组件内重写递归**。
+纯函数集合：`flattenFolders`、`collectFolderIds`、`findFolder`、`tracksUnderFolders`、`countTracks`、`isFolderEmpty`、`listFolderPaths`、`suggestDirectories`。所有文件夹与曲目的关联计算必须走这里，**不要在组件内重写递归**。
+
+`suggestDirectories(paths, input)` 是目录补全的唯一来源：输入**恰好等于**某已知目录时返回其**直接**子目录，否则返回前缀匹配的全部目录；末尾 `/` 会被忽略（`/` 根路径除外）。输入是叶子目录时返回空数组（无子目录可建议），由调用方决定是否展示空下拉。
 
 ### 4.8 `components/theme-provider.tsx`
 
@@ -320,6 +322,18 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 3. 卡片样式拆成 `CARD_CLASS` / `ANIMATION_CLASS` 两个常量复用，两种模式视觉一致（圆角 `rounded-3xl`、`elevation-3`、`p-6`）。
 4. 内层 `p-4 sm:p-6` 提供小屏边距，`min-h-full` 保证内容不足时仍然垂直居中。
 5. 关闭按钮为 `absolute top-4 right-4`，两种模式下都相对卡片定位。
+
+### 4.15 `components/directory-input.tsx`（目录补全输入）
+
+`DirectoryInput({ value, onChange, id, placeholder })`，TaskDialog 的「执行目录」字段专用，把 `Input` + 候选下拉封装为一个受控组件（自身不持有输入值，只持有「是否展开/展开方向/高度上限」）。
+
+1. **候选来源唯一**：`suggestDirectories(listFolderPaths(folderTree), value)`，不要在组件内另写过滤逻辑（见 §4.7）。
+2. **展开时机**：`onFocus` / `onClick` / `onChange` 都会展开；`input` 值变化时立即重新计算候选。无候选（如输入已是叶子目录）时不渲染下拉，`expanded = open && suggestions.length > 0`。
+3. **点击外部或焦点移出收起**：`pointerdown` + `focusin` 两个 document 监听器判断目标是否在 wrapper 内；下拉容器 `onMouseDown` 里 `preventDefault()`，避免点选项时输入框先失焦导致下拉提前关闭。
+4. **方向自适应**：`updatePlacement()` 读 wrapper 的 `getBoundingClientRect()`，`spaceBelow = innerHeight - rect.bottom - 16`、`spaceAbove = rect.top - 16`；当 `spaceBelow < 132` 且 `spaceAbove > spaceBelow` 时向上翻转（`bottom-full mb-1`），否则向下（`top-full mt-1`）。`maxHeight` 取可用空间并夹在 `132–264px`。
+5. **展开期间随视口更新**：监听 `resize` 与捕获阶段 `scroll`（跳过下拉自身滚动），滚动整页弹窗时重新定位方向。
+6. 键盘仅处理 `Escape`：收起下拉，且 `stopPropagation()`，**不要**让它冒泡到外层 Radix Dialog 导致整个弹窗关闭。
+7. 下拉项为原生 `<button role="option">`，点击即整段回填并收起；不要换成 Radix `Select`（会与输入框的受控编辑冲突）。
 
 ---
 
