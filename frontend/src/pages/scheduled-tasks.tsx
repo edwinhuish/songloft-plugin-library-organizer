@@ -10,11 +10,9 @@ import {
   Play,
   Plus,
   Power,
-  Settings2,
   Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { SettingsBadge, SubtaskSettingsDialog } from '@/components/subtask-settings-dialog'
 import { TaskDialog } from '@/components/task-dialog'
 import { Button } from '@/components/ui/button'
 import {
@@ -34,13 +32,12 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import {
-  executionOrder,
   initialTasks,
   normalizeSubtaskOrder,
   normalizeSubtasks,
   subtaskLabel,
 } from '@/data/mock-data'
-import type { ScheduleTask, SubtaskSettings, SubtaskType } from '@/data/mock-data'
+import type { ScheduleTask } from '@/data/mock-data'
 import { computeNextRuns, describeSchedule, formatRunTime, scheduleToCron } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
 import { cn } from '@/lib/utils'
@@ -77,9 +74,6 @@ export function ScheduledTasksPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<ScheduleTask | null>(null)
   const [pendingDelete, setPendingDelete] = useState<ScheduleTask | null>(null)
-  const [settingsTask, setSettingsTask] = useState<ScheduleTask | null>(null)
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsFocus, setSettingsFocus] = useState<SubtaskType | null>(null)
 
   useEffect(() => {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks))
@@ -106,40 +100,6 @@ export function ScheduledTasksPage() {
     setEditing(task)
     setDialogOpen(true)
   }
-
-  /** 打开子任务设置；focusType 可选，用于从具体子任务 chip 进入 */
-  const openSettings = (task: ScheduleTask, focusType?: SubtaskType) => {
-    setSettingsTask(task)
-    setSettingsFocus(focusType ?? null)
-    setSettingsOpen(true)
-  }
-
-  const submitSettings = (subtaskSettings: SubtaskSettings, subtaskOrder: SubtaskType[]) => {
-    if (!settingsTask) return
-    setTasks((prev) =>
-      prev.map((task) =>
-        task.id === settingsTask.id
-          ? {
-              ...task,
-              subtaskSettings,
-              subtaskOrder,
-              subtasks: executionOrder(subtaskOrder, task.subtasks),
-            }
-          : task,
-      ),
-    )
-    const customCount = Object.keys(subtaskSettings).length
-    toast.success('子任务设置已保存', {
-      description:
-        customCount > 0
-          ? `${settingsTask.name} · ${customCount} 个子任务已自定义`
-          : `${settingsTask.name} · 全部恢复默认值`,
-    })
-    setSettingsOpen(false)
-  }
-
-  /** 该任务自定义了设置的子任务数，用于行内徽标 */
-  const settingsCount = (task: ScheduleTask) => Object.keys(task.subtaskSettings ?? {}).length
 
   const submitTask = (value: Omit<ScheduleTask, 'id' | 'lastRun'>) => {
     if (editing) {
@@ -252,7 +212,6 @@ export function ScheduledTasksPage() {
                 <div className="min-w-0">
                   <p className="flex items-center gap-2 truncate text-[13.5px] font-medium">
                     <span className="truncate">{task.name}</span>
-                    <SettingsBadge count={settingsCount(task)} />
                     {!task.enabled && (
                       <span className="shrink-0 rounded-full bg-surface-container px-1.5 py-px text-[10px] font-normal text-muted-foreground">
                         已暂停
@@ -309,19 +268,17 @@ export function ScheduledTasksPage() {
                 {/* 子任务 */}
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="text-[11px] text-muted-foreground lg:hidden">子任务</span>
-                  {task.subtasks.map((type: SubtaskType) => {
+                  {task.subtasks.map((type) => {
                     const Icon = SUBTASK_ICONS[type]
+                    const label = subtaskLabel(type)
                     return (
-                      <button
+                      <span
                         key={type}
-                        type="button"
-                        onClick={() => openSettings(task, type)}
-                        title={`设置「${subtaskLabel(type)}」`}
-                        className="inline-flex items-center gap-1 rounded-md border border-outline-variant/60 bg-surface-low px-1.5 py-0.5 text-[11px] text-foreground/85 transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+                        className="inline-flex items-center gap-1 rounded-md border border-outline-variant/60 bg-surface-low px-1.5 py-0.5 text-[11px] text-foreground/85"
                       >
                         <Icon className="size-3 text-primary" strokeWidth={1.9} />
-                        <span>{subtaskLabel(type)}</span>
-                      </button>
+                        <span>{label}</span>
+                      </span>
                     )
                   })}
                 </div>
@@ -342,15 +299,6 @@ export function ScheduledTasksPage() {
                       <DropdownMenuItem onSelect={() => openEdit(task)}>
                         <Pencil />
                         编辑
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => openSettings(task)}>
-                        <Settings2 />
-                        子任务设置
-                        {settingsCount(task) > 0 && (
-                          <span className="ml-auto rounded-full bg-primary/10 px-1.5 text-[10.5px] text-primary tabular-nums">
-                            {settingsCount(task)}
-                          </span>
-                        )}
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         onSelect={() => toast.success(`已手动触发「${task.name}」`)}
@@ -388,14 +336,6 @@ export function ScheduledTasksPage() {
         onOpenChange={setDialogOpen}
         task={editing}
         onSubmit={submitTask}
-      />
-
-      <SubtaskSettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        task={settingsTask}
-        initialSubtask={settingsFocus}
-        onSubmit={submitSettings}
       />
 
       {/* 删除确认 */}

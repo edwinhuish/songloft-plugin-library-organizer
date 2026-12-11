@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { ScheduleEditor } from '@/components/schedule-editor'
-import { SubtaskSettingsFields } from '@/components/subtask-settings-dialog'
+import { SubtaskSettingsFields } from '@/components/subtask-settings-fields'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
