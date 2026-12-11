@@ -53,11 +53,18 @@ function AppContent() {
       <Toaster
         position="top-center"
         theme={theme}
+        closeButton
         toastOptions={{
+          closeButtonAriaLabel: '关闭',
           classNames: {
             toast:
-              'rounded-2xl border border-outline-variant/60 bg-surface-lowest text-foreground elevation-2',
+              'group rounded-2xl border border-outline-variant/60 bg-surface-lowest text-foreground elevation-2',
             description: 'text-muted-foreground',
+            // 关闭按钮只在悬停整条 toast（或按钮自身获得焦点）时浮现；
+            // 配色与边框沿用 sonner 主题变量，这里只管显隐与过渡。
+            // 用 hover:hover 媒体查询兜底触屏设备：那里没有悬停态，按钮保持常显可点。
+            closeButton:
+              'transition-opacity duration-150 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100',
           },
         }}
       />

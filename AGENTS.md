@@ -185,6 +185,14 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 顶层组合。用 `useSyncExternalStore` 订阅 `hashchange` 得到 `page: RouteKey`（见 §4.16），配合 `mobileOpen` 渲染 `LibraryWorkbenchPage` / `ScheduledTasksPage`。新增页面：扩展 `RouteKey` 与 `ROUTE_PATHS` → 加 `NAV_ITEMS` 项 → 在 `App.tsx` 增加分支。
 
+全局 `Toaster`（sonner）也只在这里配置一次，页面里只调 `toast.*`，**不要**再渲染第二个 `Toaster`：
+
+- 位置 `top-center`，`theme` 跟随 `useTheme()`，卡片样式在 `toastOptions.classNames.toast`（`rounded-2xl` + `border-outline-variant/60` + `bg-surface-lowest` + `elevation-2`）。
+- **`closeButton` 常开**，但默认不可见不可点：`classNames.closeButton` 用 `[@media(hover:hover)]:pointer-events-none` + `[@media(hover:hover)]:opacity-0` 隐藏，`group-hover:opacity-100` 浮现 —— 因此 `classNames.toast` 必须带 `group`，否则悬停不生效；`focus-visible:` 分支保证键盘可达。
+- 用 `hover:hover` 媒体查询包裹隐藏规则，是为了让**触屏设备**上没有悬停态时按钮保持常显，而不是永久看不见。
+- 配色不要自己写 `bg-*` / `border-*`：sonner 会给 `[data-close-button]` 按明暗主题填 `--normal-bg` / `--normal-border`，覆盖后暗色下会出现白底白图标。
+- 关闭按钮文案由 `toastOptions.closeButtonAriaLabel: '关闭'` 给出；**它是 `toastOptions` 的字段，不是 `Toaster` 的 prop**，写到外层会被 tsc 拒绝。
+
 ### 4.2 `components/layout/app-shell.tsx`
 
 布局骨架，接收 `page` / `onPageChange` / `mobileOpen` / `onMobileOpenChange` / `children`。
