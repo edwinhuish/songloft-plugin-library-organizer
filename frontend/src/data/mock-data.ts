@@ -446,6 +446,15 @@ export function moveSubtask(
   return next
 }
 
+/** 拖拽排序：把 from 位次的子任务取出并插到 to 位次，其余项顺延 */
+export function reorderSubtaskOrder(order: SubtaskType[], from: number, to: number): SubtaskType[] {
+  if (from === to || from < 0 || to < 0 || from >= order.length || to >= order.length) return order
+  const next = [...order]
+  const [moved] = next.splice(from, 1)
+  next.splice(to, 0, moved)
+  return next
+}
+
 /* ------------------------------------------------------------
    子任务设置：字段 schema 驱动（设置项由 SUBTASK_SETTINGS 描述，
    值按子任务 type 分组存储在 ScheduleTask.subtaskSettings）
@@ -737,6 +746,17 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
 /** 子任务设置值的形状：type → 字段键值对 */
 export type SubtaskSettings = Partial<Record<SubtaskType, Record<string, SettingValue>>>
 
+/** 单个子任务的运行开关 */
+export type SubtaskRunFlags = {
+  /** 出错即停止后续子任务 */
+  stopOnError: boolean
+  /** 演示模式：只预览结果，不写入磁盘 */
+  demo: boolean
+}
+
+/** 各子任务的运行开关；未配置的子任务按全 false 处理 */
+export type SubtaskFlags = Partial<Record<SubtaskType, SubtaskRunFlags>>
+
 /** 间隔执行的单位 */
 export type IntervalUnit = 'minute' | 'hour' | 'day'
 
@@ -761,6 +781,8 @@ export type ScheduleTask = {
   subtaskOrder: SubtaskType[]
   /** 各子任务的设置值，键为子任务 type；未配置的字段在 UI 中回退默认值 */
   subtaskSettings?: SubtaskSettings
+  /** 各子任务的运行开关（出错停止 / 演示模式） */
+  subtaskFlags?: SubtaskFlags
   lastRun: string
 }
 

@@ -1,8 +1,9 @@
-import { useState } from 'react'
-import { ArrowDown, ArrowUp, Check, Settings2 } from 'lucide-react'
+import { useRef, useState } from 'react'
+import type { DragEvent } from 'react'
+import { Check, ChevronDown, ChevronRight, GripVertical, RotateCcw } from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { ScheduleEditor } from '@/components/schedule-editor'
-import { SubtaskConfigDialog } from '@/components/subtask-config-dialog'
+import { SubtaskSettingsFields } from '@/components/subtask-settings-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -14,19 +15,21 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import {
   SUBTASK_CATALOG,
-  canMoveSubtask,
   executionOrder,
-  moveSubtask,
   normalizeSubtaskOrder,
   normalizeSubtasks,
+  reorderSubtaskOrder,
   subtaskLabel,
 } from '@/data/mock-data'
 import type {
   ScheduleSpec,
   ScheduleTask,
   SettingValue,
+  SubtaskFlags,
+  SubtaskRunFlags,
   SubtaskSettings,
   SubtaskType,
 } from '@/data/mock-data'
@@ -54,6 +57,8 @@ type Draft = {
   /** 已启用的子任务集合；执行顺序由 subtaskOrder 过滤得出 */
   subtasks: SubtaskType[]
   subtaskSettings: SubtaskSettings
+  /** 各子任务的运行开关 */
+  subtaskFlags: SubtaskFlags
   error: string | null
 }
 
@@ -66,6 +71,7 @@ function draftFor(task: ScheduleTask | null, open: boolean): Draft {
       subtaskOrder: normalizeSubtaskOrder([]),
       subtasks: [],
       subtaskSettings: {},
+      subtaskFlags: {},
       error: null,
     }
   const subtasks = task ? normalizeSubtasks(task.subtasks) : []
@@ -76,6 +82,7 @@ function draftFor(task: ScheduleTask | null, open: boolean): Draft {
     subtaskOrder: normalizeSubtaskOrder(task?.subtaskOrder ?? subtasks),
     subtasks,
     subtaskSettings: task?.subtaskSettings ?? {},
+    subtaskFlags: task?.subtaskFlags ?? {},
     error: null,
   }
 }
@@ -84,19 +91,34 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
   const [draft, setDraft] = useState<Draft>(draftFor(task, open))
   const [renderedOpen, setRenderedOpen] = useState(open)
   const [renderedTask, setRenderedTask] = useState(task)
-  const [configOpen, setConfigOpen] = useState(false)
-  const [configType, setConfigType] = useState<SubtaskType | null>(null)
+  /** 当前展开的子任务；同一时刻只展开一个 */
+  const [expandedType, setExpandedType] = useState<SubtaskType | null>(null)
+  /** 拖拽中的源位次与悬停位次；ref 供事件处理同步读取，state 只驱动视觉反馈 */
+  const dragFrom = useRef<number | null>(null)
+  const overTo = useRef<number | null>(null)
+  const [dragIndex, setDragIndex] = useState<number | null>(null)
+  const [overIndex, setOverIndex] = useState<number | null>(null)
 
   // 打开状态或目标任务变化时，在渲染期重置草稿（官方推荐的 state 调整模式）
   if (renderedOpen !== open || renderedTask !== task) {
     setRenderedOpen(open)
     setRenderedTask(task)
     setDraft(draftFor(task, open))
-    setConfigOpen(false)
-    setConfigType(null)
+    setExpandedType(null)
+    setDragIndex(null)
+    setOverIndex(null)
   }
 
-  const { name, directory, schedule, subtaskOrder, subtasks, subtaskSettings, error } = draft
+  const {
+    name,
+    directory,
+    schedule,
+    subtaskOrder,
+    subtasks,
+    subtaskSettings,
+    subtaskFlags,
+    error,
+  } = draft
   const setName = (value: string) => setDraft((prev) => ({ ...prev, name: value }))
   const setDirectory = (value: string) => setDraft((prev) => ({ ...prev, directory: value }))
   const setSchedule = (value: ScheduleSpec) =>
@@ -107,26 +129,70 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
   const toggleSubtask = (type: SubtaskType) => {
     setDraft((prev) => {
       if (prev.subtasks.includes(type)) {
-        const next = { ...prev.subtaskSettings }
-        delete next[type]
-        return { ...prev, subtasks: prev.subtasks.filter((item) => item !== type) }
+        const nextSettings = { ...prev.subtaskSettings }
+        delete nextSettings[type]
+        const nextFlags = { ...prev.subtaskFlags }
+        delete nextFlags[type]
+        return {
+          ...prev,
+          subtasks: prev.subtasks.filter((item) => item !== type),
+          subtaskSettings: nextSettings,
+          subtaskFlags: nextFlags,
+        }
       }
       return { ...prev, subtasks: [...prev.subtasks, type], error: null }
     })
+    if (expandedType === type) setExpandedType(null)
   }
 
-  /** 打开某个子任务的设置弹窗（顺带用于调整执行顺序） */
-  const openConfig = (type: SubtaskType) => {
-    setConfigType(type)
-    setConfigOpen(true)
+  /** 切换卡片的折叠/展开；再次点击同一张卡即收起 */
+  const toggleExpanded = (type: SubtaskType) => {
+    setExpandedType((prev) => (prev === type ? null : type))
   }
 
-  /** 与相邻的已启用子任务交换位次，可跨越中间的未启用项 */
-  const shiftSubtask = (type: SubtaskType, offset: -1 | 1) => {
-    setDraft((prev) => ({
-      ...prev,
-      subtaskOrder: moveSubtask(prev.subtaskOrder, prev.subtasks, type, offset),
-    }))
+  /** 拖拽开始：立即收起所有展开面板，避免拖动时高度跳动 */
+  const handleDragStart = (event: DragEvent<HTMLElement>, index: number) => {
+    dragFrom.current = index
+    overTo.current = index
+    setExpandedType(null)
+    setDragIndex(index)
+    setOverIndex(index)
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', String(index))
+  }
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>, index: number) => {
+    if (dragFrom.current === null) return
+    // 必须阻止默认行为，否则 drop 不会被触发
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    if (overTo.current !== index) {
+      overTo.current = index
+      setOverIndex(index)
+    }
+  }
+
+  /** 拖拽落点：把源位次插入到目标位次，其余项顺延 */
+  const handleDrop = (event: DragEvent<HTMLDivElement>, index: number) => {
+    event.preventDefault()
+    const from = dragFrom.current
+    if (from !== null && from !== index) {
+      setDraft((prev) => ({
+        ...prev,
+        subtaskOrder: reorderSubtaskOrder(prev.subtaskOrder, from, index),
+      }))
+    }
+    dragFrom.current = null
+    overTo.current = null
+    setDragIndex(null)
+    setOverIndex(null)
+  }
+
+  const handleDragEnd = () => {
+    dragFrom.current = null
+    overTo.current = null
+    setDragIndex(null)
+    setOverIndex(null)
   }
 
   const setSettingValue = (type: SubtaskType, key: string, value: SettingValue) => {
@@ -139,12 +205,31 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
     }))
   }
 
+  /** 恢复默认值：清空该子任务的配置项与运行开关，回到 schema 预设 */
   const resetSubtask = (type: SubtaskType) => {
     setDraft((prev) => {
-      const next = { ...prev.subtaskSettings }
-      delete next[type]
-      return { ...prev, subtaskSettings: next }
+      const nextSettings = { ...prev.subtaskSettings }
+      delete nextSettings[type]
+      const nextFlags = { ...prev.subtaskFlags }
+      delete nextFlags[type]
+      return { ...prev, subtaskSettings: nextSettings, subtaskFlags: nextFlags }
     })
+  }
+
+  /** 出错停止 / 演示模式：独立开关，与设置值分开存放 */
+  const setSubtaskFlag = (type: SubtaskType, key: keyof SubtaskRunFlags, value: boolean) => {
+    setDraft((prev) => ({
+      ...prev,
+      subtaskFlags: {
+        ...prev.subtaskFlags,
+        [type]: {
+          stopOnError: false,
+          demo: false,
+          ...prev.subtaskFlags[type],
+          [key]: value,
+        },
+      },
+    }))
   }
 
   const handleSubmit = () => {
@@ -173,6 +258,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
       subtasks: executionOrder(subtaskOrder, subtasks),
       subtaskOrder,
       subtaskSettings,
+      subtaskFlags,
     })
   }
 
@@ -212,7 +298,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
             <ScheduleEditor value={schedule} onChange={setSchedule} />
           </div>
 
-          {/* 子任务：全部子任务按位次排列，未启用项占位但不可移动 */}
+          {/* 子任务：全部子任务按位次排列，可折叠展开、可拖拽排序 */}
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-3">
               <Label>子任务</Label>
@@ -226,107 +312,174 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                 const enabled = subtasks.includes(type)
                 const Icon = SUBTASK_ICONS[type]
                 const settings = subtaskSettings[type]
+                const flags = subtaskFlags[type]
                 const label = subtaskLabel(type)
+                const expanded = expandedType === type
+                const dragging = dragIndex === orderIndex
+                const isDropTarget =
+                  dragIndex !== null && overIndex === orderIndex && dragIndex !== orderIndex
                 return (
                   <div
                     key={type}
+                    onDragOver={(event) => handleDragOver(event, orderIndex)}
+                    onDrop={(event) => handleDrop(event, orderIndex)}
                     className={cn(
-                      'flex items-center gap-2 rounded-xl border bg-surface-lowest px-3 py-2 transition-colors',
+                      'relative flex flex-col rounded-xl border bg-surface-lowest transition-colors',
                       enabled
                         ? 'border-outline-variant'
                         : 'border-dashed border-outline-variant/60',
+                      isDropTarget && 'border-primary/60',
+                      dragging && 'opacity-40',
                     )}
                   >
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={enabled}
-                      aria-label={label}
-                      onClick={() => toggleSubtask(type)}
-                      className={cn(
-                        'grid size-4 shrink-0 place-items-center rounded-[5px] border transition-colors',
-                        enabled
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-outline-variant text-transparent hover:border-primary/50',
-                      )}
-                    >
-                      <Check className="size-3" strokeWidth={3} />
-                    </button>
-
-                    <span
-                      className={cn(
-                        'grid size-5 shrink-0 place-items-center rounded-full text-[10.5px] font-medium tabular-nums',
-                        enabled
-                          ? 'bg-surface-container text-muted-foreground'
-                          : 'bg-transparent text-muted-foreground/50',
-                      )}
-                      aria-label={`排序第 ${orderIndex + 1} 位`}
-                    >
-                      {orderIndex + 1}
-                    </span>
-
-                    <Icon
-                      className={cn(
-                        'size-4 shrink-0',
-                        enabled ? 'text-primary' : 'text-muted-foreground',
-                      )}
-                      strokeWidth={1.8}
-                    />
-
-                    <span
-                      className={cn(
-                        'min-w-0 flex-1 truncate text-[12.5px]',
-                        enabled ? 'text-foreground' : 'text-muted-foreground',
-                      )}
-                    >
-                      {label}
-                    </span>
-
-                    {enabled && settings && (
+                    {isDropTarget && (
                       <span
-                        className="size-1.5 shrink-0 rounded-full bg-primary"
-                        aria-label="已自定义"
+                        className={cn(
+                          'pointer-events-none absolute inset-x-2 h-[2px] rounded-full bg-primary',
+                          dragIndex < orderIndex ? '-bottom-[3px]' : '-top-[3px]',
+                        )}
+                        aria-hidden
                       />
                     )}
 
-                    <span className="flex shrink-0 items-center">
+                    <div className="flex items-center gap-2 px-3 py-2">
                       <button
                         type="button"
-                        aria-label={`上移「${label}」`}
-                        disabled={!canMoveSubtask(subtaskOrder, subtasks, type, -1)}
-                        onClick={() => shiftSubtask(type, -1)}
-                        className="grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+                        draggable
+                        aria-label={`拖拽调整「${label}」顺序`}
+                        title="拖拽调整顺序"
+                        onDragStart={(event) => handleDragStart(event, orderIndex)}
+                        onDragEnd={handleDragEnd}
+                        className={cn(
+                          '-ml-1 grid size-4 shrink-0 cursor-grab place-items-center rounded-sm text-muted-foreground/50 transition-colors hover:text-foreground focus-visible:text-foreground active:cursor-grabbing',
+                          dragging && 'cursor-grabbing text-primary',
+                        )}
                       >
-                        <ArrowUp className="size-3.5" />
+                        <GripVertical className="size-3.5" />
                       </button>
-                      <button
-                        type="button"
-                        aria-label={`下移「${label}」`}
-                        disabled={!canMoveSubtask(subtaskOrder, subtasks, type, 1)}
-                        onClick={() => shiftSubtask(type, 1)}
-                        className="grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
-                      >
-                        <ArrowDown className="size-3.5" />
-                      </button>
-                    </span>
 
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="-mr-1 h-6 shrink-0 gap-1 px-1.5 text-[11px] text-muted-foreground"
-                      disabled={!enabled}
-                      onClick={() => openConfig(type)}
-                    >
-                      <Settings2 className="size-3.5" />
-                      设置
-                    </Button>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={enabled}
+                        aria-label={label}
+                        onClick={() => toggleSubtask(type)}
+                        className={cn(
+                          'grid size-4 shrink-0 place-items-center rounded-[5px] border transition-colors',
+                          enabled
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-outline-variant text-transparent hover:border-primary/50',
+                        )}
+                      >
+                        <Check className="size-3" strokeWidth={3} />
+                      </button>
+
+                      <span
+                        className={cn(
+                          'grid size-5 shrink-0 place-items-center rounded-full text-[10.5px] font-medium tabular-nums',
+                          enabled
+                            ? 'bg-surface-container text-muted-foreground'
+                            : 'bg-transparent text-muted-foreground/50',
+                        )}
+                        aria-label={`排序第 ${orderIndex + 1} 位`}
+                      >
+                        {orderIndex + 1}
+                      </span>
+
+                      <Icon
+                        className={cn(
+                          'size-4 shrink-0',
+                          enabled ? 'text-primary' : 'text-muted-foreground',
+                        )}
+                        strokeWidth={1.8}
+                      />
+
+                      <span
+                        className={cn(
+                          'min-w-0 flex-1 truncate text-[12.5px]',
+                          enabled ? 'text-foreground' : 'text-muted-foreground',
+                        )}
+                      >
+                        {label}
+                      </span>
+
+                      {enabled && settings && (
+                        <span
+                          className="size-1.5 shrink-0 rounded-full bg-primary"
+                          aria-label="已自定义"
+                        />
+                      )}
+
+                      <button
+                        type="button"
+                        aria-expanded={expanded}
+                        aria-label={`${expanded ? '收起' : '展开'}「${label}」`}
+                        onClick={() => toggleExpanded(type)}
+                        className={cn(
+                          '-mr-1 grid size-6 shrink-0 place-items-center rounded-full transition-colors hover:bg-accent',
+                          expanded
+                            ? 'text-foreground'
+                            : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {expanded ? (
+                          <ChevronDown className="size-4" />
+                        ) : (
+                          <ChevronRight className="size-4" />
+                        )}
+                      </button>
+                    </div>
+
+                    {expanded && (
+                      <div className="flex flex-col gap-3 border-t border-outline-variant/40 px-3 pt-1 pb-3">
+                        <SubtaskSettingsFields
+                          type={type}
+                          value={settings ?? {}}
+                          onChange={(key, value) => setSettingValue(type, key, value)}
+                        />
+
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-outline-variant/40 pt-2.5">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 gap-1 px-2 text-[11.5px] text-muted-foreground"
+                            disabled={!settings && !flags}
+                            onClick={() => resetSubtask(type)}
+                          >
+                            <RotateCcw className="size-3.5" />
+                            恢复默认值
+                          </Button>
+
+                          <div className="flex items-center gap-3">
+                            <span className="flex items-center gap-1.5">
+                              <span className="text-[11.5px] text-muted-foreground">出错停止</span>
+                              <Switch
+                                checked={flags?.stopOnError ?? false}
+                                onCheckedChange={(value) =>
+                                  setSubtaskFlag(type, 'stopOnError', value)
+                                }
+                                aria-label={`${label}出错停止`}
+                              />
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                              <span className="text-[11.5px] text-muted-foreground">演示模式</span>
+                              <Switch
+                                checked={flags?.demo ?? false}
+                                onCheckedChange={(value) => setSubtaskFlag(type, 'demo', value)}
+                                aria-label={`${label}演示模式`}
+                              />
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )
               })}
             </div>
 
             <p className="px-1 text-[11px] text-muted-foreground">
-              序号为全部子任务的位次；点亮即启用，上下箭头可在已启用项之间跨越未启用项调整执行先后。
+              拖动手柄可调整执行先后；点亮即启用，展开箭头可配置该子任务的参数。
             </p>
           </div>
 
@@ -340,17 +493,6 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
           <Button onClick={handleSubmit}>{task ? '保存修改' : '创建任务'}</Button>
         </DialogFooter>
       </DialogContent>
-
-      <SubtaskConfigDialog
-        open={configOpen}
-        onOpenChange={setConfigOpen}
-        order={subtaskOrder}
-        enabled={subtasks}
-        settings={subtaskSettings}
-        initialType={configType}
-        onChangeSetting={setSettingValue}
-        onReset={resetSubtask}
-      />
     </Dialog>
   )
 }
