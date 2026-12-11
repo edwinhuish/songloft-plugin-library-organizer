@@ -240,12 +240,16 @@ function SettingRow({
     </div>
   )
 
-  // 开关：标题与控件同行，右侧对齐
+  // 开关：标题与控件同行，右侧对齐；未配置时取 schema 的 defaultValue
   if (field.kind === 'switch') {
     return (
       <div className="flex items-center justify-between gap-3 py-3">
         {label}
-        <Switch checked={Boolean(value)} onCheckedChange={onChange} aria-label={field.label} />
+        <Switch
+          checked={value === undefined ? Boolean(field.defaultValue) : Boolean(value)}
+          onCheckedChange={onChange}
+          aria-label={field.label}
+        />
       </div>
     )
   }

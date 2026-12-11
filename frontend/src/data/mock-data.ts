@@ -457,7 +457,8 @@ export type SettingField =
       max?: number
       suffix?: string
     }
-  | { kind: 'switch'; key: string; label: string; hint?: string }
+  /** 开关：未配置时取 defaultValue（缺省 false） */
+  | { kind: 'switch'; key: string; label: string; hint?: string; defaultValue?: boolean }
   /** 多选下拉：含「全选」项，未配置时默认全选 */
   | { kind: 'multiselect'; key: string; label: string; hint?: string; options: string[] }
 
@@ -499,7 +500,13 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
   ],
   voiceprint: [
     { kind: 'number', key: 'threshold', label: '相似度阈值', min: 50, max: 100, suffix: '%' },
-    { kind: 'switch', key: 'onlyUnknown', label: '仅处理未知曲目', hint: '跳过已有完整标签的文件' },
+    {
+      kind: 'switch',
+      key: 'onlyUnknown',
+      label: '仅处理未知曲目',
+      hint: '跳过已有完整标签的文件',
+      defaultValue: true,
+    },
   ],
   scrape: [
     {
