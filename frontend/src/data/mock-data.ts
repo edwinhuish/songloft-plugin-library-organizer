@@ -355,11 +355,11 @@ export type SubtaskMeta = {
 
 export const SUBTASK_CATALOG: SubtaskMeta[] = [
   { type: 'copy', label: '复制文件', description: '按规则把匹配的文件复制到目标目录' },
-  { type: 'split-cue', label: '切割CUE音轨', description: '按 .cue 索引把整轨文件拆成单曲' },
   { type: 'voiceprint', label: '声纹识别', description: '用声纹指纹比对，自动补全歌手与曲名' },
-  { type: 'scrape', label: '元数据刮削', description: '从音乐数据库抓取封面、专辑、年份等信息' },
   { type: 'garbled', label: '乱码修复', description: '还原 GBK / Big5 被误识别为 UTF-8 的文件名' },
   { type: 'zh-convert', label: '简繁转换', description: '统一标签与文件名为简体或繁体' },
+  { type: 'split-cue', label: '切割CUE音轨', description: '按 .cue 索引把整轨文件拆成单曲' },
+  { type: 'scrape', label: '元数据刮削', description: '从音乐数据库抓取封面、专辑、年份等信息' },
   { type: 'organize', label: '文件整理', description: '按「歌手/专辑/音轨」规则重命名并归类' },
 ]
 
