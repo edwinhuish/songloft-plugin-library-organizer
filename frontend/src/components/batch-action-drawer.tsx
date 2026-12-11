@@ -60,24 +60,39 @@ export function BatchActionDrawer({
     setValues({})
   }
 
-  /** 待确认的二次确认内容；null 表示没有待确认的弹窗 */
-  const [pending, setPending] = useState<BatchActionConfirmation | null>(null)
+  /**
+   * 二次确认弹窗的内容与开合状态分开存：
+   * 关闭时只把 `confirmOpen` 置 false，内容保留到下次打开。
+   * 若把内容一起清成 null，退场动画（fade-out / zoom-out）播放期间
+   * 标题、要点列表先消失，弹窗会先「塌高」再淡出。
+   */
+  const [confirmation, setConfirmation] = useState<BatchActionConfirmation | null>(null)
+  const [confirmOpen, setConfirmOpen] = useState(false)
 
   // 抽屉不在焦点内，Esc 需要挂在 document 上才能响应；二次确认弹窗自己处理 Esc
   useEffect(() => {
-    if (pending) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCancel()
+      if (event.key !== 'Escape') return
+      // 二次确认弹窗开着时，Esc 归它处理。Radix 的 DismissableLayer 在 capture 阶段
+      // 就 preventDefault 并关闭弹窗，此时 DOM 里的弹窗已变成 data-state="closed"，
+      // 单看 DOM 或 state 都会误判成「没有弹窗」而把抽屉一起关掉。用 defaultPrevented
+      // 判定「这一下 Esc 已被别人消费」最可靠。
+      if (event.defaultPrevented) return
+      onCancel()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [onCancel, pending])
+  }, [onCancel])
 
   /** 点「开始执行」：需要确认的操作先弹二次确认，其余直接执行 */
   const handleStart = () => {
-    const confirmation = confirm?.(values) ?? null
-    if (confirmation) setPending(confirmation)
-    else onConfirm()
+    const next = confirm?.(values) ?? null
+    if (!next) {
+      onConfirm()
+      return
+    }
+    setConfirmation(next)
+    setConfirmOpen(true)
   }
 
   return (
@@ -130,15 +145,17 @@ export function BatchActionDrawer({
         </div>
       </div>
 
-      <Dialog open={pending !== null} onOpenChange={(open) => !open && setPending(null)}>
+      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-[17px] leading-6">{pending?.title}</DialogTitle>
-            <DialogDescription className="text-[12.5px]">{pending?.description}</DialogDescription>
+            <DialogTitle className="text-[17px] leading-6">{confirmation?.title}</DialogTitle>
+            <DialogDescription className="text-[12.5px]">
+              {confirmation?.description}
+            </DialogDescription>
           </DialogHeader>
 
           <ul className="flex flex-col gap-2 rounded-xl bg-surface-low px-3.5 py-3">
-            {pending?.details.map((detail) => (
+            {confirmation?.details.map((detail) => (
               <li key={detail} className="flex gap-2 text-[12px] leading-relaxed">
                 <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-primary" />
                 <span className="min-w-0 text-foreground/80">{detail}</span>
@@ -147,17 +164,17 @@ export function BatchActionDrawer({
           </ul>
 
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setPending(null)}>
+            <Button variant="ghost" onClick={() => setConfirmOpen(false)}>
               取消
             </Button>
             <Button
               variant="destructive"
               onClick={() => {
-                setPending(null)
+                setConfirmOpen(false)
                 onConfirm()
               }}
             >
-              {pending?.confirmLabel ?? '确认执行'}
+              {confirmation?.confirmLabel ?? '确认执行'}
             </Button>
           </DialogFooter>
         </DialogContent>

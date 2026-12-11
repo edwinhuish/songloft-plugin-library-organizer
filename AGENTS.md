@@ -236,6 +236,8 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
    - 切换操作、选中项数量变化时用**渲染期状态调整**（`renderedKey` / `renderedCount` 对比）重置草稿，不要写 `useEffect` + `setState`。
    - ⋯「更多操作」菜单里的项走**同一个** `openDrawer`，不要绕过抽屉直接 `onAction`。
    - **危险操作有二次确认**：`BatchActionDrawer` 的 `confirm?: (values) => BatchActionConfirmation | null` 是唯一入口——返回非 `null` 时点「开始执行」先弹 `Dialog`（标题 + 一句风险说明 + 要点列表 + 取消 / 确认），确认后才回调 `onConfirm`；返回 `null` 或未传则直接执行，所以默认行为对 11 个操作中的其余 10 个完全不变。确认框里的清理范围等文案由调用方按当前字段值生成（`values` 为空时回落到 schema 的 `defaultValue`），**不要**把文案写死在组件里。「清理文件夹」是首个用例（`selection-toolbar.tsx` 的 `buildCleanConfirmation`）。
+   - **弹窗内容与开合状态必须分开存**：`confirmation`（内容）与 `confirmOpen`（开合）是两个 state，关闭时只改后者。若关闭时把内容一起置 `null`，Radix 的 `zoom-out-95` / `fade-out` 退场动画期间标题与要点列表会先卸载，弹窗会**先塌高再消失**（表现为「高度骤减后关闭」）。
+   - **抽屉的 Esc 监听要用 `event.defaultPrevented` 判断是否已被消费**：Radix `DismissableLayer` 在 **capture 阶段**处理 Esc 并 `preventDefault()` 后关闭弹窗，等冒泡到抽屉的 `document` 监听时，state 与 DOM（`data-state` 已变 `closed`）都已是关闭后的值，只靠 state / ref / DOM 查询都会把抽屉一并关掉。判据只能是 `if (event.defaultPrevented) return`。
 
 ### 4.5 `pages/scheduled-tasks.tsx`（刮削任务）
 
