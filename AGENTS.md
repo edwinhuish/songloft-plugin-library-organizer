@@ -221,6 +221,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。列表页入口两处——行内「更多操作 → 子任务设置」菜单项、子任务 chip 点击（直达对应子任务）；任务名旁 `SettingsBadge` 只是**纯展示**的自定义计数徽标，不可点击。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `directory` / `number` / `switch` / `multiselect`），新增设置项只改 schema，不改对话框。`directory` 类的字段（如 `copy.targetDir`）渲染为 `DirectoryInput`（§4.15），整行占满宽度。
 - **新建/编辑即配置（内联展开，无嵌套弹窗）**：`TaskDialog` 的子任务行点击名称或右侧箭头即**原地展开**配置面板，启用某个子任务时自动展开。面板内没有保存按钮，改动直接写进草稿的 `subtaskSettings`，随外层「创建任务」/「保存修改」一起提交；启用时立即展开、停用时收起。**同一时刻只展开一个**（单开手风琴，`expanded: SubtaskType | null`），避免 7 个子任务 × 3-5 个字段把表单撑爆。字段渲染抽成 `SubtaskSettingsFields`（与 `SubtaskSettingsDialog` 共用同一份 `SUBTASK_SETTINGS` schema）。移除子任务时同步删除其设置。
   - 行内结构：勾选框、名称区、箭头是**三个独立 `<button>`**，不要为了「点整行都能展开」把行做成 `<button>`——里面还有 checkbox 和表单控件，嵌套交互元素会导致点击粘连。
+  - **视觉只用一层卡片**：整个子任务区是一个 `rounded-2xl` 容器，内部靠「环节分隔行（浅底）+ 行间 1px 分隔线 + 展开区浅底」建立层级，**不要**再给每个子任务套 `rounded-xl border elevation-1`，也不要在展开区里再套白色字段卡。早期版本是「弹窗外框 → 浅紫容器 → 白色子任务卡 → 展开区 → 字段白卡」五层嵌套，视觉噪音大。`SubtaskSettingsFields` 内部用 `divide-y` 平铺字段，不包卡片。
   - 列表页的 `SubtaskSettingsDialog`（左列索引 + 右侧面板 + 「保存设置」）**保留**：那里没有任务表单可供挂载内联面板，弹窗是唯一入口。
 - 页面容器 `max-w-[1280px]` 居中。
 
