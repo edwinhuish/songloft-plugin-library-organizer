@@ -20,6 +20,7 @@
     "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@songloft/plugin-builder": "^2.28.0",
     "@songloft/plugin-sdk": "^2.28.0",
     "eslint": "^9.39.4",
