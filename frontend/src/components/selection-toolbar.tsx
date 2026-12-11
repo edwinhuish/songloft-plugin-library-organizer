@@ -49,6 +49,9 @@ type ActionMeta = {
 }
 
 const ACTIONS: ActionMeta[] = [
+  { key: 'garbled', label: '乱码修复', icon: FileWarning, hint: '修正 GBK / Big5 错误编码' },
+  { key: 'split', label: '切割CUE音轨', icon: Scissors, hint: '按 CUE 索引拆分为独立曲目' },
+  { key: 'zh', label: '简繁转换', icon: Languages, hint: '标签与文件名简繁互转' },
   {
     key: 'scrape',
     label: '联网检索',
@@ -61,14 +64,11 @@ const ACTIONS: ActionMeta[] = [
     icon: FolderCog,
     hint: '按「歌手 / 专辑 / 音轨」规则重命名',
   },
+  { key: 'duplicate', label: '重复文件检查', icon: CopyCheck, hint: '按声纹指纹比对重复曲目' },
   { key: 'clean', label: '清理文件夹', icon: FolderMinus, hint: '删除曲库中的空目录' },
   { key: 'convert', label: '格式转换', icon: FileOutput, hint: '批量转为 FLAC / MP3 / ALAC' },
-  { key: 'split', label: '切割音轨', icon: Scissors, hint: '按 CUE 索引拆分为独立曲目' },
   { key: 'replace', label: '替换文本', icon: Replace, hint: '批量替换标签与文件名中的文本' },
   { key: 'index', label: '文件索引', icon: ListTree, hint: '重建曲库索引与波形缓存' },
-  { key: 'duplicate', label: '重复文件检查', icon: CopyCheck, hint: '按声纹指纹比对重复曲目' },
-  { key: 'zh', label: '简繁转换', icon: Languages, hint: '标签与文件名简繁互转' },
-  { key: 'garbled', label: '乱码修复', icon: FileWarning, hint: '修正 GBK / Big5 错误编码' },
   { key: 'loudness', label: '音量均衡', icon: AudioLines, hint: '响度归一化到 -14 LUFS' },
 ]
 
