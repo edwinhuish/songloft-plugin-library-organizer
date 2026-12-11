@@ -543,14 +543,19 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
     },
   ],
   voiceprint: [
-    { kind: 'number', key: 'threshold', label: '相似度阈值', min: 50, max: 100, suffix: '%' },
     {
-      kind: 'switch',
-      key: 'onlyUnknown',
-      label: '仅处理未知曲目',
-      hint: '跳过已有完整标签的文件',
-      defaultValue: true,
+      kind: 'select',
+      key: 'scope',
+      label: '处理歌曲',
+      hint: '选择声纹识别的适用范围',
+      options: ['兜底模式', '修正模式', '全面模式'],
+      optionHints: {
+        兜底模式: '仅处理缺失标题或乱码的音乐',
+        修正模式: '仅处理元数据部分缺失的音乐',
+        全面模式: '处理所有音乐',
+      },
     },
+    { kind: 'number', key: 'threshold', label: '相似度阈值', min: 50, max: 100, suffix: '%' },
   ],
   scrape: [
     {
