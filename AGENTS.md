@@ -224,7 +224,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - **子任务不允许自定义排序**：`SubtaskMeta.stage` 声明它属于哪个环节，`SUBTASK_STAGES` 固定 `预处理 → 匹配 → 文件整理` 三段，`SUBTASK_CATALOG` 的数组顺序**就是**执行顺序。TaskDialog 里三个环节是小节标题（一行小字：环节名 + 说明 + `已启用 n/m`，`role="group"` + `aria-labelledby`），**不是**可折叠容器、也**不是**描边盒子；下面直接平铺该环节的全部子任务卡片。没有上移下移、没有序号。新增子任务时把它插到 `SUBTASK_CATALOG` 中对应环节的正确位置，**不要**恢复排序 UI（理由见下述依赖链）。
   - 依赖链：文件整理消费最终元数据，必须最后；匹配（联网检索 / 声纹识别）依赖干净文件名，必须在乱码修复/简繁转换之后；CUE 切割要在单曲匹配之前。放开排序只会让用户排出跑不通的顺序。
   - 落盘一律走 `sortSubtasks()`（保存前与 `loadTasks` 各一次），保证 UI、localStorage、初始数据三处顺序一致。
-- **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。列表页入口两处——行内「更多操作 → 子任务设置」菜单项、子任务 chip 点击（直达对应子任务）；任务名旁 `SettingsBadge` 只是**纯展示**的自定义计数徽标，不可点击。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `directory` / `number` / `switch` / `multiselect`），新增设置项只改 schema，不改对话框。`directory` 类的字段（如 `copy.targetDir`）渲染为 `DirectoryInput`（§4.15），整行占满宽度。
+- **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。列表页入口两处——行内「更多操作 → 子任务设置」菜单项、子任务 chip 点击（直达对应子任务）；任务名旁 `SettingsBadge` 只是**纯展示**的自定义计数徽标，不可点击。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels`），新增设置项只改 schema，不改对话框。`directory` 类的字段（如 `copy.targetDir`）渲染为 `DirectoryInput`（§4.15），整行占满宽度。`levels` 是「目录层级」——多行下拉，每行选一项元数据（专辑艺术家 / 专辑 / 艺术家…），可增删、可重复，值为 `string[]`（如 `organize.levels`）。字段带 `group` 时，相邻同组字段上方会插一行小节标题（当前仅「音乐洗版」用）；组内**每个**字段都要写同名 `group`，渲染器只在与前一个字段的 `group` 不同时才插标题。
 - **TaskDialog 是六个同级小节**：`任务名称` → `执行目录` → `执行周期` → `预处理` → `匹配` → `文件整理`。三个环节**不是「子任务」的下级容器**，只是子任务区里的排版分隔（一行小字：环节名 + 说明 + `已启用 n/m`），子任务卡片直接跟在下面。
   - **每个子任务都是一张卡片**，背景统一 `bg-surface-lowest`，用边框区分状态：启用 = `border-outline-variant`；未启用 = `border-dashed border-outline-variant/60`。**不要**靠改背景色区分（会破坏与上方表单的视觉统一），也不要恢复「未启用不显示卡片」的版本——那样看不出子任务是一个个可操作的单元。
   - **子任务卡片用 `rounded-xl`（12px），不要用 `rounded-2xl`（16px）**：单行卡片高约 37px，16px 圆角会让两端接近半圆、整体看起来像胶囊药丸，与「Material 圆角矩形」的意图不符。12px 与同表单的 `Input` / `Select` 圆角一致。
@@ -479,12 +479,13 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 
 **新增子任务设置项**
 
-1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `text` / `directory` / `number` / `switch` / `multiselect`），**不要**改 `SubtaskSettingsDialog` 或 `SubtaskSettingsFields`。
+1. 只在 `SUBTASK_SETTINGS[type]` 追加 `SettingField`（`select` / `text` / `directory` / `number` / `switch` / `multiselect` / `levels`），**不要**改 `SubtaskSettingsDialog` 或 `SubtaskSettingsFields`。
 2. `options` 只写显示文案；`key` 用 camelCase，与 `ScheduleTask.subtaskSettings` 里的字段名一致。需要为每个选项补一句说明时，加 `select` 专属的可选 `optionHints: Record<string, string>`（键为 option 原文），**不要**把选项改造成 `{ value, label }` 对象——持久化值、`MultiSelect` 标签展示、`initialTasks` 都按字符串比对，改结构会连带多处。
    - 说明文字必须经 `SelectItem` 的 `hint` 属性传入，由该基元渲染在 `SelectPrimitive.ItemText` **之外**：Radix 只把 `ItemText` 的内容回填到触发区，写进 `ItemText` 会让收起后也带上描述。这条对单选 Select 与多选下拉同样适用（多选标签只渲染 `option` 原文）。
-3. 未配置时的默认值一律由 `SettingRow` 回退，数据里无需预填：`multiselect` 默认「全选」；`switch` 取 `field.defaultValue`（缺省 `false`，如「仅处理未知曲目」为 `true`）。
-4. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
-5. `npm run verify`，再在浏览器打开该子任务设置面板确认渲染。
+3. 未配置时的默认值一律由 `SettingRow` 回退，数据里无需预填：`multiselect` 取 `field.defaultValue`（缺省全选）；`levels` 取 `field.defaultValue`（缺省空数组）；`select` 取 `field.defaultValue`（缺省 `options[0]`）；`switch` 取 `field.defaultValue`（缺省 `false`，如「仅处理未知曲目」为 `true`）。
+4. 成组设置（如自动整理里的「音乐洗版」五项规则）给首个字段加 `group: '音乐洗版'`，后续同组字段也写同名 `group`；`SubtaskSettingsFields` 在组切换处插一行 11px 小节标题，不要为此加描边盒子或折叠容器。`levels` / `multiselect` / `directory` 都会整行占满，不需要额外布局处理。
+5. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
+6. `npm run verify`，再在浏览器打开该子任务设置面板确认渲染。
 
 **新增子任务类型**
 
