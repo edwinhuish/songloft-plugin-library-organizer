@@ -219,11 +219,11 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
   - 依赖链：文件整理消费最终元数据，必须最后；匹配（联网检索 / 声纹识别）依赖干净文件名，必须在乱码修复/简繁转换之后；CUE 切割要在单曲匹配之前。放开排序只会让用户排出跑不通的顺序。
   - 落盘一律走 `sortSubtasks()`（保存前与 `loadTasks` 各一次），保证 UI、localStorage、初始数据三处顺序一致。
 - **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。列表页入口两处——行内「更多操作 → 子任务设置」菜单项、子任务 chip 点击（直达对应子任务）；任务名旁 `SettingsBadge` 只是**纯展示**的自定义计数徽标，不可点击。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `directory` / `number` / `switch` / `multiselect`），新增设置项只改 schema，不改对话框。`directory` 类的字段（如 `copy.targetDir`）渲染为 `DirectoryInput`（§4.15），整行占满宽度。
-- **TaskDialog 是六个同级小节**：`任务名称` → `执行目录` → `执行周期` → `预处理` → `匹配` → `文件整理`。三个环节**不再是「子任务」的下级**，而是与前三项同级的标签 + 说明 + 卡片，没有可折叠的环节节点，也没有「子任务」这层容器。
-  - 每个环节一张 `rounded-2xl border bg-surface-lowest` 卡片，内部平铺该环节的全部子任务行（行间 1px 分隔线）。行内：勾选方块（`role="switch"`，点亮即启用）+ 图标 + 名称 + （有自定义时）蓝点与「恢复默认」。
-  - **已启用的子任务直接把配置面板内联在行下方**（浅底 + `divide-y` 平铺字段），没有第二个保存按钮，改动写进草稿的 `subtaskSettings`，随外层「创建任务」/「保存修改」一起提交；停用子任务时同步删除其设置。字段渲染抽成 `SubtaskSettingsFields`（与 `SubtaskSettingsDialog` 共用同一份 `SUBTASK_SETTINGS` schema）。
+- **TaskDialog 是六个同级小节**：`任务名称` → `执行目录` → `执行周期` → `预处理` → `匹配` → `文件整理`。三个环节**不再是「子任务」的下级**，而是与前三项同级的标题（`Label` + 一行说明 + `已启用 n/m` 计数），下面直接跟子任务项。
+  - **只有启用项才成卡片**：`rounded-xl border border-outline-variant/50 bg-surface-lowest elevation-1`；未启用项是无边框的普通行（仅 `hover:bg-accent/40`），一眼区分「配了就生效」与「未启用」。环节容器本身**不画边框**——早期给每个环节套一整块描边圆角盒子，三段大盒子堆叠后视觉噪音最大，是主要返工点。
+  - 行内：勾选方块（`role="switch"`，点亮即启用）+ 图标 + 名称 + （有自定义时）蓝点与「恢复默认」。**已启用项的配置直接内联在行下方**（`pl-[2.75rem]` 与图标对齐，字段用 `divide-y` 平铺），没有第二个保存按钮，改动写进草稿的 `subtaskSettings`，随外层「创建任务」/「保存修改」一起提交；停用子任务时同步删除其设置。字段渲染抽成 `SubtaskSettingsFields`（与 `SubtaskSettingsDialog` 共用同一份 `SUBTASK_SETTINGS` schema）。
   - 环节小节用 `role="group"` + `aria-labelledby` 关联标题，不要用 `Label htmlFor`（环节本身不是表单控件）。
-  - 历史演进（不要回退）：五层卡片嵌套 → 单层列表 + 分隔线（看不出可展开、与上方表单风格脱节）→ 环节作为可展开节点 → 现在的六同级小节。结论：环节既然是固定三段且内容必须可见，就不该再套一层折叠。
+  - 历史演进（不要回退）：五层卡片嵌套 → 单层列表 + 分隔线（看不出可展开）→ 环节作为可展开节点 → 环节套整块描边盒子（三段大盒子，最丑）→ 现在的「环节只做排版标题 + 启用项才成卡片」。结论：层级用「有没有边框」表达，而不是靠不断加容器。
   - 列表页的 `SubtaskSettingsDialog`（左列索引 + 右侧面板 + 「保存设置」）**保留**：那里没有任务表单可供挂载内联面板，弹窗是唯一入口。
 - 页面容器 `max-w-[1280px]` 居中。
 
