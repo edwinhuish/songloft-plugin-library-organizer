@@ -331,10 +331,15 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 2. **展开时机**：`onFocus` / `onClick` / `onChange` 都会展开；`input` 值变化时立即重新计算候选。`expanded = open && (suggestions.length > 0 || isKnownDirectory(...))` —— 选中叶子目录时无候选但仍保持展开，渲染「该目录下没有子目录」空态行。
 3. **点击外部或焦点移出收起**：`pointerdown` + `focusin` 两个 document 监听器判断目标是否在 wrapper 内；下拉容器 `onMouseDown` 里 `preventDefault()`，避免点选项时输入框先失焦导致下拉提前关闭。
 4. **方向自适应**：`updatePlacement()` 读 wrapper 的 `getBoundingClientRect()`，`spaceBelow = innerHeight - rect.bottom - 16`、`spaceAbove = rect.top - 16`；当 `spaceBelow < 132` 且 `spaceAbove > spaceBelow` 时向上翻转（`bottom-full mb-1`），否则向下（`top-full mt-1`）。`maxHeight` 取可用空间并夹在 `132–264px`。
-5. **展开期间随视口更新**：监听 `resize` 与捕获阶段 `scroll`（跳过下拉自身滚动），滚动整页弹窗时重新定位方向。
-6. **点击候选后不收起**：`select()` 只 `onChange(path)` + `updatePlacement()`，让下拉原地刷新为该目录的子目录，用户可继续逐级下钻；收起只由点击外部 / 焦点移出 / Escape 触发。
-7. **Escape 必须用 window 捕获阶段**：Radix `DismissableLayer` 在 `document` **捕获**阶段监听 Escape，React 合成事件（根容器冒泡）里 `stopPropagation()` 拦不住，一次 Escape 会连外层弹窗一起关掉。正确写法是在 `useEffect` 里 `window.addEventListener('keydown', handler, true)`，命中后 `preventDefault()` + `stopPropagation()` + `setOpen(false)`。**不要**改成 `onKeyDown` 合成事件。
-8. 下拉项为原生 `<button role="option">`，不要换成 Radix `Select`（会与输入框的受控编辑冲突）。
+5. **展开期间随视口更新**：监听 `resize` 与捕获阶段 `scroll`（任何祖先容器滚动，含整页弹窗），重新贴住输入框。
+6. **下拉本体 portal 到 `body` + `fixed` 定位**：子任务设置弹窗内部有 `overflow-y-auto` 滚动区，`absolute` 下拉会被裁切。因此必须 `createPortal` 到 `document.body`，坐标由 `updatePlacement()` 用 `getBoundingClientRect()` 换算成视口值。配套三个不可省的细节：
+   - `pointer-events-auto`：Radix 模态给 `body` 加了 `pointer-events: none`，portal 出去后要显式放开，否则整个下拉点不动；
+   - `z-[60]`：必须高于 Dialog 的 `z-50`；
+   - **必须在下拉节点上 `wheel` / `touchmove` 做 `stopPropagation()`**（见第 7 条）。
+7. **滚轮滚动必须自行放行**：Radix `Dialog` 的 `RemoveScroll`（react-remove-scroll）在 `document` 冒泡阶段监听 `wheel` / `touchmove`，凡目标不在滚动白名单（`lockRef` + `shards`）内的一律 `preventDefault()`。portal 到 `body` 的下拉正好落在被拦截范围内，滚轮会完全失效。解决方式是在下拉节点的 `useEffect` 里挂 `wheel` / `touchmove` 监听并 `stopPropagation()`，让 `document` 收不到事件，浏览器即恢复原生滚动。**不要**改成给 `DialogContent` 传 `shards`：`shards` 是 Dialog 打开时一次性计算的，下拉是后挂载的 portal，拿不到引用。
+8. **点击候选后不收起**：`select()` 只 `onChange(path)` + `updatePlacement()`，让下拉原地刷新为该目录的子目录，用户可继续逐级下钻；收起只由点击外部 / 焦点移出 / Escape 触发。
+9. **Escape 必须用 window 捕获阶段**：Radix `DismissableLayer` 在 `document` **捕获**阶段监听 Escape，React 合成事件（根容器冒泡）里 `stopPropagation()` 拦不住，一次 Escape 会连外层弹窗一起关掉。正确写法是在 `useEffect` 里 `window.addEventListener('keydown', handler, true)`，命中后 `preventDefault()` + `stopPropagation()` + `setOpen(false)`。**不要**改成 `onKeyDown` 合成事件。
+10. 下拉项为原生 `<button role="option">`，不要换成 Radix `Select`（会与输入框的受控编辑冲突）。
 
 ---
 
