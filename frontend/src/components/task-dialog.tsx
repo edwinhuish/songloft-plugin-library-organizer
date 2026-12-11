@@ -162,7 +162,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90dvh] max-w-[560px] overflow-y-auto">
+        <DialogContent pageScroll className="max-w-[560px]">
           <DialogHeader>
             <DialogTitle>{task ? '编辑定时任务' : '新建定时任务'}</DialogTitle>
             <DialogDescription>任务按设定周期扫描执行目录，并依次执行下列子任务</DialogDescription>
