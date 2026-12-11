@@ -169,14 +169,11 @@ export function SubtaskSettingsDialog({
                   </Button>
                 </div>
 
-                {SUBTASK_SETTINGS[active].map((field) => (
-                  <SettingRow
-                    key={field.key}
-                    field={field}
-                    value={values(active)[field.key]}
-                    onChange={(value) => setValue(active, field.key, value)}
-                  />
-                ))}
+                <SubtaskSettingsFields
+                  type={active}
+                  value={values(active)}
+                  onChange={(key, next) => setValue(active, key, next)}
+                />
               </div>
             ) : (
               <p className="py-10 text-center text-[12.5px] text-muted-foreground">
@@ -194,6 +191,30 @@ export function SubtaskSettingsDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** 一组子任务设置字段，供设置弹窗与任务弹窗内联面板共用 */
+export function SubtaskSettingsFields({
+  type,
+  value,
+  onChange,
+}: {
+  type: SubtaskType
+  value: Record<string, SettingValue>
+  onChange: (key: string, value: SettingValue) => void
+}) {
+  return (
+    <>
+      {SUBTASK_SETTINGS[type].map((field) => (
+        <SettingRow
+          key={field.key}
+          field={field}
+          value={value[field.key]}
+          onChange={(next) => onChange(field.key, next)}
+        />
+      ))}
+    </>
   )
 }
 
