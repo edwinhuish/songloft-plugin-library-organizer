@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowDown, ArrowUp, Check, Plus, Settings2, Trash2 } from 'lucide-react'
+import { Check, Plus, Settings2, Trash2 } from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { ScheduleEditor } from '@/components/schedule-editor'
 import { SubtaskSettingsDialog } from '@/components/subtask-settings-dialog'
@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { SUBTASK_CATALOG, subtaskLabel } from '@/data/mock-data'
+import { SUBTASK_CATALOG, SUBTASK_STAGES, sortSubtasks, subtaskLabel } from '@/data/mock-data'
 import type { ScheduleSpec, ScheduleTask, SubtaskSettings, SubtaskType } from '@/data/mock-data'
 import { describeSchedule, scheduleToCron, validateSchedule } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
@@ -55,7 +55,7 @@ function draftFor(task: ScheduleTask | null, open: boolean): Draft {
     name: task?.name ?? '',
     directory: task?.directory ?? '/volume1/媒体库/音乐/待整理',
     schedule: task?.schedule ?? DEFAULT_SCHEDULE,
-    subtasks: task?.subtasks ?? [],
+    subtasks: task ? sortSubtasks(task.subtasks) : [],
     subtaskSettings: task?.subtaskSettings ?? {},
     error: null,
   }
@@ -87,7 +87,10 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
   const addSubtask = (type: SubtaskType) => {
     setDraft((prev) => ({
       ...prev,
-      subtasks: prev.subtasks.includes(type) ? prev.subtasks : [...prev.subtasks, type],
+      // 始终按流水线顺序落盘，与界面展示一致
+      subtasks: prev.subtasks.includes(type)
+        ? prev.subtasks
+        : sortSubtasks([...prev.subtasks, type]),
       error: null,
     }))
   }
@@ -120,16 +123,6 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
     subtasks,
     subtaskSettings,
     lastRun: '尚未执行',
-  }
-
-  const move = (index: number, direction: -1 | 1) => {
-    const target = index + direction
-    if (target < 0 || target >= subtasks.length) return
-    setDraft((prev) => {
-      const next = [...prev.subtasks]
-      ;[next[index], next[target]] = [next[target], next[index]]
-      return { ...prev, subtasks: next }
-    })
   }
 
   const handleSubmit = () => {
@@ -165,8 +158,10 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent pageScroll className="max-w-[560px]">
           <DialogHeader>
-            <DialogTitle>{task ? '编辑定时任务' : '新建定时任务'}</DialogTitle>
-            <DialogDescription>任务按设定周期扫描执行目录，并依次执行下列子任务</DialogDescription>
+            <DialogTitle>{task ? '编辑刮削任务' : '新建刮削任务'}</DialogTitle>
+            <DialogDescription>
+              任务按设定周期扫描执行目录，并按「预处理 → 刮削 → 文件整理」三个环节依次执行
+            </DialogDescription>
           </DialogHeader>
 
           <div className="flex flex-col gap-4">
@@ -204,64 +199,73 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
               </p>
             </div>
 
-            {/* 子任务 */}
+            {/* 子任务：按固定三环节分组，顺序由流水线决定，不开放排序 */}
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
-                <Label>子任务 · 按顺序执行</Label>
+                <Label>子任务</Label>
                 <span className="text-[11px] text-muted-foreground tabular-nums">
-                  {subtasks.length} 个
+                  {subtasks.length} 个 · 按环节顺序执行
                 </span>
               </div>
 
-              <div className="flex flex-col gap-1.5 rounded-2xl border border-outline-variant/60 bg-surface-low p-2">
-                {subtasks.length === 0 ? (
-                  <p className="px-2 py-3 text-center text-[12px] text-muted-foreground">
-                    还没有子任务，从下方列表添加
-                  </p>
-                ) : (
-                  subtasks.map((type, index) => {
-                    const Icon = SUBTASK_ICONS[type]
-                    return (
-                      <div
-                        key={type}
-                        className="flex items-center gap-2 rounded-xl bg-surface-lowest px-2.5 py-2 elevation-1"
-                      >
-                        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary-container text-[11px] font-medium text-on-primary-container tabular-nums">
-                          {index + 1}
+              <div className="flex flex-col gap-2 rounded-2xl border border-outline-variant/60 bg-surface-low p-2">
+                {SUBTASK_STAGES.map((stage) => {
+                  const stageItems = SUBTASK_CATALOG.filter((item) => item.stage === stage.key)
+                  const chosen = stageItems.filter((item) => subtasks.includes(item.type))
+                  return (
+                    <div key={stage.key} className="flex flex-col gap-1.5">
+                      <div className="flex items-baseline gap-2 px-1">
+                        <span className="text-[11.5px] font-medium tracking-wide text-foreground/85">
+                          {stage.label}
                         </span>
-                        <Icon className="size-4 shrink-0 text-primary" strokeWidth={1.8} />
-                        <span className="flex-1 truncate text-[12.5px]">{subtaskLabel(type)}</span>
-                        <div className="flex items-center gap-0.5">
-                          <IconButton
-                            label={`设置「${subtaskLabel(type)}」`}
-                            onClick={() => openSubtaskSettings(type)}
-                          >
-                            <Settings2
-                              className={cn('size-3.5', subtaskSettings[type] && 'text-primary')}
-                            />
-                          </IconButton>
-                          <IconButton
-                            label="上移"
-                            disabled={index === 0}
-                            onClick={() => move(index, -1)}
-                          >
-                            <ArrowUp className="size-3.5" />
-                          </IconButton>
-                          <IconButton
-                            label="下移"
-                            disabled={index === subtasks.length - 1}
-                            onClick={() => move(index, 1)}
-                          >
-                            <ArrowDown className="size-3.5" />
-                          </IconButton>
-                          <IconButton label="移除" onClick={() => removeSubtask(type)} danger>
-                            <Trash2 className="size-3.5" />
-                          </IconButton>
-                        </div>
+                        <span className="truncate text-[10.5px] text-muted-foreground">
+                          {stage.description}
+                        </span>
                       </div>
-                    )
-                  })
-                )}
+
+                      {chosen.length === 0 ? (
+                        <p className="rounded-xl border border-dashed border-outline-variant/60 px-2.5 py-2 text-[11.5px] text-muted-foreground">
+                          未选择，本环节跳过
+                        </p>
+                      ) : (
+                        chosen.map((item) => {
+                          const Icon = SUBTASK_ICONS[item.type]
+                          return (
+                            <div
+                              key={item.type}
+                              className="flex items-center gap-2 rounded-xl bg-surface-lowest px-2.5 py-2 elevation-1"
+                            >
+                              <Icon className="size-4 shrink-0 text-primary" strokeWidth={1.8} />
+                              <span className="flex-1 truncate text-[12.5px]">
+                                {subtaskLabel(item.type)}
+                              </span>
+                              <div className="flex items-center gap-0.5">
+                                <IconButton
+                                  label={`设置「${subtaskLabel(item.type)}」`}
+                                  onClick={() => openSubtaskSettings(item.type)}
+                                >
+                                  <Settings2
+                                    className={cn(
+                                      'size-3.5',
+                                      subtaskSettings[item.type] && 'text-primary',
+                                    )}
+                                  />
+                                </IconButton>
+                                <IconButton
+                                  label="移除"
+                                  onClick={() => removeSubtask(item.type)}
+                                  danger
+                                >
+                                  <Trash2 className="size-3.5" />
+                                </IconButton>
+                              </div>
+                            </div>
+                          )
+                        })
+                      )}
+                    </div>
+                  )
+                })}
               </div>
 
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">

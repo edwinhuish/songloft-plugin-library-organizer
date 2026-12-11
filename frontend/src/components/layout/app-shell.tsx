@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils'
 
 const NAV_ITEMS: { key: RouteKey; label: string; hint: string; icon: typeof Library }[] = [
   { key: 'library', label: '曲库工作台', hint: '文件夹与曲目管理', icon: Library },
-  { key: 'tasks', label: '定时任务', hint: '周期化自动处理', icon: CalendarClock },
+  { key: 'tasks', label: '刮削任务', hint: '周期化预处理、刮削与整理', icon: CalendarClock },
 ]
 
 type AppShellProps = {

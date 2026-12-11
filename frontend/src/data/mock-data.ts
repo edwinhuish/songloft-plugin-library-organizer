@@ -341,27 +341,91 @@ export const tracks: Track[] = [
 ]
 
 /* ============================================================
-   定时任务
+   刮削任务
    ============================================================ */
 
 export type SubtaskType =
   'copy' | 'split-cue' | 'voiceprint' | 'scrape' | 'garbled' | 'zh-convert' | 'organize'
 
-export type SubtaskMeta = {
-  type: SubtaskType
+/**
+ * 任务流水线的固定环节。子任务之间有硬依赖（整理依赖最终元数据、
+ * 刮削依赖干净的文件名），顺序由系统保证，不开放给用户调整。
+ */
+export type SubtaskStage = 'preprocess' | 'scrape' | 'organize'
+
+export type SubtaskStageMeta = {
+  key: SubtaskStage
   label: string
   description: string
 }
 
-export const SUBTASK_CATALOG: SubtaskMeta[] = [
-  { type: 'copy', label: '复制文件', description: '按规则把匹配的文件复制到目标目录' },
-  { type: 'voiceprint', label: '声纹识别', description: '用声纹指纹比对，自动补全歌手与曲名' },
-  { type: 'garbled', label: '乱码修复', description: '还原 GBK / Big5 被误识别为 UTF-8 的文件名' },
-  { type: 'zh-convert', label: '简繁转换', description: '统一标签与文件名为简体或繁体' },
-  { type: 'split-cue', label: '切割CUE音轨', description: '按 .cue 索引把整轨文件拆成单曲' },
-  { type: 'scrape', label: '元数据刮削', description: '从音乐数据库抓取封面、专辑、年份等信息' },
-  { type: 'organize', label: '文件整理', description: '按「歌手/专辑/音轨」规则重命名并归类' },
+export const SUBTASK_STAGES: SubtaskStageMeta[] = [
+  {
+    key: 'preprocess',
+    label: '预处理',
+    description: '修正文件名与轨道结构，为检索元数据打基础',
+  },
+  { key: 'scrape', label: '刮削', description: '按文本标签或声纹指纹补全元数据' },
+  { key: 'organize', label: '文件整理', description: '按最终元数据重命名归类，可同时输出副本' },
 ]
+
+export type SubtaskMeta = {
+  type: SubtaskType
+  stage: SubtaskStage
+  label: string
+  description: string
+}
+
+/** 目录顺序即执行顺序：先按环节分组，组内也是固定先后 */
+export const SUBTASK_CATALOG: SubtaskMeta[] = [
+  {
+    type: 'garbled',
+    stage: 'preprocess',
+    label: '乱码修复',
+    description: '还原 GBK / Big5 被误识别为 UTF-8 的文件名',
+  },
+  {
+    type: 'zh-convert',
+    stage: 'preprocess',
+    label: '简繁转换',
+    description: '统一标签与文件名为简体或繁体',
+  },
+  {
+    type: 'split-cue',
+    stage: 'preprocess',
+    label: '切割CUE音轨',
+    description: '按 .cue 索引把整轨文件拆成单曲',
+  },
+  {
+    type: 'scrape',
+    stage: 'scrape',
+    label: '元数据刮削',
+    description: '从音乐数据库抓取封面、专辑、年份等信息',
+  },
+  {
+    type: 'voiceprint',
+    stage: 'scrape',
+    label: '声纹识别',
+    description: '用声纹指纹比对，自动补全歌手与曲名',
+  },
+  {
+    type: 'organize',
+    stage: 'organize',
+    label: '文件整理',
+    description: '按「歌手/专辑/音轨」规则重命名并归类',
+  },
+  {
+    type: 'copy',
+    stage: 'organize',
+    label: '复制文件',
+    description: '按规则把匹配的文件复制到目标目录',
+  },
+]
+
+/** 按流水线顺序重排子任务，丢弃未知类型；用于渲染与保存前归一化 */
+export function sortSubtasks(types: SubtaskType[]): SubtaskType[] {
+  return SUBTASK_CATALOG.filter((item) => types.includes(item.type)).map((item) => item.type)
+}
 
 /* ------------------------------------------------------------
    子任务设置：字段 schema 驱动（设置项由 SUBTASK_SETTINGS 描述，
@@ -557,7 +621,7 @@ export const initialTasks: ScheduleTask[] = [
     enabled: true,
     directory: '/volume1/媒体库/音乐/华语流行',
     schedule: { kind: 'weekly', weekdays: [1, 4], time: '03:00' },
-    subtasks: ['scrape', 'zh-convert', 'organize'],
+    subtasks: ['zh-convert', 'scrape', 'organize'],
     subtaskSettings: {
       'zh-convert': { target: '简体', includeTags: true },
     },
@@ -578,7 +642,7 @@ export const initialTasks: ScheduleTask[] = [
     enabled: true,
     directory: '/volume1/媒体库/音乐/古典音乐/影视原声',
     schedule: { kind: 'interval', every: 1, unit: 'hour' },
-    subtasks: ['voiceprint', 'scrape'],
+    subtasks: ['scrape', 'voiceprint'],
     lastRun: '今天 21:00 成功',
   },
 ]
