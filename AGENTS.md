@@ -163,8 +163,12 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - 字号用**半像素精度**字面量：`text-[13px]`、`text-[11.5px]`、`text-[10.5px]`。
 - 深色模式：依赖 `.dark` class（由 `theme-provider` 切换），**不要**写 `dark:` 前缀以外的媒体查询。
 - **唯一例外**：底部批量操作栏按产品要求固定为白色（`bg-white` + `text-neutral-*`），不随主题变化。
-- **明暗层级约定（表单区）**：外层的「区块卡片」用 `bg-surface-lowest`（最亮）+ `elevation-1`；卡片**内部**的输入框、下拉、分段控件轨道、预览框一律用 `bg-surface-low`（更暗一级）。即「卡片白、控件浅紫」，靠明度差表达「哪个是可编辑的」。不要反过来（卡片浅紫、输入框白），那样卡片与控件互相争抢，也无法和旁边同级的白色卡片对齐。
-- 输入框 / 下拉框的 hover **只改边框**（`hover:border-outline-variant`），不要改背景（`hover:bg-accent` 会与上面的层级约定打架）。
+- **表单控件为 Material「描边式（outlined）」**：`Input` / `SelectTrigger` / `MultiSelect` 的触发按钮统一 `border border-outline-variant/70 bg-surface-lowest dark:bg-surface-low`，聚焦 `focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-ring/30`。
+  - 浅色下 `--surface-container-lowest` 就是 `#ffffff`，所以输入框取 `bg-surface-lowest` 即为白底 + 描边的 outlined 形态；**深度主题必须叠加 `dark:bg-surface-low`**，否则白底换成近黑后与弹窗背景（`#131318`）几乎同色，边界消失。
+  - hover 只改边框（`hover:border-outline-variant`），不要用 `hover:bg-accent` 改背景。
+- **其余卡片内部的分段控件轨道与预览框**仍用 `bg-surface-low`（比卡片暗一级），因为它们是「卡片里的凹槽」而不是可编辑输入框，凹下去更符合 Material 的分层语义。
+- **不要**把输入框改回「填充式（filled）」：填充式要求容器本身就是 surface-container 级背景，与当前白色表单卡冲突。
+- 输入框 / 下拉框的 hover **只改边框**（`hover:border-outline-variant`），不要改背景（`hover:bg-accent` 会让白底控件整块变灰，破坏 outlined 形态）。
 - 禁止新增 `*.css` 文件；新增令牌写进 `index.css` 的 `:root` 与 `.dark`。
 
 ### 3.6 响应式断点
