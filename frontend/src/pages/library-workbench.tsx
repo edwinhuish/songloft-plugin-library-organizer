@@ -21,6 +21,8 @@ export function LibraryWorkbenchPage() {
     ids: string[]
   }>({ owner: selectedFolderIds, ids: [] })
   const [query, setQuery] = useState('')
+  /** 控制栏是否被用户手动收起；选择变化时自动恢复显示 */
+  const [toolbarDismissed, setToolbarDismissed] = useState(false)
 
   // 曲目选择绑定在产生它的文件夹集合上：文件夹变化即在渲染期失效，避免「选了却看不到」
   const selectedTrackIds = useMemo(
@@ -48,6 +50,22 @@ export function LibraryWorkbenchPage() {
     () => visibleTracks.filter((track) => selectedTrackIds.includes(track.id)),
     [visibleTracks, selectedTrackIds],
   )
+
+  /** 是否显式勾选了曲目；否则控制栏按「选中文件夹」口径工作，覆盖该文件夹下全部曲目 */
+  const tracksSelected = selectedTracks.length > 0
+  const scopedTracks = tracksSelected ? selectedTracks : visibleTracks
+  const hasSelection = selectedFolderIds.length > 0 || selectedTrackIds.length > 0
+
+  /**
+   * 选择变化时重新显示被 × 收起的控制栏。
+   * 用渲染期状态调整（对比上一次的选择指纹），不写 useEffect + setState。
+   */
+  const selectionKey = `${selectedFolderIds.join(',')}|${selectedTrackIds.join(',')}`
+  const [renderedSelectionKey, setRenderedSelectionKey] = useState(selectionKey)
+  if (renderedSelectionKey !== selectionKey) {
+    setRenderedSelectionKey(selectionKey)
+    setToolbarDismissed(false)
+  }
 
   // 只保留「顶层」选中项：父目录已选中时不再重复统计子目录
   const selectedFolders = useMemo(() => {
@@ -225,17 +243,17 @@ export function LibraryWorkbenchPage() {
         </section>
       </div>
 
-      {selectedTracks.length > 0 && (
+      {hasSelection && !toolbarDismissed && (
         <SelectionToolbar
-          selectedCount={selectedTracks.length}
-          selectedTracks={selectedTracks}
+          selectedTracks={scopedTracks}
+          tracksSelected={tracksSelected}
           selectedFolders={selectedFolders}
           onAction={(label) =>
             toast.success(`已提交「${label}」`, {
-              description: `共 ${selectedTracks.length} 首音乐加入处理队列`,
+              description: `共 ${scopedTracks.length} 首音乐加入处理队列`,
             })
           }
-          onClose={() => setTrackSelection({ owner: selectedFolderIds, ids: [] })}
+          onClose={() => setToolbarDismissed(true)}
         />
       )}
     </div>

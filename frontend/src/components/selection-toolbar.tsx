@@ -6,6 +6,7 @@ import {
   FileWarning,
   FolderCog,
   FolderMinus,
+  FolderSearch,
   Languages,
   ListMusic,
   ListTree,
@@ -62,20 +63,23 @@ const ACTIONS: ActionMeta[] = [
 ]
 
 type SelectionToolbarProps = {
-  selectedCount: number
+  /** 本次操作覆盖的曲目：显式勾选优先，否则取选中文件夹下的全部曲目 */
   selectedTracks: Track[]
   selectedFolders: FolderNode[]
+  /** 是否为用户显式勾选了曲目；false 表示「按文件夹」操作 */
+  tracksSelected: boolean
   onAction: (label: string) => void
   onClose: () => void
 }
 
 export function SelectionToolbar({
-  selectedCount,
   selectedTracks,
   selectedFolders,
+  tracksSelected,
   onAction,
   onClose,
 }: SelectionToolbarProps) {
+  const selectedCount = selectedTracks.length
   /** 抽屉里正在配置的操作；null 表示抽屉关闭 */
   const [configuring, setConfiguring] = useState<BatchActionKey | null>(null)
 
@@ -173,7 +177,11 @@ export function SelectionToolbar({
           label={activeAction.label}
           hint={activeAction.hint}
           icon={activeAction.icon}
-          summary={`已选 ${selectedCount} 首 · ${totalSize.toFixed(1)} MB`}
+          summary={
+            tracksSelected
+              ? `已选 ${selectedCount} 首 · ${totalSize.toFixed(1)} MB`
+              : `已选 ${selectedFolders.length} 个文件夹 · ${selectedCount} 首 · ${totalSize.toFixed(1)} MB`
+          }
           onCancel={() => setConfiguring(null)}
           onConfirm={() => {
             setConfiguring(null)
@@ -194,13 +202,22 @@ export function SelectionToolbar({
         {/* 已选统计 */}
         <div className="flex shrink-0 items-center gap-2.5 pr-2 pl-1.5">
           <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
-            <ListMusic className="size-[18px]" />
+            {tracksSelected ? (
+              <ListMusic className="size-[18px]" />
+            ) : (
+              <FolderSearch className="size-[18px]" />
+            )}
           </span>
           <div className="leading-tight whitespace-nowrap">
-            <p className="text-[13px] font-medium text-neutral-900">已选 {selectedCount} 首</p>
+            <p className="text-[13px] font-medium text-neutral-900">
+              {tracksSelected
+                ? `已选 ${selectedCount} 首`
+                : `已选 ${selectedFolders.length} 个文件夹`}
+            </p>
             <p className="mt-0.5 text-[11px] text-neutral-500 tabular-nums">
-              {totalSize.toFixed(1)} MB
-              {selectedFolders.length > 0 && ` · ${selectedFolders.length} 个文件夹`}
+              {tracksSelected
+                ? `${totalSize.toFixed(1)} MB${selectedFolders.length > 0 ? ` · ${selectedFolders.length} 个文件夹` : ''}`
+                : `${selectedCount} 首 · ${totalSize.toFixed(1)} MB`}
             </p>
           </div>
         </div>

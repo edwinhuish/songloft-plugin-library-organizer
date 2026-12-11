@@ -214,8 +214,9 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - 状态：`selectedFolderIds`、`selectedTrackIds`、`query`。
 - 派生：`visibleTracks`（选中文件夹含子目录的曲目）→ `filteredTracks`（搜索）→ `selectedTracks`。
 - `selectedFolders` 只保留**顶层**选中项，避免父子重复统计。
-- 文件夹切换时通过 `useEffect` 清空曲目选择。
-- 选中曲目非空时挂载 `SelectionToolbar`（固定定位，不占文档流）。
+- 曲目选择绑定在产生它的文件夹集合上（`trackSelection = { owner, ids }`），文件夹变化时在**渲染期**失效，不写 `useEffect` 清空。
+- **控制栏的显隐由「有无选中」决定，而不是「有无选中曲目」**：`hasSelection = selectedFolderIds.length > 0 || selectedTrackIds.length > 0`。只勾文件夹也会出现（页面默认勾选「华语流行」，所以首屏即显示），此时按文件夹口径工作、覆盖该文件夹下全部曲目；显式勾了曲目则以曲目为准（`tracksSelected` 区分两种口径，`scopedTracks` 是本次操作的实际目标）。
+- 控制栏的 × **只收起控制栏，不清空任何选中**（`toolbarDismissed`）；选择指纹（文件夹 id + 曲目 id 拼接）变化时在渲染期把 `toolbarDismissed` 复位，所以再勾一项就又会出现。**不要**改回「× 等于清空选择」。
 
 ### 4.4 `components/selection-toolbar.tsx`（批量操作栏）
 
@@ -225,12 +226,13 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 2. 栏体 `w-fit max-w-full` + `flex-nowrap` + 白色背景：**宽度自适应内容，永不换行**。
 3. 折叠逻辑：`ResizeObserver` 监听外层与栏体，`recalc()` 中按 `rest = bar.scrollWidth - actions.offsetWidth` 与 `42px` 单按钮宽度推算可容纳数量，放不下的尾部 `ACTIONS` 收进 ⋯「更多操作」`DropdownMenu`（向上展开）。
 4. 重算触发依赖：容器尺寸、栏体尺寸、`selectedCount`、`selectedFolders.length`。
-5. `disabledReason: Record<ActionKey, string | null>` 是按钮可用性的唯一来源；`null` = 可用，字符串 = 禁用原因（同时作为 tooltip / 菜单副标题）。新增操作须同步补 `ActionKey`、`ACTIONS`、`disabledReason` 三处。
-6. `parseSizeToMb` 为共享尺寸换算工具，改尺寸格式时一并更新。
-7. **点击任一操作按钮先打开设置抽屉，不直接提交**：`BatchActionDrawer`（`components/batch-action-drawer.tsx`）浮在操作栏正上方的居中卡片（`max-w-[440px]`、`rounded-2xl`、`elevation-3`、`animate-in slide-in-from-bottom-3`），底部固定「取消 / 开始执行」，只有「开始执行」才回调 `onAction(label)` 触发原来的 toast。
+5. 统计区有两种口径：显式选了曲目显示「已选 N 首 / 大小 · 文件夹数」+ `ListMusic` 图标；只选了文件夹显示「已选 N 个文件夹 / 首数 · 大小」+ `FolderSearch` 图标。两种口径的 `selectedCount` 都是本次操作实际覆盖的曲目数。
+6. `disabledReason: Record<ActionKey, string | null>` 是按钮可用性的唯一来源；`null` = 可用，字符串 = 禁用原因（同时作为 tooltip / 菜单副标题）。新增操作须同步补 `ActionKey`、`ACTIONS`、`disabledReason` 三处。
+7. `parseSizeToMb` 为共享尺寸换算工具，改尺寸格式时一并更新。
+8. **点击任一操作按钮先打开设置抽屉，不直接提交**：`BatchActionDrawer`（`components/batch-action-drawer.tsx`）浮在操作栏正上方的居中卡片（`max-w-[440px]`、`rounded-2xl`、`elevation-3`、`animate-in slide-in-from-bottom-3`），底部固定「取消 / 开始执行」，只有「开始执行」才回调 `onAction(label)` 触发原来的 toast。
    - 抽屉由 `configuring: BatchActionKey | null` 单状态控制（`null` 即关闭），点击同一个按钮二次点击收起、`Esc` 与右上角 × 关闭。`Esc` 监听挂在 `document` 上（抽屉不抢焦点，元素级 `onKeyDown` 收不到）。
    - 字段复用 `SettingsFields`（`components/settings-fields.tsx`），schema 来自 `BATCH_ACTION_SETTINGS[actionKey]`（`data/mock-data.ts`），**11 个操作都必须有 schema**；能对应到刮削子任务的操作直接复用 `SUBTASK_SETTINGS` 的同一份定义，不要复制一份。
-   - 切换操作或选中项数量变化时用**渲染期状态调整**（`renderedKey` / `renderedCount` 对比）重置草稿，不要写 `useEffect` + `setState`。
+   - 切换操作、选中项数量变化时用**渲染期状态调整**（`renderedKey` / `renderedCount` 对比）重置草稿，不要写 `useEffect` + `setState`。
    - ⋯「更多操作」菜单里的项走**同一个** `openDrawer`，不要绕过抽屉直接 `onAction`。
 
 ### 4.5 `pages/scheduled-tasks.tsx`（刮削任务）
