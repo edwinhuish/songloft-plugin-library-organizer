@@ -342,12 +342,16 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                       />
                     )}
 
-                    <div className="flex items-center gap-2 px-3 py-2">
+                    <div
+                      onClick={() => toggleExpanded(type)}
+                      className="flex cursor-pointer select-none items-center gap-2 px-3 py-2"
+                    >
                       <button
                         type="button"
                         draggable
                         aria-label={`拖拽调整「${label}」顺序`}
                         title="拖拽调整顺序"
+                        onClick={(event) => event.stopPropagation()}
                         onDragStart={(event) => handleDragStart(event, orderIndex)}
                         onDragEnd={handleDragEnd}
                         className={cn(
@@ -363,7 +367,10 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                         role="switch"
                         aria-checked={enabled}
                         aria-label={label}
-                        onClick={() => toggleSubtask(type)}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          toggleSubtask(type)
+                        }}
                         className={cn(
                           'grid size-4 shrink-0 place-items-center rounded-[5px] border transition-colors',
                           enabled
@@ -414,7 +421,10 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                         type="button"
                         aria-expanded={expanded}
                         aria-label={`${expanded ? '收起' : '展开'}「${label}」`}
-                        onClick={() => toggleExpanded(type)}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          toggleExpanded(type)
+                        }}
                         className={cn(
                           '-mr-1 grid size-6 shrink-0 place-items-center rounded-full transition-colors hover:bg-accent',
                           expanded
