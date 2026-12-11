@@ -214,7 +214,8 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - 任务状态持久化到 `localStorage['media-library-tasks']`，`loadTasks()` 解析失败或空数组时回退 `initialTasks`。
 - 删除操作为二次确认 `Dialog`，编辑/新建共用 `TaskDialog`。
 - 周期选项来自 `CYCLE_OPTIONS`，子任务来自 `SUBTASK_CATALOG`，图标映射在 `lib/subtask-icons.ts`（`SUBTASK_ICONS`）。
-- **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。入口三处——行内「更多操作」菜单项、子任务 chip 点击（直达对应子任务）、任务名旁 `SettingsBadge` 自定义计数徽标。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `number` / `switch` / `multiselect`），新增设置项只改 schema，不改对话框。
+- **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。列表页入口两处——行内「更多操作 → 子任务设置」菜单项、子任务 chip 点击（直达对应子任务）；任务名旁 `SettingsBadge` 只是**纯展示**的自定义计数徽标，不可点击。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `number` / `switch` / `multiselect`），新增设置项只改 schema，不改对话框。
+- **新建/编辑即配置**：`TaskDialog` 的草稿包含 `subtaskSettings`，子任务行内有齿轮按钮可直接打开 `SubtaskSettingsDialog`，改的是草稿而非已保存任务（传入的是由草稿拼出的 `draftTask` 快照），随「创建任务」/「保存修改」一并提交。移除子任务时同步删除其设置；因此新建任务无需先保存再回列表配置。
 - 页面容器 `max-w-[1280px]` 居中。
 
 ### 4.6 `data/mock-data.ts`
