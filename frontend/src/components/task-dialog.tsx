@@ -249,7 +249,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                           <div
                             key={item.type}
                             className={cn(
-                              'overflow-hidden rounded-2xl border bg-surface-lowest transition-colors',
+                              'overflow-hidden rounded-xl border bg-surface-lowest transition-colors',
                               enabled
                                 ? 'border-outline-variant/60 elevation-1'
                                 : 'border-dashed border-outline-variant/70',
