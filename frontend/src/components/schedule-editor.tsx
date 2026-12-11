@@ -63,11 +63,11 @@ export function ScheduleEditor({ value, onChange, now = new Date() }: ScheduleEd
 
   return (
     <div className="flex flex-col gap-3 rounded-2xl border border-outline-variant/60 bg-surface-lowest p-3">
-      {/* 周期类型分段切换 */}
+      {/* 周期类型切换：下划线标签页，不铺底色轨道 */}
       <div
         role="tablist"
         aria-label="执行周期类型"
-        className="flex flex-wrap gap-1 rounded-full bg-surface-low p-1"
+        className="-mt-1 flex flex-wrap gap-0.5 border-b border-outline-variant/40"
       >
         {KINDS.map(({ kind, label, icon: Icon }) => {
           const active = value.kind === kind
@@ -79,10 +79,10 @@ export function ScheduleEditor({ value, onChange, now = new Date() }: ScheduleEd
               aria-selected={active}
               onClick={() => !active && onChange(switchKind(value, kind))}
               className={cn(
-                'flex flex-1 items-center justify-center gap-1.5 rounded-full px-2.5 py-1.5 text-[12px] font-medium whitespace-nowrap transition-colors',
+                '-mb-px flex flex-1 items-center justify-center gap-1.5 border-b-2 px-2 py-2 text-[12px] font-medium whitespace-nowrap transition-colors',
                 active
-                  ? 'bg-surface-lowest text-foreground elevation-1'
-                  : 'text-muted-foreground hover:text-foreground',
+                  ? 'border-primary text-primary'
+                  : 'border-transparent text-muted-foreground hover:text-foreground',
               )}
             >
               <Icon className="size-3.5 shrink-0" strokeWidth={1.9} />
@@ -277,7 +277,7 @@ export function ScheduleEditor({ value, onChange, now = new Date() }: ScheduleEd
       )}
 
       {/* 校验与预览 */}
-      <div className="rounded-xl bg-surface-low px-3 py-2.5">
+      <div className="border-t border-outline-variant/40 pt-2.5">
         {error ? (
           <p className="text-[11.5px] text-destructive" role="alert">
             {error}
