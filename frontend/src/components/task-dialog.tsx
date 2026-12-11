@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
-import type { DragEvent } from 'react'
-import { Check, ChevronDown, ChevronRight, GripVertical, RotateCcw } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { PointerEvent as ReactPointerEvent } from 'react'
+import { Check, ChevronDown, GripVertical, RotateCcw } from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { ScheduleEditor } from '@/components/schedule-editor'
 import { SubtaskSettingsFields } from '@/components/subtask-settings-dialog'
@@ -87,17 +87,50 @@ function draftFor(task: ScheduleTask | null, open: boolean): Draft {
   }
 }
 
+/** 拖拽会话：位移与避让都在 ref 里同步计算，pointermove 不触发 React 重渲染 */
+type DragSession = {
+  type: SubtaskType
+  /** 起始位次 */
+  from: number
+  /** 当前会被插入到的位次 */
+  to: number
+  pointerId: number
+  startY: number
+  /** 最近一次 pointermove 的纵向位移，松手时用来算补偿量 */
+  offset: number
+  /** 行距（行高 + 间距），在 pointerdown 时测得 */
+  step: number
+}
+
+/** 缓出曲线：高度与位移都从快到慢收束，避免生硬 */
+const EASE_OUT = 'cubic-bezier(0.32, 0.72, 0, 1)'
+/** 卡片之间的间距，与列表 `gap-1.5` 一致 */
+const ROW_GAP = 6
+/** 松手后归位、以及其余卡片避让的过渡时长 */
+const SETTLE_DURATION = 180
+
 export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogProps) {
   const [draft, setDraft] = useState<Draft>(draftFor(task, open))
   const [renderedOpen, setRenderedOpen] = useState(open)
   const [renderedTask, setRenderedTask] = useState(task)
   /** 当前展开的子任务；同一时刻只展开一个 */
   const [expandedType, setExpandedType] = useState<SubtaskType | null>(null)
-  /** 拖拽中的源位次与悬停位次；ref 供事件处理同步读取，state 只驱动视觉反馈 */
-  const dragFrom = useRef<number | null>(null)
-  const overTo = useRef<number | null>(null)
-  const [dragIndex, setDragIndex] = useState<number | null>(null)
-  const [overIndex, setOverIndex] = useState<number | null>(null)
+  /** 被拖卡片的纵向位移；follow 跟手、settle 打入补偿量、release 滑回 0 */
+  const [dragOffset, setDragOffset] = useState(0)
+  const [dragPhase, setDragPhase] = useState<'follow' | 'settle' | 'release' | null>(null)
+  const [dragType, setDragType] = useState<SubtaskType | null>(null)
+  /** 源卡片会被插入到的位次（驱动其余卡片的避让位移） */
+  const [dragTo, setDragTo] = useState<number | null>(null)
+  /** 折叠态下相邻两行的中心距（行高 + 间距），落位补偿与避让都以它为单位 */
+  const [dragStep, setDragStep] = useState(0)
+
+  /** 一次拖拽会话的可变状态放 ref，pointermove 里同步读写，避免读到旧 state */
+  const session = useRef<DragSession | null>(null)
+  /** 每一行对应的 DOM，用于读取行高（避让位移以实际行高为准） */
+  const rowRefs = useRef<Map<SubtaskType, HTMLDivElement>>(new Map())
+  /** 落位动画的计时器与「放开过渡」的下一帧句柄 */
+  const settleTimer = useRef<number | null>(null)
+  const settleFrame = useRef<number | null>(null)
 
   // 打开状态或目标任务变化时，在渲染期重置草稿（官方推荐的 state 调整模式）
   if (renderedOpen !== open || renderedTask !== task) {
@@ -105,9 +138,28 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
     setRenderedTask(task)
     setDraft(draftFor(task, open))
     setExpandedType(null)
-    setDragIndex(null)
-    setOverIndex(null)
+    setDragPhase(null)
+    setDragType(null)
+    setDragTo(null)
   }
+
+  // 弹窗关闭或换任务时丢弃未完成的拖拽会话，并清掉挂起的动画帧（ref 只能在 effect 里写）
+  useEffect(() => {
+    session.current = null
+    if (settleFrame.current !== null) {
+      cancelAnimationFrame(settleFrame.current)
+      settleFrame.current = null
+    }
+  }, [open, task])
+
+  // 卸载时兜底清掉未跑完的落位计时器与动画帧
+  useLayoutEffect(
+    () => () => {
+      if (settleTimer.current !== null) window.clearTimeout(settleTimer.current)
+      if (settleFrame.current !== null) cancelAnimationFrame(settleFrame.current)
+    },
+    [],
+  )
 
   const {
     name,
@@ -150,49 +202,99 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
     setExpandedType((prev) => (prev === type ? null : type))
   }
 
-  /** 拖拽开始：立即收起所有展开面板，避免拖动时高度跳动 */
-  const handleDragStart = (event: DragEvent<HTMLElement>, index: number) => {
-    dragFrom.current = index
-    overTo.current = index
-    setExpandedType(null)
-    setDragIndex(index)
-    setOverIndex(index)
-    event.dataTransfer.effectAllowed = 'move'
-    event.dataTransfer.setData('text/plain', String(index))
-  }
-
-  const handleDragOver = (event: DragEvent<HTMLDivElement>, index: number) => {
-    if (dragFrom.current === null) return
-    // 必须阻止默认行为，否则 drop 不会被触发
+  /** 指针拖拽开始：立即收起全部展开面板，锁定指针并记录行距 */
+  const handleDragStart = (event: ReactPointerEvent<HTMLButtonElement>, type: SubtaskType) => {
+    const from = subtaskOrder.indexOf(type)
+    const row = rowRefs.current.get(type)
+    if (from < 0 || !row) return
+    // 阻止浏览器把这次按下当成文本选择 / 原生图片拖拽
     event.preventDefault()
-    event.dataTransfer.dropEffect = 'move'
-    if (overTo.current !== index) {
-      overTo.current = index
-      setOverIndex(index)
+    event.currentTarget.setPointerCapture(event.pointerId)
+    // 取最小行高：折叠后的每一行等高，此时仍展开的那张会偏高
+    const collapsedHeight = Math.min(
+      ...[...rowRefs.current.values()].map((node) => node.getBoundingClientRect().height),
+    )
+    const step = collapsedHeight + ROW_GAP
+    session.current = {
+      type,
+      from,
+      to: from,
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      offset: 0,
+      step,
     }
+    setDragStep(step)
+    setExpandedType(null)
+    setDragType(type)
+    setDragPhase('follow')
+    setDragOffset(0)
+    setDragTo(from)
   }
 
-  /** 拖拽落点：把源位次插入到目标位次，其余项顺延 */
-  const handleDrop = (event: DragEvent<HTMLDivElement>, index: number) => {
-    event.preventDefault()
-    const from = dragFrom.current
-    if (from !== null && from !== index) {
+  /** 指针移动：源卡片跟手，其余卡片按「会被挤到哪一位」实时避让 */
+  const handleDragMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const current = session.current
+    if (!current || current.pointerId !== event.pointerId) return
+    const offset = event.clientY - current.startY
+    current.offset = offset
+    // 越过半行即换位；位次收敛在列表范围内，避免拖出边界
+    const to = Math.min(
+      Math.max(current.from + Math.round(offset / current.step), 0),
+      subtaskOrder.length - 1,
+    )
+    if (current.to !== to) {
+      current.to = to
+      setDragTo(to)
+    }
+    setDragOffset(offset)
+  }
+
+  /**
+   * 指针抬起：先把新顺序与「补偿位移」放在同一帧生效（两者互相抵消、无过渡，看不出跳动），
+   * 下一帧再放开 transform 过渡让它滑回槽位。其余卡片的 DOM 位置与避让位置本就重合，
+   * 因此同一帧清掉避让位移即可，不会出现反向滑动。
+   */
+  const finishDrag = () => {
+    const current = session.current
+    if (!current) return
+    session.current = null
+    setDragTo(null)
+    setDragPhase('settle')
+    // 提交后源卡片的新自然位置已前移 delta，补偿掉它才能停在原视觉位置
+    const delta = (current.to - current.from) * current.step
+    setDragOffset(current.offset - delta)
+    if (current.to !== current.from) {
       setDraft((prev) => ({
         ...prev,
-        subtaskOrder: reorderSubtaskOrder(prev.subtaskOrder, from, index),
+        subtaskOrder: reorderSubtaskOrder(prev.subtaskOrder, current.from, current.to),
       }))
     }
-    dragFrom.current = null
-    overTo.current = null
-    setDragIndex(null)
-    setOverIndex(null)
+    if (settleTimer.current !== null) window.clearTimeout(settleTimer.current)
+    if (settleFrame.current !== null) cancelAnimationFrame(settleFrame.current)
+    // 两帧：第一帧让「补偿位移」落地，第二帧才开启过渡，避免过渡从拖拽时的位移插值
+    settleFrame.current = requestAnimationFrame(() => {
+      settleFrame.current = requestAnimationFrame(() => {
+        settleFrame.current = null
+        setDragPhase('release')
+        setDragOffset(0)
+        settleTimer.current = window.setTimeout(() => {
+          settleTimer.current = null
+          setDragPhase(null)
+          setDragType(null)
+        }, SETTLE_DURATION)
+      })
+    })
   }
 
-  const handleDragEnd = () => {
-    dragFrom.current = null
-    overTo.current = null
-    setDragIndex(null)
-    setOverIndex(null)
+  /** 拖拽中：按源项的新位次给每张卡算避让位移（transform，只走合成层） */
+  const avoidOffset = (index: number) => {
+    if (dragPhase !== 'follow' || dragTo === null || dragType === null) return 0
+    const from = subtaskOrder.indexOf(dragType)
+    if (from < 0 || index === from) return 0
+    if (from < dragTo && index > from && index <= dragTo) return -dragStep
+    if (from > dragTo && index >= dragTo && index < from) return dragStep
+    return 0
   }
 
   const setSettingValue = (type: SubtaskType, key: string, value: SettingValue) => {
@@ -315,48 +417,47 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                 const flags = subtaskFlags[type]
                 const label = subtaskLabel(type)
                 const expanded = expandedType === type
-                const dragging = dragIndex === orderIndex
-                const isDropTarget =
-                  dragIndex !== null && overIndex === orderIndex && dragIndex !== orderIndex
+                const isDragged = dragType === type
+                // 被拖的卡跟手（无位移过渡），其余卡片平滑避让（有过渡）
+                const shiftY = isDragged ? dragOffset : avoidOffset(orderIndex)
+                // 提交新顺序的那一帧不能有 transform 过渡：DOM 位置已换，过渡会从旧位移插值导致回弹
+                const snap = dragPhase === 'settle' || (isDragged && dragPhase === 'follow')
                 return (
                   <div
                     key={type}
-                    onDragOver={(event) => handleDragOver(event, orderIndex)}
-                    onDrop={(event) => handleDrop(event, orderIndex)}
+                    ref={(node) => {
+                      if (node) rowRefs.current.set(type, node)
+                      else rowRefs.current.delete(type)
+                    }}
+                    style={{
+                      transform: `translate3d(0, ${shiftY}px, 0) scale(${isDragged ? 1.02 : 1})`,
+                      transition: snap
+                        ? 'box-shadow 160ms ease-out, border-color 160ms ease-out'
+                        : `transform ${SETTLE_DURATION}ms ${EASE_OUT}, box-shadow 160ms ease-out, border-color 160ms ease-out`,
+                      zIndex: isDragged ? 20 : undefined,
+                      willChange: dragPhase === null ? undefined : 'transform',
+                    }}
                     className={cn(
-                      'relative flex flex-col rounded-xl border bg-surface-lowest transition-colors',
+                      'relative flex flex-col rounded-xl border bg-surface-lowest',
                       enabled
                         ? 'border-outline-variant'
                         : 'border-dashed border-outline-variant/60',
-                      isDropTarget && 'border-primary/60',
-                      dragging && 'opacity-40',
+                      isDragged && 'border-primary/60 elevation-3',
                     )}
                   >
-                    {isDropTarget && (
-                      <span
-                        className={cn(
-                          'pointer-events-none absolute inset-x-2 h-[2px] rounded-full bg-primary',
-                          dragIndex < orderIndex ? '-bottom-[3px]' : '-top-[3px]',
-                        )}
-                        aria-hidden
-                      />
-                    )}
-
-                    <div
-                      onClick={() => toggleExpanded(type)}
-                      className="flex cursor-pointer select-none items-center gap-2 px-3 py-2"
-                    >
+                    <div className="flex items-center gap-2 px-3 py-2">
                       <button
                         type="button"
-                        draggable
                         aria-label={`拖拽调整「${label}」顺序`}
                         title="拖拽调整顺序"
                         onClick={(event) => event.stopPropagation()}
-                        onDragStart={(event) => handleDragStart(event, orderIndex)}
-                        onDragEnd={handleDragEnd}
+                        onPointerDown={(event) => handleDragStart(event, type)}
+                        onPointerMove={handleDragMove}
+                        onPointerUp={finishDrag}
+                        onPointerCancel={finishDrag}
                         className={cn(
-                          '-ml-1 grid size-4 shrink-0 cursor-grab place-items-center rounded-sm text-muted-foreground/50 transition-colors hover:text-foreground focus-visible:text-foreground active:cursor-grabbing',
-                          dragging && 'cursor-grabbing text-primary',
+                          '-ml-1 grid size-4 shrink-0 cursor-grab touch-none place-items-center rounded-sm text-muted-foreground/50 transition-colors hover:text-foreground focus-visible:text-foreground active:cursor-grabbing',
+                          isDragged && 'cursor-grabbing text-primary',
                         )}
                       >
                         <GripVertical className="size-3.5" />
@@ -367,10 +468,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                         role="switch"
                         aria-checked={enabled}
                         aria-label={label}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          toggleSubtask(type)
-                        }}
+                        onClick={() => toggleSubtask(type)}
                         className={cn(
                           'grid size-4 shrink-0 place-items-center rounded-[5px] border transition-colors',
                           enabled
@@ -381,34 +479,41 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                         <Check className="size-3" strokeWidth={3} />
                       </button>
 
-                      <span
-                        className={cn(
-                          'grid size-5 shrink-0 place-items-center rounded-full text-[10.5px] font-medium tabular-nums',
-                          enabled
-                            ? 'bg-surface-container text-muted-foreground'
-                            : 'bg-transparent text-muted-foreground/50',
-                        )}
-                        aria-label={`排序第 ${orderIndex + 1} 位`}
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded(type)}
+                        aria-expanded={expanded}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left select-none"
                       >
-                        {orderIndex + 1}
-                      </span>
+                        <span
+                          className={cn(
+                            'grid size-5 shrink-0 place-items-center rounded-full text-[10.5px] font-medium tabular-nums',
+                            enabled
+                              ? 'bg-surface-container text-muted-foreground'
+                              : 'bg-transparent text-muted-foreground/50',
+                          )}
+                          aria-label={`排序第 ${orderIndex + 1} 位`}
+                        >
+                          {orderIndex + 1}
+                        </span>
 
-                      <Icon
-                        className={cn(
-                          'size-4 shrink-0',
-                          enabled ? 'text-primary' : 'text-muted-foreground',
-                        )}
-                        strokeWidth={1.8}
-                      />
+                        <Icon
+                          className={cn(
+                            'size-4 shrink-0',
+                            enabled ? 'text-primary' : 'text-muted-foreground',
+                          )}
+                          strokeWidth={1.8}
+                        />
 
-                      <span
-                        className={cn(
-                          'min-w-0 flex-1 truncate text-[12.5px]',
-                          enabled ? 'text-foreground' : 'text-muted-foreground',
-                        )}
-                      >
-                        {label}
-                      </span>
+                        <span
+                          className={cn(
+                            'min-w-0 flex-1 truncate text-[12.5px]',
+                            enabled ? 'text-foreground' : 'text-muted-foreground',
+                          )}
+                        >
+                          {label}
+                        </span>
+                      </button>
 
                       {enabled && settings && (
                         <span
@@ -419,12 +524,8 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
 
                       <button
                         type="button"
-                        aria-expanded={expanded}
                         aria-label={`${expanded ? '收起' : '展开'}「${label}」`}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          toggleExpanded(type)
-                        }}
+                        onClick={() => toggleExpanded(type)}
                         className={cn(
                           '-mr-1 grid size-6 shrink-0 place-items-center rounded-full transition-colors hover:bg-accent',
                           expanded
@@ -432,57 +533,69 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                             : 'text-muted-foreground hover:text-foreground',
                         )}
                       >
-                        {expanded ? (
-                          <ChevronDown className="size-4" />
-                        ) : (
-                          <ChevronRight className="size-4" />
-                        )}
+                        <ChevronDown
+                          className={cn(
+                            'size-4 transition-transform duration-[260ms] ease-[cubic-bezier(0.32,0.72,0,1)]',
+                            !expanded && '-rotate-90',
+                          )}
+                        />
                       </button>
                     </div>
 
-                    {expanded && (
-                      <div className="flex flex-col gap-3 border-t border-outline-variant/40 px-3 pt-1 pb-3">
-                        <SubtaskSettingsFields
-                          type={type}
-                          value={settings ?? {}}
-                          onChange={(key, value) => setSettingValue(type, key, value)}
-                        />
+                    {/* 展开面板：grid-template-rows 0fr↔1fr 由浏览器插值，只动高度、不触发重排抖动 */}
+                    <div
+                      className="grid overflow-hidden transition-[grid-template-rows] duration-[260ms] ease-[cubic-bezier(0.32,0.72,0,1)]"
+                      style={{ gridTemplateRows: expanded ? '1fr' : '0fr' }}
+                      inert={!expanded}
+                    >
+                      <div className="min-h-0">
+                        <div className="flex flex-col gap-3 border-t border-outline-variant/40 px-3 pt-1 pb-3">
+                          <SubtaskSettingsFields
+                            type={type}
+                            value={settings ?? {}}
+                            onChange={(key, value) => setSettingValue(type, key, value)}
+                          />
 
-                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-outline-variant/40 pt-2.5">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 gap-1 px-2 text-[11.5px] text-muted-foreground"
-                            disabled={!settings && !flags}
-                            onClick={() => resetSubtask(type)}
-                          >
-                            <RotateCcw className="size-3.5" />
-                            恢复默认值
-                          </Button>
+                          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-outline-variant/40 pt-2.5">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 gap-1 px-2 text-[11.5px] text-muted-foreground"
+                              disabled={!settings && !flags}
+                              onClick={() => resetSubtask(type)}
+                            >
+                              <RotateCcw className="size-3.5" />
+                              恢复默认值
+                            </Button>
 
-                          <div className="flex items-center gap-3">
-                            <span className="flex items-center gap-1.5">
-                              <span className="text-[11.5px] text-muted-foreground">出错停止</span>
-                              <Switch
-                                checked={flags?.stopOnError ?? false}
-                                onCheckedChange={(value) =>
-                                  setSubtaskFlag(type, 'stopOnError', value)
-                                }
-                                aria-label={`${label}出错停止`}
-                              />
-                            </span>
-                            <span className="flex items-center gap-1.5">
-                              <span className="text-[11.5px] text-muted-foreground">演示模式</span>
-                              <Switch
-                                checked={flags?.demo ?? false}
-                                onCheckedChange={(value) => setSubtaskFlag(type, 'demo', value)}
-                                aria-label={`${label}演示模式`}
-                              />
-                            </span>
+                            <div className="flex items-center gap-3">
+                              <span className="flex items-center gap-1.5">
+                                <span className="text-[11.5px] text-muted-foreground">
+                                  出错停止
+                                </span>
+                                <Switch
+                                  checked={flags?.stopOnError ?? false}
+                                  onCheckedChange={(value) =>
+                                    setSubtaskFlag(type, 'stopOnError', value)
+                                  }
+                                  aria-label={`${label}出错停止`}
+                                />
+                              </span>
+                              <span className="flex items-center gap-1.5">
+                                <span className="text-[11.5px] text-muted-foreground">
+                                  演示模式
+                                </span>
+                                <Switch
+                                  checked={flags?.demo ?? false}
+                                  onCheckedChange={(value) => setSubtaskFlag(type, 'demo', value)}
+                                  aria-label={`${label}演示模式`}
+                                />
+                              </span>
+                            </div>
                           </div>
                         </div>
                       </div>
-                    )}
+                    </div>
                   </div>
                 )
               })}
