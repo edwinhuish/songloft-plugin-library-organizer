@@ -22,7 +22,7 @@ import type {
   SubtaskSettings,
   SubtaskType,
 } from '@/data/mock-data'
-import { describeSchedule, scheduleToCron, validateSchedule } from '@/lib/schedule'
+import { validateSchedule } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
 import { cn } from '@/lib/utils'
 
@@ -195,15 +195,6 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
           <div className="flex flex-col gap-1.5">
             <Label>执行周期</Label>
             <ScheduleEditor value={schedule} onChange={setSchedule} />
-            <p className="text-[11px] text-muted-foreground">
-              周期摘要：<span className="text-foreground/80">{describeSchedule(schedule)}</span>
-              {scheduleToCron(schedule) && (
-                <>
-                  {' · cron '}
-                  <span className="font-mono text-foreground/80">{scheduleToCron(schedule)}</span>
-                </>
-              )}
-            </p>
           </div>
 
           {/* 子任务：环节只做排版分隔，每个子任务一张卡片，点卡片展开该子任务的配置 */}

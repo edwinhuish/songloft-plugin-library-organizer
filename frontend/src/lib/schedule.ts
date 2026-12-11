@@ -3,6 +3,9 @@ import type { IntervalUnit, ScheduleSpec } from '@/data/mock-data'
 /** 星期标签，索引即 Date#getDay()；0 为周日 */
 export const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const
 
+/** 星期短标签，用于一行排开的紧凑选择器 */
+export const WEEKDAY_SHORT = ['日', '一', '二', '三', '四', '五', '六'] as const
+
 /** 间隔执行可选单位，max 为该单位下 N 的合法上限 */
 export const INTERVAL_UNITS: { value: IntervalUnit; label: string; max: number }[] = [
   { value: 'minute', label: '分钟', max: 59 },

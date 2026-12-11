@@ -1,7 +1,7 @@
-import { useId } from 'react'
-import { CalendarClock, CalendarDays, Repeat, Timer, Zap } from 'lucide-react'
+import { Fragment, useId } from 'react'
+import { Repeat } from 'lucide-react'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { MultiSelect } from '@/components/ui/multi-select'
 import {
   Select,
   SelectContent,
@@ -12,7 +12,7 @@ import {
 import type { IntervalUnit, ScheduleSpec } from '@/data/mock-data'
 import {
   INTERVAL_UNITS,
-  WEEKDAY_LABELS,
+  WEEKDAY_SHORT,
   computeNextRuns,
   formatRunTime,
   scheduleToCron,
@@ -20,15 +20,16 @@ import {
 } from '@/lib/schedule'
 import { cn } from '@/lib/utils'
 
-const KINDS: { kind: ScheduleSpec['kind']; label: string; icon: typeof Timer }[] = [
-  { kind: 'interval', label: '间隔执行', icon: Timer },
-  { kind: 'daily', label: '每日', icon: CalendarClock },
-  { kind: 'weekly', label: '每周', icon: CalendarDays },
-  { kind: 'monthly', label: '每月', icon: CalendarDays },
-  { kind: 'once', label: '单次', icon: Zap },
+const KINDS: { kind: ScheduleSpec['kind']; label: string }[] = [
+  { kind: 'interval', label: '间隔' },
+  { kind: 'daily', label: '每天' },
+  { kind: 'weekly', label: '每周' },
+  { kind: 'monthly', label: '每月' },
+  { kind: 'once', label: '仅一次' },
 ]
 
 const MONTH_DAYS = Array.from({ length: 31 }, (_, index) => index + 1)
+const MONTH_DAY_OPTIONS = MONTH_DAYS.map(String)
 
 /** 每类周期的默认值：切换类型时尽量沿用已有的时间点，避免用户重填 */
 function switchKind(current: ScheduleSpec, kind: ScheduleSpec['kind']): ScheduleSpec {
@@ -54,53 +55,42 @@ type ScheduleEditorProps = {
   now?: Date
 }
 
-/** 执行周期编辑器：分段切换周期类型 + 专属控件 + 实时校验与下次执行预览 */
+/**
+ * 执行周期编辑器：一行「类型 + 参数」，下方一行执行预览。
+ * 类型下拉决定右侧出现哪些参数控件，避免标签页与日期网格占据过多高度。
+ */
 export function ScheduleEditor({ value, onChange, now = new Date() }: ScheduleEditorProps) {
-  const intervalInputId = useId()
+  const baseId = useId()
   const error = validateSchedule(value, now)
   const runs = error ? [] : computeNextRuns(value, 3, now)
   const cron = scheduleToCron(value)
 
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-outline-variant/60 bg-surface-lowest p-3">
-      {/* 周期类型切换：下划线标签页，不铺底色轨道 */}
-      <div
-        role="tablist"
-        aria-label="执行周期类型"
-        className="-mt-1 flex flex-wrap gap-0.5 border-b border-outline-variant/40"
-      >
-        {KINDS.map(({ kind, label, icon: Icon }) => {
-          const active = value.kind === kind
-          return (
-            <button
-              key={kind}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => !active && onChange(switchKind(value, kind))}
-              className={cn(
-                '-mb-px flex flex-1 items-center justify-center gap-1.5 border-b-2 px-2 py-2 text-[12px] font-medium whitespace-nowrap transition-colors',
-                active
-                  ? 'border-primary text-primary'
-                  : 'border-transparent text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Icon className="size-3.5 shrink-0" strokeWidth={1.9} />
-              {label}
-            </button>
-          )
-        })}
-      </div>
+    <div className="flex flex-col gap-2 rounded-2xl border border-outline-variant/60 bg-surface-lowest p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          value={value.kind}
+          onValueChange={(kind) =>
+            kind !== value.kind && onChange(switchKind(value, kind as ScheduleSpec['kind']))
+          }
+        >
+          <SelectTrigger aria-label="执行周期类型" className="h-9 w-[86px] shrink-0 text-[12.5px]">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {KINDS.map((item) => (
+              <SelectItem key={item.kind} value={item.kind}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
-      {/* 各类型专属控件 */}
-      {value.kind === 'interval' && (
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={intervalInputId} className="text-[12px]">
-              间隔
-            </Label>
+        {value.kind === 'interval' && (
+          <>
+            <span className="text-[12px] text-muted-foreground">每</span>
             <Input
-              id={intervalInputId}
+              aria-label="间隔数量"
               type="number"
               min={1}
               max={INTERVAL_UNITS.find((unit) => unit.value === value.unit)?.max}
@@ -109,67 +99,47 @@ export function ScheduleEditor({ value, onChange, now = new Date() }: ScheduleEd
                 const next = Number(event.target.value)
                 onChange({ ...value, every: Number.isFinite(next) ? Math.trunc(next) : 0 })
               }}
-              className="h-9 w-[92px] rounded-lg text-[12.5px] tabular-nums"
+              className="h-9 w-[72px] rounded-lg text-[12.5px] tabular-nums"
             />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label className="text-[12px]">单位</Label>
             <Select
               value={value.unit}
               onValueChange={(unit) => onChange({ ...value, unit: unit as IntervalUnit, every: 1 })}
             >
-              <SelectTrigger className="h-9 w-[104px] text-[12.5px]">
+              <SelectTrigger aria-label="间隔单位" className="h-9 w-[84px] text-[12.5px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {INTERVAL_UNITS.map((unit) => (
                   <SelectItem key={unit.value} value={unit.value}>
-                    每 {unit.label}
+                    {unit.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          </div>
-          <p className="pb-2 text-[11px] text-muted-foreground">
-            {value.unit === 'minute'
-              ? '按整点分钟对齐，例如每 15 分钟在 :00、:15、:30、:45 触发'
-              : value.unit === 'hour'
-                ? '按整点对齐，例如每 6 小时在 00:00、06:00、12:00、18:00 触发'
-                : '按自然日对齐，每天 00:00 触发'}
-          </p>
-        </div>
-      )}
+          </>
+        )}
 
-      {value.kind === 'daily' && (
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${intervalInputId}-time`} className="text-[12px]">
-              每天执行时间
-            </Label>
-            <Input
-              id={`${intervalInputId}-time`}
-              type="time"
-              value={value.time}
-              onChange={(event) => onChange({ ...value, time: event.target.value })}
-              className="h-9 w-[132px] rounded-lg text-[12.5px] tabular-nums"
-            />
-          </div>
-          <p className="pb-2 text-[11px] text-muted-foreground">每天固定在该时间触发一次</p>
-        </div>
-      )}
+        {value.kind === 'daily' && (
+          <Input
+            aria-label="每天执行时间"
+            type="time"
+            value={value.time}
+            onChange={(event) => onChange({ ...value, time: event.target.value })}
+            className="h-9 w-[126px] rounded-lg text-[12.5px] tabular-nums"
+          />
+        )}
 
-      {value.kind === 'weekly' && (
-        <div className="flex flex-col gap-2.5">
-          <div className="flex flex-col gap-1.5">
-            <Label className="text-[12px]">星期（可多选）</Label>
-            <div className="flex flex-wrap gap-1.5">
-              {WEEKDAY_LABELS.map((label, day) => {
+        {value.kind === 'weekly' && (
+          <>
+            <div className="flex items-center gap-1" role="group" aria-label="星期">
+              {WEEKDAY_SHORT.map((label, day) => {
                 const active = value.weekdays.includes(day)
                 return (
                   <button
                     key={day}
                     type="button"
                     aria-pressed={active}
+                    aria-label={`周${label}`}
                     onClick={() =>
                       onChange({
                         ...value,
@@ -179,7 +149,7 @@ export function ScheduleEditor({ value, onChange, now = new Date() }: ScheduleEd
                       })
                     }
                     className={cn(
-                      'min-w-[52px] rounded-full border px-2.5 py-1 text-[12px] transition-colors',
+                      'size-7 rounded-full border text-[11.5px] transition-colors',
                       active
                         ? 'border-primary/40 bg-primary/12 text-primary'
                         : 'border-outline-variant/70 text-foreground hover:bg-accent',
@@ -190,123 +160,70 @@ export function ScheduleEditor({ value, onChange, now = new Date() }: ScheduleEd
                 )
               })}
             </div>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${intervalInputId}-week-time`} className="text-[12px]">
-              执行时间
-            </Label>
             <Input
-              id={`${intervalInputId}-week-time`}
+              aria-label="每周执行时间"
               type="time"
               value={value.time}
               onChange={(event) => onChange({ ...value, time: event.target.value })}
-              className="h-9 w-[132px] rounded-lg text-[12.5px] tabular-nums"
+              className="h-9 w-[126px] rounded-lg text-[12.5px] tabular-nums"
             />
-          </div>
-        </div>
-      )}
+          </>
+        )}
 
-      {value.kind === 'monthly' && (
-        <div className="flex flex-col gap-2.5">
-          <div className="flex flex-col gap-1.5">
-            <Label className="text-[12px]">日期（可多选，1–31 号）</Label>
-            <div className="grid grid-cols-7 gap-1">
-              {MONTH_DAYS.map((day) => {
-                const active = value.days.includes(day)
-                return (
-                  <button
-                    key={day}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() =>
-                      onChange({
-                        ...value,
-                        days: active
-                          ? value.days.filter((item) => item !== day)
-                          : [...value.days, day].sort((a, b) => a - b),
-                      })
-                    }
-                    className={cn(
-                      'h-7 rounded-lg border text-[11.5px] tabular-nums transition-colors',
-                      active
-                        ? 'border-primary/40 bg-primary/12 text-primary'
-                        : 'border-outline-variant/60 text-foreground hover:bg-accent',
-                    )}
-                  >
-                    {day}
-                  </button>
-                )
-              })}
+        {value.kind === 'monthly' && (
+          <>
+            <div className="w-[168px] shrink-0">
+              <MultiSelect
+                options={MONTH_DAY_OPTIONS}
+                value={value.days.map(String)}
+                onChange={(next) => onChange({ ...value, days: next.map(Number) })}
+                placeholder="选择日期"
+                aria-label="每月执行日期"
+                className="h-9 min-h-9"
+              />
             </div>
-            <p className="text-[11px] text-muted-foreground">
-              当月不存在的日期（如 2 月 30 日）自动跳过
-            </p>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${intervalInputId}-month-time`} className="text-[12px]">
-              执行时间
-            </Label>
             <Input
-              id={`${intervalInputId}-month-time`}
+              aria-label="每月执行时间"
               type="time"
               value={value.time}
               onChange={(event) => onChange({ ...value, time: event.target.value })}
-              className="h-9 w-[132px] rounded-lg text-[12.5px] tabular-nums"
+              className="h-9 w-[126px] rounded-lg text-[12.5px] tabular-nums"
             />
-          </div>
-        </div>
-      )}
+          </>
+        )}
 
-      {value.kind === 'once' && (
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={`${intervalInputId}-once`} className="text-[12px]">
-            执行时间（精确到秒）
-          </Label>
+        {value.kind === 'once' && (
           <Input
-            id={`${intervalInputId}-once`}
+            id={baseId}
+            aria-label="单次执行时间"
             type="datetime-local"
             step={1}
             value={value.datetime}
             onChange={(event) => onChange({ ...value, datetime: event.target.value })}
-            className="h-9 w-full max-w-[240px] rounded-lg text-[12.5px] tabular-nums"
+            className="h-9 w-[210px] rounded-lg text-[12.5px] tabular-nums"
           />
-          <p className="text-[11px] text-muted-foreground">
-            仅在该时间点触发一次，执行后任务自动暂停
-          </p>
-        </div>
-      )}
-
-      {/* 校验与预览 */}
-      <div className="border-t border-outline-variant/40 pt-2.5">
-        {error ? (
-          <p className="text-[11.5px] text-destructive" role="alert">
-            {error}
-          </p>
-        ) : (
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
-                <Repeat className="size-3.5 shrink-0" strokeWidth={1.9} />
-                接下来 3 次执行
-              </span>
-              {cron && (
-                <span className="font-mono text-[10.5px] text-muted-foreground/80">{cron}</span>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {runs.map((run, index) => (
-                <span
-                  key={`${run.getTime()}-${index}`}
-                  className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-[11.5px] tabular-nums"
-                >
-                  <span className="text-muted-foreground">{index + 1}</span>
-                  {formatRunTime(run, now)}
-                </span>
-              ))}
-            </div>
-          </div>
         )}
       </div>
+
+      {error ? (
+        <p className="text-[11.5px] text-destructive" role="alert">
+          {error}
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px]">
+          <Repeat className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.9} />
+          <span className="text-muted-foreground">接下来</span>
+          {runs.map((run, index) => (
+            <Fragment key={`${run.getTime()}-${index}`}>
+              {index > 0 && <span className="text-muted-foreground/50">·</span>}
+              <span className="text-foreground/80 tabular-nums">{formatRunTime(run, now)}</span>
+            </Fragment>
+          ))}
+          {cron && (
+            <span className="ml-auto font-mono text-[10.5px] text-muted-foreground/70">{cron}</span>
+          )}
+        </div>
+      )}
     </div>
   )
 }

@@ -322,10 +322,13 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 ### 4.13 `components/schedule-editor.tsx`（执行周期编辑器）
 
-- 顶部为 `role="tablist"` 的分段按钮切换五种周期类型，激活态用 `bg-surface-lowest` + `elevation-1`（与主题分段控件一致）。
+- 形态为**「类型下拉 + 参数控件」的单行**（不是标签页，也不是日期网格）：左端 `Select` 选类型（间隔 / 每天 / 每周 / 每月 / 仅一次），右侧按类型渲染参数，`flex-wrap` 兜底窄屏折行。
+  - 间隔 = 每 `[数量]` `[分钟/小时/天]`；每天 = `[time]`；每周 = 7 个短标签胶囊（`WEEKDAY_SHORT`）+ `[time]`；每月 = `MultiSelect`（31 天，复用搜索/全选/反选）+ `[time]`；仅一次 = `[datetime-local]`。
+  - 所有类型在卡片内**同高（约 87px）**：这是该字段权重低、此前标签页 + 31 格日期网格曾撑到 410px 的直接修正。**不要**恢复标签页或多列日期网格。
 - 切换类型时经 `switchKind()` 尽量沿用已有时间点（`time` 字段），避免用户重填；间隔类型重置为「每 1 小时」。
-- 每周用 7 个胶囊、每月用 7 列日期网格，均为原生 `<button aria-pressed>`，选中态 `border-primary/40 bg-primary/12 text-primary`。
-- 底部校验/预览区：有待办错误时只渲染 `role="alert"` 的 `text-destructive` 文案；合法时渲染「接下来 3 次执行」时间胶囊与 cron（cron 为空则不显示）。
+- 每周胶囊为原生 `<button aria-pressed>`，选中态 `border-primary/40 bg-primary/12 text-primary`。
+- 底部一行校验/预览：有错误时只渲染 `role="alert"` 的 `text-destructive` 文案；合法时渲染「接下来 3 次执行」与右对齐的 cron（cron 为空则不显示）。
+- **不要在调用方（`task-dialog.tsx`）再叠一行「周期摘要 + cron」**：预览行已含 cron，重复会让同一信息在一屏内出现两次并多占约 26px。列表页的周期摘要是 `describeSchedule` 独立渲染，与本组件无关。
 - 组件只接收 `value` / `onChange`，不持有内部状态；`now` 可注入，便于固定基准时间。
 
 ### 4.14 `components/ui/dialog.tsx`（弹窗基元）
@@ -497,9 +500,9 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 
 1. 在 `data/mock-data.ts` 的 `ScheduleSpec` 联合类型追加一个分支（带专属字段）。
 2. 在 `lib/schedule.ts` 补全 `describeSchedule`、`scheduleToCron`、`computeNextRuns`、`validateSchedule` 四处 `switch`——判别联合会强制你补全，缺一个就 tsc 报错。
-3. 在 `components/schedule-editor.tsx` 的 `KINDS` 加一项、补对应控件区块，并同步 `switchKind()` 的默认值。
+3. 在 `components/schedule-editor.tsx` 的 `KINDS` 加一项、补右侧参数控件区块，并同步 `switchKind()` 的默认值。新参数须能在同一行内与类型下拉并列放下，**不要**为它单独开一整块区域。
 4. 校验上限/枚举（如可选单位）放 `lib/schedule.ts` 的常量表，不要散落在组件里。
-5. 浏览器实测：切换、预览、非法输入三条路径各走一次。
+5. 浏览器实测：切换、预览、非法输入三条路径各走一次，并确认新类型的卡片高度与其余类型一致。
 
 **更新字体子集（新增大量生僻字/新字符时）**
 
