@@ -498,28 +498,29 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
 /** 子任务设置值的形状：type → 字段键值对 */
 export type SubtaskSettings = Partial<Record<SubtaskType, Record<string, SettingValue>>>
 
+/** 间隔执行的单位 */
+export type IntervalUnit = 'minute' | 'hour' | 'day'
+
+/** 执行周期配置：五种类型各自带专属字段，由 lib/schedule.ts 负责校验与推算 */
+export type ScheduleSpec =
+  | { kind: 'interval'; every: number; unit: IntervalUnit }
+  | { kind: 'daily'; time: string }
+  | { kind: 'weekly'; weekdays: number[]; time: string }
+  | { kind: 'monthly'; days: number[]; time: string }
+  | { kind: 'once'; datetime: string }
+
 export type ScheduleTask = {
   id: string
   name: string
   enabled: boolean
   directory: string
-  /** 人类可读的执行周期 */
-  cycle: string
-  /** cron 表达式，便于展示细节 */
-  cron: string
+  /** 执行周期配置；展示用的周期文案与 cron 由 lib/schedule.ts 派生 */
+  schedule: ScheduleSpec
   subtasks: SubtaskType[]
   /** 各子任务的设置值，键为子任务 type；未配置的字段在 UI 中回退默认值 */
   subtaskSettings?: SubtaskSettings
   lastRun: string
 }
-
-export const CYCLE_OPTIONS = [
-  { value: 'every-hour', label: '每小时整点', cron: '0 * * * *' },
-  { value: 'daily-2', label: '每天 02:00', cron: '0 2 * * *' },
-  { value: 'daily-4', label: '每天 04:00', cron: '0 4 * * *' },
-  { value: 'weekly-mon', label: '每周一 03:00', cron: '0 3 * * 1' },
-  { value: 'monthly-1', label: '每月 1 日 03:30', cron: '30 3 1 * *' },
-] as const
 
 export const initialTasks: ScheduleTask[] = [
   {
@@ -527,8 +528,7 @@ export const initialTasks: ScheduleTask[] = [
     name: '下载目录自动入库',
     enabled: true,
     directory: '/volume1/媒体库/音乐/待整理',
-    cycle: '每天 02:00',
-    cron: '0 2 * * *',
+    schedule: { kind: 'daily', time: '02:00' },
     subtasks: ['garbled', 'split-cue', 'scrape', 'organize'],
     subtaskSettings: {
       garbled: { encoding: '自动检测', renameFiles: true },
@@ -549,8 +549,7 @@ export const initialTasks: ScheduleTask[] = [
     name: '新专辑刮削与简繁统一',
     enabled: true,
     directory: '/volume1/媒体库/音乐/华语流行',
-    cycle: '每周一 03:00',
-    cron: '0 3 * * 1',
+    schedule: { kind: 'weekly', weekdays: [1, 4], time: '03:00' },
     subtasks: ['scrape', 'zh-convert', 'organize'],
     subtaskSettings: {
       'zh-convert': { target: '简体', includeTags: true },
@@ -562,8 +561,7 @@ export const initialTasks: ScheduleTask[] = [
     name: 'NAS 备份到移动硬盘',
     enabled: false,
     directory: '/volume1/媒体库/音乐',
-    cycle: '每月 1 日 03:30',
-    cron: '30 3 1 * *',
+    schedule: { kind: 'monthly', days: [1, 15], time: '03:30' },
     subtasks: ['copy'],
     lastRun: '11-01 03:30 失败',
   },
@@ -572,8 +570,7 @@ export const initialTasks: ScheduleTask[] = [
     name: '现场录音声纹补全',
     enabled: true,
     directory: '/volume1/媒体库/音乐/古典音乐/影视原声',
-    cycle: '每小时整点',
-    cron: '0 * * * *',
+    schedule: { kind: 'interval', every: 1, unit: 'hour' },
     subtasks: ['voiceprint', 'scrape'],
     lastRun: '今天 21:00 成功',
   },

@@ -33,8 +33,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
-import { CYCLE_OPTIONS, initialTasks, subtaskLabel } from '@/data/mock-data'
+import { initialTasks, subtaskLabel } from '@/data/mock-data'
 import type { ScheduleTask, SubtaskSettings, SubtaskType } from '@/data/mock-data'
+import { computeNextRuns, describeSchedule, formatRunTime, scheduleToCron } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
 import { cn } from '@/lib/utils'
 
@@ -48,7 +49,12 @@ function loadTasks(): ScheduleTask[] {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (!raw) return initialTasks
     const parsed = JSON.parse(raw) as ScheduleTask[]
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : initialTasks
+    if (!Array.isArray(parsed) || parsed.length === 0) return initialTasks
+    // 旧版本只存了 cycle/cron 字符串，缺少 schedule 时回落到默认每日 02:00
+    return parsed.map((task) => ({
+      ...task,
+      schedule: task.schedule ?? { kind: 'daily', time: '02:00' },
+    }))
   } catch {
     return initialTasks
   }
@@ -68,6 +74,16 @@ export function ScheduledTasksPage() {
   }, [tasks])
 
   const enabledCount = useMemo(() => tasks.filter((task) => task.enabled).length, [tasks])
+
+  /** 所有已启用任务里最近的一次触发，用于概览 chip */
+  const nextRun = useMemo(() => {
+    const now = new Date()
+    const candidates = tasks
+      .filter((task) => task.enabled)
+      .flatMap((task) => computeNextRuns(task.schedule, 1, now))
+      .sort((a, b) => a.getTime() - b.getTime())
+    return candidates[0] ?? null
+  }, [tasks])
 
   const openCreate = () => {
     setEditing(null)
@@ -118,7 +134,7 @@ export function ScheduledTasksPage() {
       }
       setTasks((prev) => [created, ...prev])
       toast.success('任务已创建', {
-        description: `${value.name} · ${value.cycle}`,
+        description: `${value.name} · ${describeSchedule(value.schedule)}`,
       })
     }
     setDialogOpen(false)
@@ -127,7 +143,9 @@ export function ScheduledTasksPage() {
   const toggleTask = (task: ScheduleTask, enabled: boolean) => {
     setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, enabled } : item)))
     toast(enabled ? `已启用「${task.name}」` : `已暂停「${task.name}」`, {
-      description: enabled ? `将按「${task.cycle}」自动执行` : '暂停后不会再触发，配置保留',
+      description: enabled
+        ? `将按「${describeSchedule(task.schedule)}」自动执行`
+        : '暂停后不会再触发，配置保留',
     })
   }
 
@@ -163,7 +181,10 @@ export function ScheduledTasksPage() {
             label={`${enabledCount} 个已启用`}
             tone={enabledCount > 0 ? 'active' : 'muted'}
           />
-          <SummaryChip icon={Clock3} label="下一次触发 · 今天 02:00" />
+          <SummaryChip
+            icon={Clock3}
+            label={nextRun ? `下一次触发 · ${formatRunTime(nextRun)}` : '暂无即将触发的任务'}
+          />
         </div>
 
         {/* 任务表 */}
@@ -257,10 +278,10 @@ export function ScheduledTasksPage() {
                   <span className="text-[11px] text-muted-foreground lg:hidden">周期</span>
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 text-[11.5px]">
                     <Clock3 className="size-3" strokeWidth={2} />
-                    <span className="truncate">{task.cycle}</span>
+                    <span className="truncate">{describeSchedule(task.schedule)}</span>
                   </span>
                   <span className="font-mono text-[10.5px] text-muted-foreground/80">
-                    {task.cron}
+                    {scheduleToCron(task.schedule) || '自定义周期'}
                   </span>
                 </div>
 
@@ -337,8 +358,7 @@ export function ScheduledTasksPage() {
         </div>
 
         <p className="px-1 text-[11px] text-muted-foreground">
-          共 {CYCLE_OPTIONS.length} 种周期模板可选 ·
-          任务变更仅保存在当前浏览器（演示用），接入后端后由服务端调度
+          共 5 种周期类型可选 · 任务变更仅保存在当前浏览器（演示用），接入后端后由服务端调度
         </p>
       </div>
 

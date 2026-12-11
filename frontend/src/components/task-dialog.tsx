@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, FolderOpen, Plus, Settings2, Trash2 } from 'lucide-react'
+import { ScheduleEditor } from '@/components/schedule-editor'
 import { SubtaskSettingsDialog } from '@/components/subtask-settings-dialog'
 import { Button } from '@/components/ui/button'
 import {
@@ -13,15 +14,9 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { CYCLE_OPTIONS, SUBTASK_CATALOG, subtaskLabel } from '@/data/mock-data'
-import type { ScheduleTask, SubtaskSettings, SubtaskType } from '@/data/mock-data'
+import { SUBTASK_CATALOG, subtaskLabel } from '@/data/mock-data'
+import type { ScheduleSpec, ScheduleTask, SubtaskSettings, SubtaskType } from '@/data/mock-data'
+import { describeSchedule, scheduleToCron, validateSchedule } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
 import { cn } from '@/lib/utils'
 
@@ -32,11 +27,14 @@ type TaskDialogProps = {
   onSubmit: (value: Omit<ScheduleTask, 'id' | 'lastRun'>) => void
 }
 
+/** 新建任务时的默认周期 */
+const DEFAULT_SCHEDULE: ScheduleSpec = { kind: 'daily', time: '02:00' }
+
 /** 表单草稿，由弹窗打开状态派生；渲染期调整避免 effect 级联渲染 */
 type Draft = {
   name: string
   directory: string
-  cycle: string
+  schedule: ScheduleSpec
   subtasks: SubtaskType[]
   subtaskSettings: SubtaskSettings
   error: string | null
@@ -47,16 +45,15 @@ function draftFor(task: ScheduleTask | null, open: boolean): Draft {
     return {
       name: '',
       directory: '',
-      cycle: CYCLE_OPTIONS[1].value,
+      schedule: DEFAULT_SCHEDULE,
       subtasks: [],
       subtaskSettings: {},
       error: null,
     }
-  const matched = CYCLE_OPTIONS.find((option) => option.label === task?.cycle)
   return {
     name: task?.name ?? '',
     directory: task?.directory ?? '/volume1/媒体库/音乐/待整理',
-    cycle: matched?.value ?? CYCLE_OPTIONS[1].value,
+    schedule: task?.schedule ?? DEFAULT_SCHEDULE,
     subtasks: task?.subtasks ?? [],
     subtaskSettings: task?.subtaskSettings ?? {},
     error: null,
@@ -79,13 +76,12 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
     setSettingsFocus(null)
   }
 
-  const { name, directory, cycle, subtasks, subtaskSettings, error } = draft
+  const { name, directory, schedule, subtasks, subtaskSettings, error } = draft
   const setName = (value: string) => setDraft((prev) => ({ ...prev, name: value }))
   const setDirectory = (value: string) => setDraft((prev) => ({ ...prev, directory: value }))
-  const setCycle = (value: string) => setDraft((prev) => ({ ...prev, cycle: value }))
+  const setSchedule = (value: ScheduleSpec) =>
+    setDraft((prev) => ({ ...prev, schedule: value, error: null }))
   const setError = (value: string | null) => setDraft((prev) => ({ ...prev, error: value }))
-
-  const cycleOption = CYCLE_OPTIONS.find((option) => option.value === cycle) ?? CYCLE_OPTIONS[1]
 
   const addSubtask = (type: SubtaskType) => {
     setDraft((prev) => ({
@@ -119,8 +115,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
     name: name.trim() || '未命名任务',
     enabled: true,
     directory,
-    cycle: cycleOption.label,
-    cron: cycleOption.cron,
+    schedule,
     subtasks,
     subtaskSettings,
     lastRun: '尚未执行',
@@ -145,6 +140,11 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
       setError('请填写执行目录')
       return
     }
+    const scheduleError = validateSchedule(schedule)
+    if (scheduleError) {
+      setError(`执行周期：${scheduleError}`)
+      return
+    }
     if (subtasks.length === 0) {
       setError('至少添加一个子任务')
       return
@@ -152,8 +152,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
     onSubmit({
       name: name.trim(),
       directory: directory.trim(),
-      cycle: cycleOption.label,
-      cron: cycleOption.cron,
+      schedule,
       enabled: task?.enabled ?? true,
       subtasks,
       subtaskSettings,
@@ -196,21 +195,15 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
 
             <div className="flex flex-col gap-1.5">
               <Label>执行周期</Label>
-              <Select value={cycle} onValueChange={setCycle}>
-                <SelectTrigger>
-                  <SelectValue placeholder="选择执行周期" />
-                </SelectTrigger>
-                <SelectContent>
-                  {CYCLE_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <ScheduleEditor value={schedule} onChange={setSchedule} />
               <p className="text-[11px] text-muted-foreground">
-                cron 表达式：
-                <span className="font-mono text-foreground/80">{cycleOption.cron}</span>
+                周期摘要：<span className="text-foreground/80">{describeSchedule(schedule)}</span>
+                {scheduleToCron(schedule) && (
+                  <>
+                    {' · cron '}
+                    <span className="font-mono text-foreground/80">{scheduleToCron(schedule)}</span>
+                  </>
+                )}
               </p>
             </div>
 
