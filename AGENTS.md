@@ -209,12 +209,15 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 5. `disabledReason: Record<ActionKey, string | null>` 是按钮可用性的唯一来源；`null` = 可用，字符串 = 禁用原因（同时作为 tooltip / 菜单副标题）。新增操作须同步补 `ActionKey`、`ACTIONS`、`disabledReason` 三处。
 6. `parseSizeToMb` 为共享尺寸换算工具，改尺寸格式时一并更新。
 
-### 4.5 `pages/scheduled-tasks.tsx`（定时任务）
+### 4.5 `pages/scheduled-tasks.tsx`（刮削任务）
 
-- 任务状态持久化到 `localStorage['media-library-tasks']`，`loadTasks()` 解析失败或空数组时回退 `initialTasks`；旧数据缺 `schedule` 时补默认「每天 02:00」。
+- 任务状态持久化到 `localStorage['media-library-tasks']`，`loadTasks()` 解析失败或空数组时回退 `initialTasks`；旧数据缺 `schedule` 时补默认「每天 02:00」，并用 `sortSubtasks()` 把子任务归一到流水线顺序。
 - 删除操作为二次确认 `Dialog`，编辑/新建共用 `TaskDialog`。
 - **TaskDialog 为整页滚动**：`<DialogContent pageScroll>`（见 §4.14）。卡片自身不设 `max-h` / `overflow-y`，内容超出视口时由 `DialogContent` 整层滚动，头部标题与底部按钮随内容一起移动。**不要**再给 `DialogContent` 加 `max-h-[90dvh] overflow-y-auto`。
 - 周期配置为结构化对象 `ScheduleTask.schedule`（`ScheduleSpec`），**不再存文案字符串**；列表展示的周期摘要与 cron 均由 `lib/schedule.ts` 派生。子任务来自 `SUBTASK_CATALOG`，图标映射在 `lib/subtask-icons.ts`（`SUBTASK_ICONS`）。
+- **子任务不允许自定义排序**：`SubtaskMeta.stage` 声明它属于哪个环节，`SUBTASK_STAGES` 固定 `预处理 → 刮削 → 文件整理` 三段，`SUBTASK_CATALOG` 的数组顺序**就是**执行顺序。TaskDialog 里按环节分组渲染，只提供勾选/取消与齿轮设置，没有上移下移、没有序号。新增子任务时把它插到 `SUBTASK_CATALOG` 中对应环节的正确位置，**不要**恢复排序 UI（理由见下述依赖链）。
+  - 依赖链：文件整理消费最终元数据，必须最后；刮削依赖干净文件名，必须在乱码修复/简繁转换之后；CUE 切割要在单曲刮削之前。放开排序只会让用户排出跑不通的顺序。
+  - 落盘一律走 `sortSubtasks()`（保存前与 `loadTasks` 各一次），保证 UI、localStorage、初始数据三处顺序一致。
 - **子任务设置**：共用 `SubtaskSettingsDialog`（左列子任务索引 + 右侧设置面板）。列表页入口两处——行内「更多操作 → 子任务设置」菜单项、子任务 chip 点击（直达对应子任务）；任务名旁 `SettingsBadge` 只是**纯展示**的自定义计数徽标，不可点击。设置值存于 `task.subtaskSettings`，随任务一起持久化；`SUBTASK_SETTINGS[type]` 为字段 schema（`select` / `text` / `directory` / `number` / `switch` / `multiselect`），新增设置项只改 schema，不改对话框。`directory` 类的字段（如 `copy.targetDir`）渲染为 `DirectoryInput`（§4.15），整行占满宽度。
 - **新建/编辑即配置**：`TaskDialog` 的草稿包含 `subtaskSettings`，子任务行内有齿轮按钮可直接打开 `SubtaskSettingsDialog`，改的是草稿而非已保存任务（传入的是由草稿拼出的 `draftTask` 快照），随「创建任务」/「保存修改」一并提交。移除子任务时同步删除其设置；因此新建任务无需先保存再回列表配置。
 - 页面容器 `max-w-[1280px]` 居中。
@@ -223,11 +226,11 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 全部 mock 的唯一来源，导出：
 
-- 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskMeta`、`SettingValue`、`SettingField`、`SubtaskSettings`、`IntervalUnit`、`ScheduleSpec`、`ScheduleTask`
-- 数据：`LIBRARY_ROOT`、`folderTree`、`tracks`、`SUBTASK_CATALOG`、`SUBTASK_SETTINGS`、`initialTasks`
-- 工具：`subtaskLabel(type)`
+- 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskStage`、`SubtaskStageMeta`、`SubtaskMeta`、`SettingValue`、`SettingField`、`SubtaskSettings`、`IntervalUnit`、`ScheduleSpec`、`ScheduleTask`
+- 数据：`LIBRARY_ROOT`、`folderTree`、`tracks`、`SUBTASK_STAGES`、`SUBTASK_CATALOG`、`SUBTASK_SETTINGS`、`initialTasks`
+- 工具：`subtaskLabel(type)`、`sortSubtasks(types)`
 
-`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。`ScheduleTask.subtaskSettings` 按子任务 type 分组存字段值，键必须与 `SUBTASK_SETTINGS` 的 `key` 一致；值类型统一为 `SettingValue = string | number | boolean | string[]`（`multiselect` 用 `string[]`）。`ScheduleSpec` 是判别联合（`kind` 为 `interval` / `daily` / `weekly` / `monthly` / `once`），只存结构化参数，不存文案。
+`SUBTASK_CATALOG` 的数组顺序即流水线执行顺序，每项带 `stage` 归属；`sortSubtasks()` 是唯一的重排入口。`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。`ScheduleTask.subtaskSettings` 按子任务 type 分组存字段值，键必须与 `SUBTASK_SETTINGS` 的 `key` 一致；值类型统一为 `SettingValue = string | number | boolean | string[]`（`multiselect` 用 `string[]`）。`ScheduleSpec` 是判别联合（`kind` 为 `interval` / `daily` / `weekly` / `monthly` / `once`），只存结构化参数，不存文案。
 
 ### 4.7 `lib/library.ts`
 
@@ -280,7 +283,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 ### 4.12 `lib/schedule.ts`（执行周期纯函数）
 
-定时任务周期的唯一计算来源，全部为纯函数，**不要**在组件里重写时间推算：
+刮削任务周期的唯一计算来源，全部为纯函数，**不要**在组件里重写时间推算：
 
 | 函数 | 作用 |
 | --- | --- |
@@ -451,6 +454,12 @@ cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
 4. 补 `initialTasks` 中示例任务的对应值，保持与 schema 一致。
 5. `npm run verify`，再在浏览器打开该子任务设置面板确认渲染。
 
+**新增子任务类型**
+
+1. `SubtaskType` 追加类型 → `SUBTASK_CATALOG` 插入一项并**放到所属环节的正确位置**（数组顺序即执行顺序）→ `SUBTASK_SETTINGS` 加同名分组 → `SUBTASK_ICONS` 加图标（见 §4.5 的依赖链说明）。
+2. `Record<SubtaskType, ...>` 是穷尽映射，漏一处 tsc 直接报错，别用 `as` 绕过。
+3. 不要在 `TaskDialog` 里加任何排序、拖拽或手工序号 UI；分组渲染由 `SUBTASK_STAGES` 驱动，自动包含新子任务。
+
 **新增执行周期类型**
 
 1. 在 `data/mock-data.ts` 的 `ScheduleSpec` 联合类型追加一个分支（带专属字段）。
@@ -528,7 +537,8 @@ Conventional Commits，**描述用中文**：
 | 构建后 `static/` 为空或路径 404 | `vite.config.ts` 的 `base` 必须为 `'./'`（插件以相对路径加载） | 保持 `base: './'`，勿改为 `'/'` |
 | 插件加载失败 / 清单校验不通过 | `plugin.json` 哈希或 `entryPath` 与实际产物不符 | 跑 `npm run validate`；哈希由 `songloft-plugin build` 生成，勿手填 |
 | 前端请求接口 404 | 前端目前**未接**后端，仅有 mock | 期望行为；如需接入，先确认 `src/main.ts` 已实现对应路由并同步改 mock 层 |
-| 定时任务刷新后丢失/异常 | `localStorage['media-library-tasks']` 内容非法 | `loadTasks()` 会回退 `initialTasks`；排查时清空该 key 即可复位 |
+| 刮削任务刷新后丢失/异常 | `localStorage['media-library-tasks']` 内容非法 | `loadTasks()` 会回退 `initialTasks`；排查时清空该 key 即可复位 |
+| 子任务顺序与保存前不一致 | 用户手改过 localStorage，或旧版本自定义过排序 | `loadTasks()` 用 `sortSubtasks()` 归一化，属预期行为；不要在 UI 里恢复排序能力 |
 | 旧任务周期显示为「每天 02:00」 | 旧版本只存 `cycle` / `cron` 字符串，无 `schedule` 字段 | `loadTasks()` 已补默认值；需要保留原周期时重建该任务 |
 | 周期预览时间与预期差一天 | 间隔类按 cron 步进对齐（分钟取模、小时整点、天按 UTC 天序号），不是「从创建时刻起算」 | 属预期语义；如需「从创建时刻起算」需另加字段，不要改 `computeNextRuns` 的既有对齐 |
 | 深色模式下局部颜色不跟随 | 使用了硬编码颜色而非令牌 | 替换为 `bg-surface-*` / `text-muted-foreground` / `border-outline-variant` 等 |
