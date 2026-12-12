@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CalendarClock, Download, ScrollText, Search, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { LEVEL_META, LEVEL_ORDER } from '@/components/log-meta'
@@ -14,6 +14,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { activityLogs, initialTasks, subtaskLabel, taskRunLogs } from '@/data/mock-data'
 import type { ActivityLogEntry, RunLogLevel, SubtaskType } from '@/data/mock-data'
+import { apiMode, clearActivityLogsApi, fetchActivityLogs } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 /** 日志页的两个分区 */
@@ -43,6 +44,8 @@ export function ActivityLogPage() {
   const [levels, setLevels] = useState<RunLogLevel[]>([])
   const [cleared, setCleared] = useState(false)
   const [pendingClear, setPendingClear] = useState<LogSection | null>(null)
+  /** 宿主模式下从后端拉取的操作日志；mock 模式为 null 直接用 mock 数据 */
+  const [remoteLogs, setRemoteLogs] = useState<ActivityLogEntry[] | null>(null)
 
   // 换分区时清空筛选，避免上一分区的条件悄悄作用在新列表上（渲染期状态调整）
   const [renderedSection, setRenderedSection] = useState<LogSection>(section)
@@ -51,6 +54,22 @@ export function ActivityLogPage() {
     setQuery('')
     setLevels([])
   }
+
+  // 宿主模式：挂载时拉取后端操作日志（await 之后的 setState，不在 effect 同步体内）
+  useEffect(() => {
+    if (apiMode === 'mock') return
+    let cancelled = false
+    fetchActivityLogs()
+      .then((data) => {
+        if (!cancelled) setRemoteLogs(data.logs)
+      })
+      .catch(() => {
+        if (!cancelled) toast.error('无法连接插件后端，显示本地演示数据')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   /** 定时任务日志：把所有任务的运行批次摊平成行，按任务再按时间排列 */
   const scheduleRows = useMemo(() => {
@@ -75,9 +94,11 @@ export function ActivityLogPage() {
   const rows = useMemo<LogRow[]>(() => {
     if (cleared) return []
     const source: LogRow[] =
-      section === 'operation' ? activityLogs.map((entry) => toRow(entry)) : scheduleRows
+      section === 'operation'
+        ? (remoteLogs ?? activityLogs).map((entry) => toRow(entry))
+        : scheduleRows
     return source
-  }, [section, scheduleRows, cleared])
+  }, [section, scheduleRows, cleared, remoteLogs])
 
   const keyword = query.trim().toLowerCase()
   const visible = rows.filter((row) => {
@@ -123,6 +144,9 @@ export function ActivityLogPage() {
     setCleared(true)
     setPendingClear(null)
     resetFilters()
+    if (pendingClear === 'operation' && apiMode !== 'mock') {
+      void clearActivityLogsApi()
+    }
     toast.success('日志已清空', { description: SECTION_META[pendingClear].label })
   }
 

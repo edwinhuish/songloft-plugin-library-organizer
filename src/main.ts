@@ -1,47 +1,61 @@
-import { jsonResponse, createRouter } from '@songloft/plugin-sdk'
+/* ============================================================
+   插件后端入口：生命周期 + 请求分发
+   ============================================================ */
+
 import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
+import { createRouteHandler, registerRoutes } from './routes'
 
-// Router 支持 async handler。所有 songloft.* / fetch 调用必须 await。
+/** 探测宿主机 ffmpeg 版本（command.exec 5s 超时） */
+async function probeFfmpegVersion(): Promise<string> {
+  try {
+    const r = await songloft.command.exec('ffmpeg', ['-version'], { timeout: 5000 })
+    if (r.exitCode === 0) {
+      const m = r.stdout.match(/ffmpeg version (\S+)/)
+      return m ? m[1] : 'unknown'
+    }
+    return '未检测到'
+  } catch {
+    return '未检测到'
+  }
+}
 
-const router = createRouter()
+/** 探测宿主服务版本（health 端点） */
+async function probeServerVersion(): Promise<string> {
+  try {
+    const token = await songloft.plugin.getToken()
+    const host = await songloft.plugin.getHostUrl()
+    const res = await fetch(`${host}/api/v1/health?access_token=${token}`, {
+      headers: { 'X-Fetch-Timeout-Ms': '5000' },
+    })
+    if (res.ok) {
+      const data = (await res.json()) as { version?: string }
+      return data.version ?? 'unknown'
+    }
+    return 'unknown'
+  } catch {
+    return 'unknown'
+  }
+}
 
-// === 前端 API 示例 ===
-// static/js/common.js 封装了 apiGet / apiPost 等请求函数，
-// 前端通过这些接口与后端交互。
-
-router.get('/api/hello', () => {
-  return jsonResponse({ message: 'Hello from songloft-plugin-library-organizer!' })
+registerRoutes({
+  probeFfmpegVersion,
+  probeServerVersion,
 })
 
-router.get('/api/config', async () => {
-  const config = await songloft.storage.get('config')
-  return jsonResponse(config || {})
-})
-
-router.post('/api/config', async (req) => {
-  const body = req.body ? JSON.parse(String(req.body)) : {}
-  await songloft.storage.set('config', body)
-  return jsonResponse({ success: true })
-})
-
-router.get('/api/songs', async () => {
-  const songs = await songloft.songs.list({ limit: 10 })
-  return jsonResponse({ count: songs.length, songs })
-})
+const handleRequest = createRouteHandler()
 
 async function onInit(): Promise<void> {
-  songloft.log.info('songloft-plugin-library-organizer initialized')
+  songloft.log.info('library-organizer initialized (P0)')
 }
 
 async function onDeinit(): Promise<void> {
-  songloft.log.info('songloft-plugin-library-organizer deinitialized')
+  songloft.log.info('library-organizer deinitialized')
 }
 
 async function onHTTPRequest(req: HTTPRequest): Promise<HTTPResponse> {
-  return await router.handle(req)
+  return await handleRequest(req)
 }
 
-// 暴露为全局（QuickJS 需要显式声明）
 globalThis.onInit = onInit
 globalThis.onDeinit = onDeinit
 globalThis.onHTTPRequest = onHTTPRequest

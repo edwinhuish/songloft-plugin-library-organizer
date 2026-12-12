@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ComponentType } from 'react'
 import {
   Clapperboard,
@@ -26,37 +26,73 @@ import {
   folderTree,
   tracks,
 } from '@/data/mock-data'
-import type { SettingValue, SubtaskSettings } from '@/data/mock-data'
+import type { ScrapeSource, SettingValue, SubtaskSettings } from '@/data/mock-data'
+import { apiMode, fetchBootstrap, saveSettingsApi, saveSourcesApi } from '@/lib/api'
+import type { BootstrapResponse } from '@/lib/api'
 import { countTracks, flattenFolders } from '@/lib/library'
 import { cn } from '@/lib/utils'
 
 const VOICEPRINT_FIELDS = SUBTASK_SETTINGS.voiceprint
 const STORAGE_KEY = 'media-library-settings'
 
-type GeneralSettings = {
-  demoByDefault?: boolean
-  logRetention?: number
-  scrapeTimeout?: number
-}
+type GeneralSettings = BootstrapResponse['settings']
 
 function loadGeneral(): GeneralSettings {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
-    return raw ? (JSON.parse(raw) as GeneralSettings) : {}
+    if (!raw) return { ...GENERAL_FALLBACK }
+    return { ...GENERAL_FALLBACK, ...(JSON.parse(raw) as Partial<GeneralSettings>) }
   } catch {
-    return {}
+    return { ...GENERAL_FALLBACK }
   }
 }
 
+/** localStorage 里的旧值可能缺新字段，合并时用 mock 默认值兜底 */
+const GENERAL_FALLBACK: GeneralSettings = {
+  writeBackToLibrary: true,
+  registerLyricsProvider: true,
+  registerCoversProvider: true,
+  demoByDefault: false,
+  logRetention: 2000,
+  scrapeTimeout: 15,
+}
+
 export function SettingsPage() {
-  const [sources, setSources] = useState(SCRAPE_SOURCES)
+  const [sources, setSources] = useState<ScrapeSource[]>(SCRAPE_SOURCES)
   const [voiceprint, setVoiceprint] = useState<SubtaskSettings['voiceprint']>({})
   const [general, setGeneral] = useState<GeneralSettings>(loadGeneral)
+  /** 宿主模式下 bootstrap 返回的真实数据（版本号/曲库统计）；mock 模式为 null 走本地汇总 */
+  const [remote, setRemote] = useState<BootstrapResponse | null>(null)
 
-  const stats = useMemo(() => buildStats(), [])
+  // 宿主模式下拉取 bootstrap（版本号、曲库统计、已存设置）；mock 模式不发请求
+  // set-state-in-effect 例外说明：这里只在挂载时发起一次异步请求，同步 setState
+  // 位于 await 之后而非 effect 同步体，符合规则
+  useEffect(() => {
+    if (apiMode === 'mock') return
+    let cancelled = false
+    fetchBootstrap()
+      .then((data) => {
+        if (cancelled) return
+        setRemote(data)
+        setSources(data.sources)
+        setGeneral(data.settings)
+      })
+      .catch(() => {
+        if (!cancelled) toast.error('无法连接插件后端，显示本地演示数据')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const stats = useMemo(() => buildStats(remote?.stats ?? null), [remote])
 
   const toggleSource = (id: string, enabled: boolean) => {
-    setSources((prev) => prev.map((item) => (item.id === id ? { ...item, enabled } : item)))
+    setSources((prev) => {
+      const next = prev.map((item) => (item.id === id ? { ...item, enabled } : item))
+      void saveSourcesApi(next)
+      return next
+    })
     const source = sources.find((item) => item.id === id)
     toast(enabled ? `已启用「${source?.name}」` : `已停用「${source?.name}」`, {
       description: enabled ? '「联网检索」会按这里的顺序依次查询' : '该数据源不再参与检索',
@@ -69,8 +105,9 @@ export function SettingsPage() {
 
   const updateGeneral = (key: string, value: SettingValue) => {
     setGeneral((prev) => {
-      const next = { ...prev, [key]: value }
+      const next: GeneralSettings = { ...prev, [key]: value }
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+      void saveSettingsApi(next)
       return next
     })
   }
@@ -84,7 +121,8 @@ export function SettingsPage() {
         <div>
           <h1 className="text-[22px] leading-7 font-medium tracking-tight">设置</h1>
           <p className="mt-1 text-[12.5px] text-muted-foreground">
-            网络检索源、声纹识别与曲库整体状况；改动即时生效并保存在当前浏览器
+            网络检索源、声纹识别与曲库整体状况；改动即时生效
+            {apiMode === 'mock' ? '并保存在当前浏览器' : '并同步到插件后端'}
           </p>
         </div>
 
@@ -107,7 +145,7 @@ export function SettingsPage() {
               <p className="text-[12px] text-muted-foreground">
                 根目录
                 <span className="ml-2 font-mono text-[11.5px] text-foreground/85">
-                  {folderTree.path}
+                  {stats.musicPath ?? folderTree.path}
                 </span>
               </p>
               <p className="text-[12px] text-muted-foreground">
@@ -200,21 +238,21 @@ export function SettingsPage() {
             <VersionRow
               icon={Disc3}
               label="插件版本"
-              value={PLUGIN_VERSION}
+              value={remote?.pluginVersion ?? PLUGIN_VERSION}
               hint="曲库整理 · library-organizer"
               last={false}
             />
             <VersionRow
               icon={Server}
               label="服务端版本"
-              value={SERVER_VERSION}
+              value={remote?.serverVersion ?? SERVER_VERSION}
               hint="Songloft 宿主服务（插件要求 ≥ 1.3.0）"
               last={false}
             />
             <VersionRow
               icon={Clapperboard}
               label="FFmpeg 版本"
-              value={FFMPEG_VERSION}
+              value={remote?.ffmpegVersion ?? FFMPEG_VERSION}
               hint="宿主机音视频工具，用于格式转换与 CUE 切割（songloft.command 检测）"
               last
             />
@@ -226,7 +264,9 @@ export function SettingsPage() {
                   variant="outline"
                   size="sm"
                   onClick={() =>
-                    toast.success('已是最新版本', { description: `插件 ${PLUGIN_VERSION}` })
+                    toast.success('已是最新版本', {
+                      description: `插件 ${remote?.pluginVersion ?? PLUGIN_VERSION}`,
+                    })
                   }
                 >
                   检查插件更新
@@ -240,7 +280,9 @@ export function SettingsPage() {
                   variant="ghost"
                   size="sm"
                   onClick={() =>
-                    toast.info('服务连接正常', { description: `Songloft ${SERVER_VERSION}` })
+                    toast.info('服务连接正常', {
+                      description: `Songloft ${remote?.serverVersion ?? SERVER_VERSION}`,
+                    })
                   }
                 >
                   检查服务状态
@@ -255,7 +297,7 @@ export function SettingsPage() {
                   size="sm"
                   onClick={() =>
                     toast.success('FFmpeg 可用', {
-                      description: `songloft.command.exists('ffmpeg') → ${FFMPEG_VERSION}`,
+                      description: `songloft.command.exec('ffmpeg -version') → ${remote?.ffmpegVersion ?? FFMPEG_VERSION}`,
                     })
                   }
                 >
@@ -288,16 +330,35 @@ const SOURCE_HINTS: Record<string, string> = {
   musicbrainz: '开源音乐百科，适合古典与小众发行版',
 }
 
-/** 曲库统计：由 mock 数据即时汇总，保证与曲库工作台一致 */
-function buildStats() {
+/** 曲库统计：宿主模式用后端聚合结果，mock 模式由 mock 数据即时汇总 */
+function buildStats(remoteStats: BootstrapResponse['stats'] | null) {
   const folders = flattenFolders(folderTree).filter((folder) => folder.id !== 'root')
+  const inboxCount = countTracks(
+    folderTree.children?.find((item) => item.id === 'inbox') ?? folderTree,
+  )
+
+  if (remoteStats) {
+    const totalGb = remoteStats.totalSizeBytes / 1024 / 1024 / 1024
+    return {
+      trackCount: remoteStats.trackCount,
+      albumCount: remoteStats.albumCount,
+      artistCount: remoteStats.artistCount,
+      folderCount: remoteStats.folderCount,
+      inboxCount: remoteStats.orphanCount,
+      garbledCount: remoteStats.garbledCount,
+      formatBreakdown: Object.entries(remoteStats.formatCounts).sort((a, b) => b[1] - a[1]),
+      totalSize:
+        remoteStats.totalSizeBytes > 0
+          ? `${totalGb >= 1 ? totalGb.toFixed(2) : (totalGb * 1024).toFixed(0)}${totalGb >= 1 ? ' GB' : ' MB'}`
+          : '--',
+      musicPath: remoteStats.musicPath,
+    }
+  }
+
   const trackCount = tracks.length
   const albumCount = new Set(tracks.map((track) => `${track.artist} - ${track.album}`)).size
   const artistCount = new Set(tracks.map((track) => track.artist)).size
   const folderCount = folders.length
-  const inboxCount = countTracks(
-    folderTree.children?.find((item) => item.id === 'inbox') ?? folderTree,
-  )
   const garbledCount = tracks.filter((track) => track.garbled).length
 
   const sizes: Record<string, number> = {}
@@ -325,6 +386,7 @@ function buildStats() {
     garbledCount,
     formatBreakdown,
     totalSize,
+    musicPath: null as string | null,
   }
 }
 

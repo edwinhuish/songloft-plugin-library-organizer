@@ -1,0 +1,108 @@
+/* ============================================================
+   配置持久化封装：songloft.storage 之上的 schema 化读写
+   ============================================================ */
+
+import { DEFAULT_GENERAL_SETTINGS } from './types'
+import type { GeneralSettings, ScheduleTask, ScrapeSource } from './types'
+
+/** storage 键名常量（集中管理，避免散落字符串） */
+export const STORAGE_KEYS = {
+  general: 'settings/general',
+  sources: 'settings/sources',
+  tasks: 'tasks/definitions',
+  runHistory: 'tasks/run-history',
+} as const
+
+async function readJson<T>(key: string, fallback: T): Promise<T> {
+  try {
+    const value = (await songloft.storage.get(key)) as T | null
+    return value === null || value === undefined ? fallback : value
+  } catch {
+    return fallback
+  }
+}
+
+async function writeJson(key: string, value: unknown): Promise<void> {
+  await songloft.storage.set(key, value)
+}
+
+/** 读通用设置；缺失字段回退默认值（版本升级友好） */
+export async function getGeneralSettings(): Promise<GeneralSettings> {
+  const stored = await readJson<Partial<GeneralSettings>>(STORAGE_KEYS.general, {})
+  return { ...DEFAULT_GENERAL_SETTINGS, ...stored }
+}
+
+export async function setGeneralSettings(value: GeneralSettings): Promise<void> {
+  await writeJson(STORAGE_KEYS.general, value)
+}
+
+/** 默认检索源清单（id 顺序即「联网检索」的查询顺序） */
+export const DEFAULT_SOURCES: ScrapeSource[] = [
+  { id: 'netease', name: '网易云音乐', enabled: true },
+  { id: 'qq', name: 'QQ音乐', enabled: true },
+  { id: 'kugou', name: '酷狗音乐', enabled: false },
+  { id: 'kuwo', name: '酷我音乐', enabled: false },
+  { id: 'migu', name: '咪咕音乐', enabled: false },
+  { id: 'itunes', name: 'iTunes', enabled: false },
+  { id: 'spotify', name: 'Spotify', enabled: false },
+  { id: 'musicbrainz', name: 'MusicBrainz', enabled: false },
+]
+
+export async function getSources(): Promise<ScrapeSource[]> {
+  const stored = await readJson<ScrapeSource[] | null>(STORAGE_KEYS.sources, null)
+  if (!stored || !Array.isArray(stored)) return DEFAULT_SOURCES
+  // 新增的默认源自动补到末尾；被移除的源丢弃
+  const byId = new Map(stored.map((s) => [s.id, s]))
+  return DEFAULT_SOURCES.map((d) => byId.get(d.id) ?? { ...d })
+}
+
+export async function setSources(value: ScrapeSource[]): Promise<void> {
+  await writeJson(STORAGE_KEYS.sources, value)
+}
+
+export async function getTasks(): Promise<ScheduleTask[]> {
+  return readJson<ScheduleTask[]>(STORAGE_KEYS.tasks, [])
+}
+
+export async function setTasks(value: ScheduleTask[]): Promise<void> {
+  await writeJson(STORAGE_KEYS.tasks, value)
+}
+
+/** 任务运行历史：按任务 id 分键存，单键过大风险低 */
+export type RunHistory = Record<string, ScheduleTaskRunSummary[]>
+
+/** 运行历史摘要（完整逐条日志在 logger 的 JSONL 文件里，这里只留索引） */
+export type ScheduleTaskRunSummary = {
+  id: string
+  taskId: string
+  startedAt: string
+  finishedAt?: string
+  duration: string
+  status: 'success' | 'error' | 'interrupted'
+  trigger: 'schedule' | 'manual' | 'sidecar'
+  demo: boolean
+  entryCount: number
+}
+
+export async function getRunHistory(): Promise<RunHistory> {
+  return readJson<RunHistory>(STORAGE_KEYS.runHistory, {})
+}
+
+export async function setRunHistory(value: RunHistory): Promise<void> {
+  await writeJson(STORAGE_KEYS.runHistory, value)
+}
+
+/** 追加一条运行摘要到对应任务的历史（保留最近 50 条） */
+export async function appendRunSummary(summary: ScheduleTaskRunSummary): Promise<void> {
+  const history = await getRunHistory()
+  const list = history[summary.taskId] ?? []
+  list.push(summary)
+  history[summary.taskId] = list.slice(-50)
+  await setRunHistory(history)
+}
+
+/** 生成短 id（时间戳 36 进制 + 随机段，够用且可读） */
+export function genId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 6)
+  return `${prefix}-${Date.now().toString(36)}${rand}`
+}

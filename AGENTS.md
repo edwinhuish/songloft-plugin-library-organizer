@@ -30,7 +30,7 @@
 | 插件后端 | `src/main.ts` | QuickJS | 路由、`songloft.storage` / `songloft.songs` 等宿主能力 |
 | 插件前端 | `frontend/src/` | 浏览器 | React SPA，构建产物进入 `static/` |
 
-> 除非任务明确要求，**不要**改动 `src/main.ts`、`plugin.json` 的版本/哈希字段，或试图把前端接到真实接口。
+> **P0 起后端已实装**（此前是 demo 骨架）。后端改动约束见 §4.20；`plugin.json` 的版本/哈希字段仍只在发版时改。前端默认 mock 模式，接真实后端走 `frontend/src/lib/api.ts` 的三模式判定（见 §4.21）。
 
 ---
 
@@ -458,6 +458,43 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 3. 导航一律写 `window.location.hash`，不要用 `pushState` 手拼，避免与浏览器历史不同步。
 4. 地址栏归一化在 `App.tsx` 的 effect 里用 `history.replaceState` 完成（空 hash、未知路径、末尾斜杠都重写为规范形式），**不要**用赋值 hash 归一化，否则会往历史里塞多余记录。
 5. hash 不带查询参数与嵌套层级；若将来需要状态化的深链（如选中某个任务），先扩展 `parseHash` 的返回结构，不要在组件里直接 `substring` 解析 hash。
+
+### 4.20 插件后端（`src/`，P0 起实装）
+
+QuickJS 沙箱内运行，SDK `@songloft/plugin-sdk`。**单 VM 单线程**：HTTP handler 与定时器回调共用一把锁，只在 `await` 点交错——批处理必须分片 await，禁止 >50ms 同步循环，否则轮询端点无法插入。
+
+```
+src/
+├── main.ts            # 入口：生命周期 + onHTTPRequest 分发；ffmpeg/服务端版本探测注入 routes
+├── lib/
+│   ├── types.ts       # 与前端共享类型（LibraryTrack/LibraryStats/GeneralSettings/ScrapeSource）
+│   ├── storage.ts     # songloft.storage 封装（settings/sources/tasks 键控读写 + schema 回退默认值）
+│   ├── logger.ts      # 双通道日志 JSONL（logs/activity.jsonl + task-{id}.jsonl），按 logRetention 轮转
+│   ├── music-root.ts  # music_path 推导：songs.list 首个 local 歌曲路径前缀求公共目录（宿主无直接 API）
+│   └── scanner.ts     # 递归 readdir(music://)（MAX_DEPTH=6 防环）→ 文件树 + tracks（host/orphan 合并视图）
+└── routes/index.ts    # 薄路由层：参数解析 + 服务调用；registerRoutes(deps) 依赖注入探测函数
+```
+
+路由清单（P0）：`GET /api/bootstrap`（版本+统计+设置+检索源聚合）、`GET/PUT /api/settings`、`GET/PUT /api/sources`、`GET/DELETE /api/logs?type=activity`（level/q 过滤在服务端）、`GET /api/library/tree`、`GET /api/library/tracks`。
+
+关键约束：
+1. **fs 10MB 单文件上限**——日志/缓存一律 JSONL 追加 + 条数轮转（`readAndRotate`），不要整块 JSON 堆积。
+2. **music_path 推导是启发式**——空曲库或全 remote 歌曲时返回 `null`，调用方必须处理降级（bootstrap 的 `stats.musicPath` 可为 null）。
+3. 类型导入两行式、禁 any 等 §3.4 约束对 `src/` 同样生效（React 规则除外）。
+4. `scanner.ts` 的 `walk` 是逐目录 await 的 BFS——每次 readdir 之间让出锁，未来加大扫描量时保持该模式。
+
+### 4.21 前端 API 层（`frontend/src/lib/api.ts`，三模式）
+
+| 模式 | 判定 | 数据来源 |
+| --- | --- | --- |
+| `host` | 显式 `VITE_API_MODE=host` 或 `window.SongloftPlugin` 存在 | `apiGet/apiPost` 桥接（宿主 WebView 注入，自动鉴权） |
+| `local` | 显式 `VITE_API_MODE=local` | fetch `VITE_API_BASE`（联调后端） |
+| `mock` | 兜底默认 | `data/mock-data.ts`，不发请求 |
+
+约定：
+1. mock 模式下页面行为与历史版本完全一致（localStorage 设置、mock 统计汇总）——**不要**让页面直接 import mock 绕过 api.ts，新增端点先在 api.ts 加封装 + mock 分支。
+2. 页面用 `apiMode === 'mock'` 判断是否发起请求；bootstrap 拉取失败 toast 降级为本地演示数据，不白屏。
+3. 设置页/日志页的远端状态是**覆盖式**（`setRemote(data)` 整体替换），本地编辑仍即时写 localStorage——两层存储并存，宿主模式以后端为准。
 
 ---
 
