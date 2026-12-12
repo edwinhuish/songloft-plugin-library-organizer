@@ -23,6 +23,8 @@ export type Track = {
   format: AudioFormat
   duration: string
   size: string
+  /** 宿主探测到的字节数（未入库或未知时省略） */
+  sizeBytes?: number
   bitrate: string
   /** 所属叶子文件夹 id */
   folderId: string

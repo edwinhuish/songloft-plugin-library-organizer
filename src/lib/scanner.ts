@@ -3,12 +3,12 @@
    与宿主 songs 合并出统一曲目视图
    ============================================================ */
 
-import { resolveMusicRoot } from './music-root'
+import { joinPath, normalizePath, resolveMusicRoot, toLibraryRelative } from './music-root'
 import type { FolderNode, LibraryTrack } from './types'
 import { formatFromFilename } from './types'
 
-/** 扫描深度上限：防环 / 防超深层级拖垮 VM */
-const MAX_DEPTH = 6
+/** 单次扫描的目录数硬上限：防宿主异常/无限目录拖垮插件 */
+const MAX_DIRS = 50_000
 
 /**
  * 扫描结果短缓存：工作台会并发请求 tree + tracks，bootstrap 也可能紧接着扫描。
@@ -42,32 +42,37 @@ type ScanEntry = {
   isDir: boolean
 }
 
-/** 迭代式 BFS 逐层 readdir（每层批量 await，避免递归深度失控） */
-async function walk(dirRel: string, depth: number, out: ScanEntry[]): Promise<void> {
-  if (depth > MAX_DEPTH) return
-  let entries: { name: string; isDir: boolean }[] = []
-  try {
-    entries = await songloft.fs.readdir(`music://${dirRel}`)
-  } catch {
-    return
-  }
-  for (const e of entries) {
-    const childRel = dirRel === '' ? e.name : `${dirRel}/${e.name}`
-    out.push({ relPath: childRel, name: e.name, isDir: e.isDir })
-  }
-  // 目录分层推进：本层的子目录在下一轮 readdir
-  const subdirs = entries
-    .filter((e) => e.isDir)
-    .map((e) => (dirRel === '' ? e.name : `${dirRel}/${e.name}`))
-  for (const sub of subdirs) {
-    await walk(sub, depth + 1, out)
+/** 迭代遍历目录树；不限制目录深度，仅用已访问路径与目录数上限防环 */
+async function walk(rootRel: string, out: ScanEntry[]): Promise<void> {
+  const queue: string[] = [rootRel]
+  const visited = new Set<string>()
+  while (queue.length > 0) {
+    const dirRel = queue.shift()!
+    if (visited.has(dirRel)) continue
+    visited.add(dirRel)
+    if (visited.size > MAX_DIRS) return
+    let entries: { name: string; isDir: boolean }[] = []
+    try {
+      entries = await songloft.fs.readdir(`music://${dirRel}`)
+    } catch {
+      continue
+    }
+    for (const e of entries) {
+      // 防止异常名称拼出 .. 路径；宿主 fs 也会做穿越校验，这里提前跳过
+      if (!e.name || e.name === '.' || e.name === '..' || e.name.includes('/')) continue
+      const childRel = dirRel === '' ? e.name : `${dirRel}/${e.name}`
+      out.push({ relPath: childRel, name: e.name, isDir: e.isDir })
+      if (e.isDir) queue.push(childRel)
+    }
+    // 每处理完一个目录让出 VM（await readdir 本身也会让出）
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
   }
 }
 
 /** 扫描 music:// 根目录，返回扁平条目清单（相对路径） */
 export async function scanMusicRoot(): Promise<ScanEntry[]> {
   const out: ScanEntry[] = []
-  await walk('', 0, out)
+  await walk('', out)
   return out
 }
 
@@ -93,6 +98,9 @@ export async function scanLibrary(
     album: string
     duration: number
     filePath: string
+    fileSize?: number
+    bitRate?: number
+    sampleRate?: number
   }[],
 ): Promise<ScanResult> {
   const rootAbs = await resolveMusicRoot()
@@ -124,8 +132,16 @@ export async function scanLibrary(
     parent.children!.push(node)
   }
 
-  // 宿主歌曲按 filePath 建索引（host 侧 filePath 即绝对路径）
-  const hostByPath = new Map(hostSongs.map((s) => [s.filePath, s]))
+  // 宿主歌曲按规范化绝对路径建索引（file_path 为绝对路径，兼容旧宿主 music:// 形式）
+  const hostByPath = new Map<string, (typeof hostSongs)[number]>()
+  for (const s of hostSongs) {
+    hostByPath.set(normalizePath(s.filePath), s)
+    const rel = toLibraryRelative(s.filePath, rootAbs)
+    if (rel) {
+      hostByPath.set(joinPath(rootAbs ?? '', rel), s)
+      hostByPath.set(`music://${rel}`, s)
+    }
+  }
 
   const tracks: LibraryTrack[] = []
   for (const e of entries) {
@@ -135,13 +151,18 @@ export async function scanLibrary(
     const parentRel = e.relPath.includes('/') ? e.relPath.slice(0, e.relPath.lastIndexOf('/')) : ''
     const folderId = dirNodes.get(parentRel)?.id ?? 'root'
     const absPath = rootAbs ? `${rootAbs}/${e.relPath}` : `music://${e.relPath}`
-    const host = hostByPath.get(absPath)
+    const host = hostByPath.get(normalizePath(absPath)) ?? hostByPath.get(`music://${e.relPath}`)
 
-    // 大小未知（fs.stat 逐文件代价高，P0 先给占位，目录同步时由宿主 probe 补）
-    // duration 由宿主歌曲提供（秒 → m:ss）；未入库文件显示 --:--
+    // 大小/码率优先使用宿主已探测的元数据，避免逐文件 stat 阻塞 VM；
+    // 未入库文件没有这些信息，显示 --，不伪造 0。
     const duration = host
       ? `${Math.floor(host.duration / 60)}:${String(Math.floor(host.duration % 60)).padStart(2, '0')}`
       : '--:--'
+    const sizeBytes = host?.fileSize ?? 0
+    const size = sizeBytes > 0 ? formatBytes(sizeBytes) : '--'
+    const bitrate = host?.bitRate
+      ? `${Math.round(host.bitRate / 1000)} kbps${host.sampleRate ? ` · ${(host.sampleRate / 1000).toFixed(1)} kHz` : ''}`
+      : '--'
 
     tracks.push({
       id: host ? `t-${host.id}` : `f-${e.relPath.replace(/[^a-zA-Z0-9\u4e00-\u9fa5]/g, '-')}`,
@@ -150,11 +171,12 @@ export async function scanLibrary(
       album: host?.album || '未知专辑',
       format,
       duration,
-      size: '--',
-      bitrate: '--',
+      size,
+      bitrate,
       folderId,
       path: absPath,
       hostSongId: host?.id ?? null,
+      ...(sizeBytes > 0 ? { sizeBytes } : {}),
       ...(host ? {} : { orphan: true }),
       ...(looksGarbled(e.name) ? { garbled: true } : {}),
     })
@@ -162,4 +184,10 @@ export async function scanLibrary(
 
   // 空目录但挂在树上的叶子节点保留（前端树需要显示「待整理」这类空目录）
   return { tree, tracks }
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
 }

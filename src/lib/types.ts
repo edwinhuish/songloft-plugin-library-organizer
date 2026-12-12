@@ -65,6 +65,8 @@ export type LibraryTrack = {
   format: AudioFormat
   duration: string
   size: string
+  /** 宿主探测到的字节数（未入库或未知时省略），用于统计总大小 */
+  sizeBytes?: number
   bitrate: string
   /** 所属叶子目录 id（folderTree 节点 id） */
   folderId: string

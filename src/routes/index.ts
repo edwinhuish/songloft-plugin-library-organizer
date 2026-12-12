@@ -106,26 +106,49 @@ export type HostSong = {
   album: string
   duration: number
   filePath: string
+  fileSize: number
+  bitRate: number
+  sampleRate: number
 }
 
+/** 拉取全部本地歌曲：宿主单次 limit 上限 10000，按 offset 翻页直到取完 */
 async function fetchHostSongs(): Promise<HostSong[]> {
-  const songs = await songloft.songs.list({ limit: 10000 })
-  return songs
-    .filter((s) => s.type === 'local' && s.file_path)
-    .map((s) => ({
-      id: s.id,
-      title: s.title,
-      artist: s.artist ?? '',
-      album: s.album ?? '',
-      duration: s.duration ?? 0,
-      filePath: s.file_path,
-    }))
+  const pageSize = 10000
+  const out: HostSong[] = []
+  for (let offset = 0; ; offset += pageSize) {
+    const songs = await songloft.songs.list({ limit: pageSize, offset })
+    for (const s of songs) {
+      if (s.type !== 'local' || !s.file_path) continue
+      out.push({
+        id: s.id,
+        title: s.title,
+        artist: s.artist ?? '',
+        album: s.album ?? '',
+        duration: s.duration ?? 0,
+        filePath: s.file_path,
+        fileSize: s.file_size ?? 0,
+        bitRate: s.bit_rate ?? 0,
+        sampleRate: s.sample_rate ?? 0,
+      })
+    }
+    if (songs.length < pageSize) break
+    // 防御异常宿主忽略 offset 导致死循环
+    if (songs.length === 0) break
+  }
+  return out
 }
 
 /* ---------- 曲库统计聚合 ---------- */
 
 export function buildLibraryStats(
-  tracks: { format: string; garbled?: boolean; orphan?: boolean; artist: string; album: string }[],
+  tracks: {
+    format: string
+    garbled?: boolean
+    orphan?: boolean
+    artist: string
+    album: string
+    sizeBytes?: number
+  }[],
   folderCount: number,
   musicPath: string | null,
 ): LibraryStats {
@@ -134,18 +157,22 @@ export function buildLibraryStats(
   const albums = new Set<string>()
   let garbledCount = 0
   let orphanCount = 0
+  let totalSizeBytes = 0
   for (const t of tracks) {
     formatCounts[t.format] = (formatCounts[t.format] ?? 0) + 1
     if (t.artist && t.artist !== '未知艺术家') artists.add(t.artist)
     if (t.album && t.album !== '未知专辑') albums.add(t.album)
     if (t.garbled) garbledCount++
     if (t.orphan) orphanCount++
+    if (typeof t.sizeBytes === 'number' && Number.isFinite(t.sizeBytes)) {
+      totalSizeBytes += t.sizeBytes
+    }
   }
   return {
     trackCount: tracks.length,
     albumCount: albums.size,
     artistCount: artists.size,
-    totalSizeBytes: 0, // P0 不逐文件 stat（10k 次 stat 会阻塞 VM）；目录同步时补
+    totalSizeBytes,
     folderCount,
     orphanCount,
     garbledCount,
