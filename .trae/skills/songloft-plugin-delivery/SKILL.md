@@ -1,0 +1,83 @@
+---
+name: songloft-plugin-delivery
+description: 以真实 Songloft 宿主契约为准开发、审计并发布本插件。用户要求修复生产运行问题、接入 API、实装子任务或批量操作、构建发布 zip 时使用。不要用于纯 UI 原型或无关项目。
+---
+
+# Songloft 插件交付
+
+把「类型检查通过」与「能在宿主中正确运行」分开验证。本技能用于本仓库的后端、前端真实 API、文件操作和发布工作。
+
+## 工作流程
+
+1. 用 TodoWrite 拆成可独立验证的小任务；每完成一项立即跑质量门禁并提交，只 commit，不 push。
+2. 先读当前实现与 SDK 类型，再判断 API 是否存在。不要凭字段名猜宿主行为；必要时检索旁边的宿主源码 `../songloft/internal`。
+3. 一个提交只做一件事。路由修复、路径修复、功能实现、格式化不要混在同一提交。
+4. 提交前运行 `npm run verify`，必须检查命令退出码，不能只 `tail` 日志后继续。
+5. 涉及构建或发布时运行 `npm run build`，再校验实际打包目录 `dist/_build`。
+6. 不提交 `dist/`、`static/`、`.env`、日志或临时测试文件；不使用 `--no-verify`。
+7. 最终说明已验证项与未做的真机验证，不要把静态检查说成宿主实测。
+
+## 宿主路径契约
+
+以下事实已由宿主源码核实，修改文件操作前必须遵守：
+
+- `songs.list()` 返回的 `Song.file_path` 是宿主机绝对路径，不是 `music://` 相对路径。
+- `songs.organize()` / `organizePreview()` 的 `target_path` 必须是相对 `music_path` 的路径，且不能包含 `..`。
+- `songloft.command.exec()` 直接启动进程，不解析 `music://`。传给 ffmpeg、`mv`、`rm`、`rmdir`、`cat` 的必须是绝对路径。
+- `songloft.fs` 的 `music://` 才由宿主解析到音乐目录，可用于 `readdir` / `readFile`，但仍受 fs 权限和大小限制。
+- 优先调用 `songs.localLibrary({ includeTracks: false })` 读取真实 `{ root }`；该方法可能不在当前 SDK 类型声明中，用局部交叉类型并兼容老宿主。失败时才回退到歌曲路径公共目录启发式，空曲库时允许为 `null`。
+- 路径转换统一使用 `src/lib/music-root.ts`，不要在各适配器里重复 `replace(/^music:\/\//)` 或字符串拼接。
+- 选中曲目可能来自绝对路径、相对路径或 `music://` 路径。过滤宿主歌曲时使用 `buildTrackPathVariants()` 生成所有等价形式，并对 `file_path` 做 `normalizePath()`。
+- `normalizePath()` 必须保留开头的 `scheme://`，不能把 `music://` 合并成 `music:/`。
+
+## 路由与 HTTP 契约
+
+- 路由按注册顺序匹配，`/api/tasks/current`、`/api/actions/current` 等静态路径必须注册在 `/:id` 之前。
+- 新增端点时同时检查 method、path、body 字段、query 字段、响应包装和前端类型。
+- 前端统一经 `frontend/src/lib/api.ts` 请求；页面不得直接读 mock 假数据。生产构建必须只有真实 API 出口。
+- mock 分支只允许在 `apiMode === 'mock'` 内，且仅开发构建可进入。
+- 批量操作使用独立 `/api/actions` 通道，不伪造定时任务写入任务表。运行态与任务执行器各自互斥。
+- 请求校验失败返回 400；业务上的「未选择」「已有操作运行」可返回 `{ ok, started: false, message }`，不要误报为 HTTP 系统错误。
+
+## QuickJS 执行约束
+
+- 宿主是单 VM 单线程，长同步循环会饿死轮询端点。逐文件处理时在 await 点之间让出执行权，必要时 `await new Promise((resolve) => setTimeout(resolve, 0))`。
+- 所有网络请求带宿主要求的超时头；`command.exec` 显式设置合理 timeout，单次上限以 SDK 为准。
+- 日志走既有 JSONL 与轮转机制，不要向插件 storage 写无限增长的大数组。
+- 批量操作和任务运行都要通过 `reportProgress` 更新 `processed` / `total`；总数为 0 时前端显示不确定进度。
+- 演练模式必须保证零写入：不得调用 `songs.update`、`songs.organize`、ffmpeg 输出替换、`mv`、`rm`、`rmdir` 或删除清单。
+- 表单未触碰字段不会出现在 values 中。提交前按 `BATCH_ACTION_SETTINGS` 补齐与控件一致的默认值；危险操作尤其检查 `keepSource`、`deleteSource`、`caseSensitive`。
+- 删除、覆盖、移动类能力默认必须保守。不要把「未传参数」解释成删除源文件。
+- `songs.update` 只支持标题、艺术家、专辑、URL、封面、时长、视频标记等声明字段；不要传 `file_path`。重命名优先走 `songs.organize`，未入库文件才考虑 shell `mv` 并提示下次扫描同步。
+
+## 前端约定
+
+- 操作 key 与后端子任务 key 可能不同，例如 `split` → `split-cue`、`zh` → `zh-convert`，映射集中在页面提交函数。
+- 批量抽屉的 `onConfirm` 必须回传表单值和演练标记；清理空目录允许只提交文件夹而不提交曲目。
+- 轮询 effect 依赖布尔运行状态，不要依赖每次都会变化的 run 对象。
+- 页面重新挂载时恢复 `/api/actions/current` 或 `/api/tasks/current`；操作结束后再刷新曲目数据。
+- 使用 Material 3 令牌类，不引入新的颜色体系或第三方组件库。
+
+## 验证与发布
+
+```bash
+npm run verify
+npm run build
+cd dist/_build && ../../node_modules/.bin/songloft-plugin validate
+```
+
+- 根目录 `npm run validate` 只检查根 `plugin.json`；构建工具把 `entryHash` / `zipHash` 写入 `dist/_build/plugin.json`，因此以实际打包目录的校验结果为准，除非工具链以后修复该行为。
+- 检查 zip 内包含最新 hash 的前端资源、`main.js` 和非空 `entryHash` / `zipHash`，且不含 `.env`。
+- 可对纯函数（尤其路径转换、周期计算、CUE 解析）用临时目录中的 Node 断言做快速验证，临时文件放在 `/tmp`，不要留在仓库。
+- 无真实宿主时，明确标注 ffmpeg、文件移动、数据库写入和宿主桥接尚未端到端实测；建议用户先在小范围测试目录运行演练。
+
+## 常见高危回归
+
+- 把绝对 `file_path` 再拼一次音乐根，得到 `/music//music/...`。
+- 把绝对路径当 `organize.target_path`，导致宿主拒绝或路径穿越。
+- 静态路由落在 `/:id` 后面，轮询被当成 id 查询。
+- 只按原始选择字符串过滤宿主歌曲，绝对/相对形式不一致导致选中 0 首。
+- 批量操作复用任务适配器却没有传 `trackPaths`，结果处理全库。
+- 表单缺省值与后端零值不一致，导致默认删源、默认忽略大小写或默认错误格式。
+- 清理目录时把 `music://` 传给 `rmdir`，或未限制在音乐根内。
+- 构建校验只看 `tail`，忽略前置命令实际失败。
