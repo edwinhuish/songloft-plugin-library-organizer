@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { subtaskLabel } from '@/data/mock-data'
 import type { RunLogLevel, ScheduleTask, TaskRunLog } from '@/data/mock-data'
-import { apiMode, fetchTaskRuns } from '@/lib/api'
+import { fetchTaskRuns } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 type TaskRunLogDialogProps = {
@@ -49,9 +49,9 @@ export function TaskRunLogDialog({ task, onOpenChange }: TaskRunLogDialogProps) 
     setBatches([])
   }
 
-  // 宿主/本地模式：任务变化时拉取该任务的运行批次（await 之后的 setState）
+  // 任务变化时拉取该任务的运行批次（await 之后的 setState）
   useEffect(() => {
-    if (!taskId || apiMode === 'mock') return
+    if (!taskId) return
     let cancelled = false
     fetchTaskRuns(taskId)
       .then((runs) => {
@@ -63,22 +63,6 @@ export function TaskRunLogDialog({ task, onOpenChange }: TaskRunLogDialogProps) 
       .catch(() => {
         if (!cancelled) toast.error('无法加载运行日志，请检查后端连接')
       })
-    return () => {
-      cancelled = true
-    }
-  }, [taskId])
-
-  // mock 模式：直接读本地假数据
-  useEffect(() => {
-    if (!taskId || apiMode !== 'mock') return
-    let cancelled = false
-    import('@/data/mock-data').then(({ taskRunLogs }) => {
-      if (!cancelled) {
-        const runs = taskRunLogs[taskId] ?? []
-        setBatches(runs)
-        setSelectedRunId((prev) => prev ?? runs[0]?.id ?? null)
-      }
-    })
     return () => {
       cancelled = true
     }

@@ -521,10 +521,10 @@ export type TaskLogRun = {
 
 export async function fetchTasks(): Promise<TasksResponse> {
   if (apiMode === 'mock') {
-    const tasks = [...initialTasks]
+    const tasks = await mockTasks()
     return {
       tasks,
-      current: null,
+      current: mockCurrentRun,
       enabledCount: tasks.filter((task) => task.enabled).length,
     }
   }
@@ -540,7 +540,9 @@ export async function createTask(
   value: Omit<ScheduleTask, 'id' | 'lastRun'>,
 ): Promise<ScheduleTask> {
   if (apiMode === 'mock') {
-    return { ...value, id: `task-${Date.now()}`, lastRun: '尚未执行' }
+    const created: ScheduleTask = { ...value, id: `task-${Date.now()}`, lastRun: '尚未执行' }
+    ;(await mockTasks()).unshift(created)
+    return created
   }
   const data = await request<{ task: RemoteTask }>('POST', '/api/tasks', localTaskToRemote(value))
   return remoteTaskToLocal(data.task)
@@ -551,7 +553,13 @@ export async function updateTask(
   value: Omit<ScheduleTask, 'id' | 'lastRun'>,
 ): Promise<ScheduleTask> {
   if (apiMode === 'mock') {
-    return { ...value, id, lastRun: '尚未执行' }
+    const tasks = await mockTasks()
+    const index = tasks.findIndex((item) => item.id === id)
+    if (index < 0) throw new Error(`任务不存在：${id}`)
+    // 保留后端维护的 lastRun，只覆盖用户可编辑字段
+    const updated: ScheduleTask = { ...value, id, lastRun: tasks[index].lastRun }
+    tasks[index] = updated
+    return updated
   }
   const data = await request<{ task: RemoteTask }>(
     'PUT',
@@ -563,18 +571,46 @@ export async function updateTask(
 
 /** 启停/删除等轻量操作只需要发送差异字段 */
 export async function patchTask(id: string, patch: { enabled?: boolean }): Promise<ScheduleTask> {
-  if (apiMode === 'mock') return Promise.reject(new Error('mock 模式无远端任务'))
+  if (apiMode === 'mock') {
+    const tasks = await mockTasks()
+    const index = tasks.findIndex((item) => item.id === id)
+    if (index < 0) throw new Error(`任务不存在：${id}`)
+    const updated = { ...tasks[index], ...patch }
+    tasks[index] = updated
+    return updated
+  }
   const data = await request<{ task: RemoteTask }>('PUT', `/api/tasks/${id}`, patch)
   return remoteTaskToLocal(data.task)
 }
 
 export async function deleteTask(id: string): Promise<void> {
-  if (apiMode === 'mock') return
+  if (apiMode === 'mock') {
+    const tasks = await mockTasks()
+    const index = tasks.findIndex((item) => item.id === id)
+    if (index >= 0) tasks.splice(index, 1)
+    return
+  }
   await request<unknown>('DELETE', `/api/tasks/${id}`)
 }
 
 export async function runTaskApi(id: string, demo?: boolean): Promise<CurrentRun | null> {
-  if (apiMode === 'mock') return null
+  if (apiMode === 'mock') {
+    // mock 模式没有后端调度器，只把当前运行状态置为「运行中」供页面展示
+    const task = (await mockTasks()).find((item) => item.id === id)
+    if (!task) throw new Error(`任务不存在：${id}`)
+    mockCurrentRun = {
+      taskId: task.id,
+      runId: `mock-run-${Date.now()}`,
+      demo: demo ?? false,
+      trigger: 'manual',
+      subtaskIndex: 0,
+      subtask: null,
+      processed: 0,
+      total: 0,
+      startedAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
+    }
+    return mockCurrentRun
+  }
   const data = await request<{ success: boolean; current: CurrentRun | null }>(
     'POST',
     `/api/tasks/${id}/run`,
@@ -582,6 +618,25 @@ export async function runTaskApi(id: string, demo?: boolean): Promise<CurrentRun
   )
   return data.current
 }
+
+/* ---------- mock 模式的任务演示存储 ---------- */
+
+/**
+ * mock 模式没有后端，写操作就地改这份内存表，让新建/编辑/启停/删除在
+ * 开发预览里也能闭环（刷新页面即回到演示初始值）。
+ */
+let mockTaskStore: ScheduleTask[] | null = null
+
+async function mockTasks(): Promise<ScheduleTask[]> {
+  if (!mockTaskStore) {
+    const { initialTasks } = await import('@/data/mock-data')
+    mockTaskStore = [...initialTasks]
+  }
+  return mockTaskStore
+}
+
+/** mock 模式的当前运行状态（手动触发后置为运行中，供页面展示） */
+let mockCurrentRun: CurrentRun | null = null
 
 /** 单任务的运行批次列表（最新在前）；mock 回假数据 */
 export async function fetchTaskRuns(taskId: string): Promise<TaskRunLog[]> {

@@ -10,6 +10,7 @@ import {
   Play,
   Plus,
   Power,
+  RefreshCw,
   ScrollText,
   Trash2,
 } from 'lucide-react'
@@ -34,88 +35,45 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import {
-  initialTasks,
-  normalizeSubtaskOrder,
-  normalizeSubtasks,
-  subtaskLabel,
-} from '@/data/mock-data'
+import { subtaskLabel } from '@/data/mock-data'
 import type { ScheduleTask } from '@/data/mock-data'
-import {
-  createTask,
-  deleteTask,
-  fetchTasks,
-  patchTask,
-  runTaskApi,
-  updateTask,
-  apiMode,
-} from '@/lib/api'
+import { createTask, deleteTask, fetchTasks, patchTask, runTaskApi, updateTask } from '@/lib/api'
 import { computeNextRuns, describeSchedule, formatRunTime, scheduleToCron } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
 import { cn } from '@/lib/utils'
 
-const STORAGE_KEY = 'media-library-tasks'
-
 const ROW_GRID =
   'grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.45fr)_64px_minmax(0,1.15fr)_136px_minmax(0,1.5fr)_112px] lg:items-center lg:gap-2'
 
-function loadTasks(): ScheduleTask[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return initialTasks
-    const parsed = JSON.parse(raw) as ScheduleTask[]
-    if (!Array.isArray(parsed) || parsed.length === 0) return initialTasks
-    // 旧版本只存了 cycle/cron 字符串，缺少 schedule 时回落到默认每日 02:00
-    // 子任务只做去重与非法值清理，保留用户设定的执行顺序；位次缺失时按启用顺序补全
-    return parsed.map((task) => {
-      const subtasks = normalizeSubtasks(task.subtasks)
-      return {
-        ...task,
-        schedule: task.schedule ?? { kind: 'daily', time: '02:00' },
-        subtasks,
-        subtaskOrder: normalizeSubtaskOrder(task.subtaskOrder ?? subtasks),
-      }
-    })
-  } catch {
-    return initialTasks
-  }
-}
+/** 清单未返回时的稳定空数组，避免每次渲染都产生新引用 */
+const NO_TASKS: ScheduleTask[] = []
 
 export function ScheduledTasksPage() {
-  const [tasks, setTasks] = useState<ScheduleTask[]>(loadTasks)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<ScheduleTask | null>(null)
   const [pendingDelete, setPendingDelete] = useState<ScheduleTask | null>(null)
   /** 运行日志弹窗当前展示的任务；为 null 表示弹窗关闭 */
   const [logTask, setLogTask] = useState<ScheduleTask | null>(null)
-  /** 宿主/本地模式下从后端拉取的任务清单；mock 模式为 null 直接用本地状态 */
+  /** 从后端拉取的任务清单；null 表示尚未返回 */
   const [remoteTasks, setRemoteTasks] = useState<ScheduleTask[] | null>(null)
 
+  // 挂载时拉取任务清单（await 之后的 setState，不在 effect 同步体内）
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks))
-  }, [tasks])
-
-  // 宿主/本地模式：挂载时拉取后端任务（await 之后的 setState，不在 effect 同步体内）
-  useEffect(() => {
-    if (apiMode === 'mock') return
     let cancelled = false
     fetchTasks()
       .then((data) => {
-        if (!cancelled) {
-          setRemoteTasks(data.tasks)
-          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data.tasks))
-        }
+        if (!cancelled) setRemoteTasks(data.tasks)
       })
       .catch(() => {
-        if (!cancelled) toast.error('无法连接插件后端，显示本地演示数据')
+        if (!cancelled) toast.error('无法连接插件后端，任务清单暂不可用')
       })
     return () => {
       cancelled = true
     }
   }, [])
 
-  /** 展示清单：远端优先（后端为准），mock/降级时用本地编辑状态 */
-  const displayTasks = remoteTasks ?? tasks
+  /** 展示清单：以后端为准，未返回时按空清单渲染加载态 */
+  const displayTasks = useMemo(() => remoteTasks ?? NO_TASKS, [remoteTasks])
 
   const enabledCount = useMemo(
     () => displayTasks.filter((task) => task.enabled).length,
@@ -144,67 +102,44 @@ export function ScheduledTasksPage() {
 
   const submitTask = (value: Omit<ScheduleTask, 'id' | 'lastRun'>) => {
     if (editing) {
-      if (apiMode === 'mock') {
-        setTasks((prev) =>
-          prev.map((task) => (task.id === editing.id ? { ...task, ...value } : task)),
-        )
-      } else {
-        updateTask(editing.id, value)
-          .then((updated) => {
-            setRemoteTasks((prev) =>
-              (prev ?? displayTasks).map((task) => (task.id === editing.id ? updated : task)),
-            )
-            toast.success('任务已更新', { description: value.name })
-          })
-          .catch(() => toast.error('任务更新失败，请检查后端连接'))
-      }
-      if (apiMode === 'mock') toast.success('任务已更新', { description: value.name })
-    } else {
-      if (apiMode === 'mock') {
-        const created: ScheduleTask = {
-          ...value,
-          id: `task-${Date.now()}`,
-          lastRun: '尚未执行',
-        }
-        setTasks((prev) => [created, ...prev])
-        toast.success('任务已创建', {
-          description: `${value.name} · ${describeSchedule(value.schedule)}`,
+      updateTask(editing.id, value)
+        .then((updated) => {
+          setRemoteTasks((prev) =>
+            (prev ?? displayTasks).map((task) => (task.id === editing.id ? updated : task)),
+          )
+          toast.success('任务已更新', { description: value.name })
         })
-      } else {
-        createTask(value)
-          .then((created) => {
-            setRemoteTasks((prev) => [created, ...(prev ?? displayTasks)])
-            toast.success('任务已创建', { description: created.name })
-          })
-          .catch(() => toast.error('任务创建失败，请检查后端连接'))
-      }
+        .catch(() => toast.error('任务更新失败，请检查后端连接'))
+    } else {
+      createTask(value)
+        .then((created) => {
+          setRemoteTasks((prev) => [created, ...(prev ?? displayTasks)])
+          toast.success('任务已创建', { description: created.name })
+        })
+        .catch(() => toast.error('任务创建失败，请检查后端连接'))
     }
     setDialogOpen(false)
   }
 
   const toggleTask = (task: ScheduleTask, enabled: boolean) => {
-    if (apiMode === 'mock') {
-      setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, enabled } : item)))
-    } else {
-      // 乐观更新：开关立即反馈，失败时回滚并提示
-      setRemoteTasks((prev) =>
-        (prev ?? displayTasks).map((item) => (item.id === task.id ? { ...item, enabled } : item)),
-      )
-      patchTask(task.id, { enabled })
-        .then((updated) => {
-          setRemoteTasks((prev) =>
-            (prev ?? displayTasks).map((item) => (item.id === task.id ? updated : item)),
-          )
-        })
-        .catch(() => {
-          setRemoteTasks((prev) =>
-            (prev ?? displayTasks).map((item) =>
-              item.id === task.id ? { ...item, enabled: !enabled } : item,
-            ),
-          )
-          toast.error('操作失败，请检查后端连接')
-        })
-    }
+    // 乐观更新：开关立即反馈，失败时回滚并提示
+    setRemoteTasks((prev) =>
+      (prev ?? displayTasks).map((item) => (item.id === task.id ? { ...item, enabled } : item)),
+    )
+    patchTask(task.id, { enabled })
+      .then((updated) => {
+        setRemoteTasks((prev) =>
+          (prev ?? displayTasks).map((item) => (item.id === task.id ? updated : item)),
+        )
+      })
+      .catch(() => {
+        setRemoteTasks((prev) =>
+          (prev ?? displayTasks).map((item) =>
+            item.id === task.id ? { ...item, enabled: !enabled } : item,
+          ),
+        )
+        toast.error('操作失败，请检查后端连接')
+      })
     toast(enabled ? `已启用「${task.name}」` : `已暂停「${task.name}」`, {
       description: enabled
         ? `将按「${describeSchedule(task.schedule)}」自动执行`
@@ -214,34 +149,20 @@ export function ScheduledTasksPage() {
 
   const removeTask = () => {
     if (!pendingDelete) return
-    if (apiMode === 'mock') {
-      setTasks((prev) => prev.filter((task) => task.id !== pendingDelete.id))
-    } else {
-      setRemoteTasks((prev) =>
-        (prev ?? displayTasks).filter((task) => task.id !== pendingDelete.id),
-      )
-      deleteTask(pendingDelete.id).catch(() => toast.error('删除请求失败，请刷新页面核对'))
-    }
+    setRemoteTasks((prev) => (prev ?? displayTasks).filter((task) => task.id !== pendingDelete.id))
+    deleteTask(pendingDelete.id).catch(() => toast.error('删除请求失败，请刷新页面核对'))
     toast.success('任务已删除', { description: pendingDelete.name })
     setPendingDelete(null)
   }
 
   const runTask = (task: ScheduleTask) => {
-    if (apiMode === 'mock') {
-      setTasks((prev) =>
-        prev.map((item) => (item.id === task.id ? { ...item, lastRun: '刚刚 手动执行' } : item)),
-      )
-    } else {
-      runTaskApi(task.id)
-        .then(() => {
-          toast.success(`已手动触发「${task.name}」`, {
-            description: '可在「运行日志」查看执行过程',
-          })
+    runTaskApi(task.id)
+      .then(() => {
+        toast.success(`已手动触发「${task.name}」`, {
+          description: '可在「运行日志」查看执行过程',
         })
-        .catch(() => toast.error(`触发失败：「${task.name}」`))
-      return
-    }
-    toast.success(`已手动触发「${task.name}」`, { description: '可在「运行日志」查看执行过程' })
+      })
+      .catch(() => toast.error(`触发失败：「${task.name}」`))
   }
 
   return (
@@ -294,15 +215,25 @@ export function ScheduledTasksPage() {
           {displayTasks.length === 0 ? (
             <div className="flex flex-col items-center gap-3 px-6 py-20 text-center">
               <span className="grid size-14 place-items-center rounded-full bg-surface-container text-muted-foreground">
-                <CalendarPlus className="size-6" strokeWidth={1.6} />
+                {remoteTasks === null ? (
+                  <RefreshCw className="size-6 animate-spin" strokeWidth={1.6} />
+                ) : (
+                  <CalendarPlus className="size-6" strokeWidth={1.6} />
+                )}
               </span>
-              <p className="text-[14px] font-medium">还没有刮削任务</p>
-              <p className="max-w-xs text-[12px] text-muted-foreground">
-                创建第一个任务，让曲库在后台自动整理、匹配与转换
+              <p className="text-[14px] font-medium">
+                {remoteTasks === null ? '正在读取任务清单…' : '还没有刮削任务'}
               </p>
-              <Button variant="tonal" size="sm" onClick={openCreate}>
-                新建任务
-              </Button>
+              {remoteTasks === null ? null : (
+                <>
+                  <p className="max-w-xs text-[12px] text-muted-foreground">
+                    创建第一个任务，让曲库在后台自动整理、匹配与转换
+                  </p>
+                  <Button variant="tonal" size="sm" onClick={openCreate}>
+                    新建任务
+                  </Button>
+                </>
+              )}
             </div>
           ) : (
             displayTasks.map((task, index) => (
@@ -436,10 +367,7 @@ export function ScheduledTasksPage() {
         </div>
 
         <p className="px-1 text-[11px] text-muted-foreground">
-          共 5 种周期类型可选 ·
-          {apiMode === 'mock'
-            ? '任务变更仅保存在当前浏览器（演示用），接入后端后由服务端调度'
-            : '任务配置由插件后端持久化，按周期由服务端自动调度执行'}
+          共 5 种周期类型可选 · 任务配置由插件后端持久化，按周期由服务端自动调度执行
         </p>
       </div>
 

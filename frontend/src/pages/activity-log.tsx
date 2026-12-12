@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { CalendarClock, Download, ScrollText, Search, Trash2, X } from 'lucide-react'
+import {
+  CalendarClock,
+  Download,
+  FileWarning,
+  RefreshCw,
+  ScrollText,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { LEVEL_META, LEVEL_ORDER } from '@/components/log-meta'
 import { Button } from '@/components/ui/button'
@@ -12,15 +21,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { activityLogs, initialTasks, subtaskLabel, taskRunLogs } from '@/data/mock-data'
+import { subtaskLabel } from '@/data/mock-data'
 import type { ActivityLogEntry, RunLogLevel, SubtaskType } from '@/data/mock-data'
-import {
-  apiMode,
-  clearActivityLogsApi,
-  clearTaskLogs,
-  fetchActivityLogs,
-  fetchTaskLogs,
-} from '@/lib/api'
+import { clearActivityLogsApi, clearTaskLogs, fetchActivityLogs, fetchTaskLogs } from '@/lib/api'
 import type { TaskLogRun } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
@@ -51,10 +54,12 @@ export function ActivityLogPage() {
   const [levels, setLevels] = useState<RunLogLevel[]>([])
   const [cleared, setCleared] = useState(false)
   const [pendingClear, setPendingClear] = useState<LogSection | null>(null)
-  /** 宿主模式下从后端拉取的操作日志；mock 模式为 null 直接用 mock 数据 */
+  /** 从后端拉取的操作日志；null 表示尚未返回 */
   const [remoteLogs, setRemoteLogs] = useState<ActivityLogEntry[] | null>(null)
-  /** 宿主模式下从后端拉取的定时任务日志；mock 模式为 null 直接用 mock 数据 */
+  /** 从后端拉取的定时任务日志；null 表示尚未返回 */
   const [remoteTaskRuns, setRemoteTaskRuns] = useState<TaskLogRun[] | null>(null)
+  /** 拉取失败信息：区分「加载中」与「加载失败」，失败时不再显示假日志 */
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   // 换分区时清空筛选，避免上一分区的条件悄悄作用在新列表上（渲染期状态调整）
   const [renderedSection, setRenderedSection] = useState<LogSection>(section)
@@ -64,33 +69,36 @@ export function ActivityLogPage() {
     setLevels([])
   }
 
-  // 宿主模式：挂载时拉取后端操作日志与任务日志（await 之后的 setState，不在 effect 同步体内）
+  // 挂载时拉取后端操作日志与任务日志（await 之后的 setState，不在 effect 同步体内）
   useEffect(() => {
-    if (apiMode === 'mock') return
     let cancelled = false
     fetchActivityLogs()
       .then((data) => {
         if (!cancelled) setRemoteLogs(data.logs)
       })
-      .catch(() => {
-        if (!cancelled) toast.error('无法连接插件后端，操作日志显示本地演示数据')
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setRemoteLogs([])
+        setLoadError(err instanceof Error ? err.message : '操作日志读取失败')
       })
     fetchTaskLogs()
       .then((runs) => {
         if (!cancelled) setRemoteTaskRuns(runs)
       })
       .catch(() => {
-        if (!cancelled) toast.error('无法连接插件后端，任务日志显示本地演示数据')
+        if (!cancelled) setRemoteTaskRuns([])
       })
     return () => {
       cancelled = true
     }
   }, [])
 
+  const loading = remoteLogs === null || remoteTaskRuns === null
+
   /** 定时任务日志：把所有任务的运行批次摊平成行，按时间倒序 */
   const scheduleRows = useMemo(() => {
     const rows: LogRow[] = []
-    for (const run of remoteTaskRuns ?? mockScheduleRuns()) {
+    for (const run of remoteTaskRuns ?? []) {
       for (const entry of run.entries) {
         rows.push({
           id: `${run.id}-${entry.time}-${entry.message}`,
@@ -108,9 +116,7 @@ export function ActivityLogPage() {
   const rows = useMemo<LogRow[]>(() => {
     if (cleared) return []
     const source: LogRow[] =
-      section === 'operation'
-        ? (remoteLogs ?? activityLogs).map((entry) => toRow(entry))
-        : scheduleRows
+      section === 'operation' ? (remoteLogs ?? []).map((entry) => toRow(entry)) : scheduleRows
     return source
   }, [section, scheduleRows, cleared, remoteLogs])
 
@@ -158,10 +164,8 @@ export function ActivityLogPage() {
     setCleared(true)
     setPendingClear(null)
     resetFilters()
-    if (apiMode !== 'mock') {
-      if (pendingClear === 'operation') void clearActivityLogsApi()
-      if (pendingClear === 'schedule') void clearTaskLogs()
-    }
+    if (pendingClear === 'operation') void clearActivityLogsApi()
+    if (pendingClear === 'schedule') void clearTaskLogs()
     toast.success('日志已清空', { description: SECTION_META[pendingClear].label })
   }
 
@@ -288,7 +292,20 @@ export function ActivityLogPage() {
 
         {/* 日志列表 */}
         <div className="overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1">
-          {rows.length === 0 ? (
+          {loading ? (
+            <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
+              <RefreshCw className="size-5 animate-spin text-muted-foreground" strokeWidth={1.6} />
+              <p className="text-[13px] font-medium">正在读取日志…</p>
+            </div>
+          ) : loadError && section === 'operation' ? (
+            <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
+              <FileWarning className="size-5 text-destructive" strokeWidth={1.6} />
+              <p className="text-[13px] font-medium">日志读取失败</p>
+              <p className="max-w-sm text-[11.5px] break-words text-muted-foreground">
+                {loadError}
+              </p>
+            </div>
+          ) : rows.length === 0 ? (
             <EmptyState cleared={cleared} section={section} />
           ) : visible.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
@@ -310,9 +327,7 @@ export function ActivityLogPage() {
 
         <p className="px-1 text-[11px] text-muted-foreground">
           {filtering ? `筛选出 ${visible.length} / ${rows.length} 条` : `共 ${rows.length} 条`} ·
-          {apiMode === 'mock'
-            ? '日志仅保存在当前浏览器（演示用），接入后端后落盘到插件存储'
-            : '日志已持久化到插件数据目录（JSONL），超出保留条数自动轮转'}
+          日志已持久化到插件数据目录（JSONL），超出保留条数自动轮转
         </p>
       </div>
 
@@ -352,34 +367,6 @@ function toRow(entry: ActivityLogEntry): LogRow {
     message: entry.message,
     detail: entry.detail,
   }
-}
-
-/** mock 模式按任务 id 从任务清单还原任务名 */
-function taskNameOf(taskId: string): string {
-  return initialTasks.find((task) => task.id === taskId)?.name ?? taskId
-}
-
-/** mock 模式的任务运行批次：沿用演示数据形状拼出摊平行 */
-function mockScheduleRuns(): TaskLogRun[] {
-  const runs: TaskLogRun[] = []
-  for (const [taskId, batches] of Object.entries(taskRunLogs)) {
-    const taskName = taskNameOf(taskId)
-    for (const batch of batches) {
-      runs.push({
-        id: batch.id,
-        taskId,
-        taskName,
-        startedAt: batch.startedAt,
-        ...(batch.finishedAt ? { finishedAt: batch.finishedAt } : {}),
-        duration: batch.duration,
-        status: batch.status,
-        trigger: 'schedule',
-        demo: false,
-        entries: batch.entries,
-      })
-    }
-  }
-  return runs
 }
 
 function LogItem({ row, last }: { row: LogRow; last: boolean }) {
