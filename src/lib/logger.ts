@@ -98,33 +98,11 @@ export async function clearActivityLogs(): Promise<void> {
   }
 }
 
-/** 任务运行日志：每任务一文件，整次运行一次性写入（运行结束才有完整 entries） */
+/** 任务运行日志：每任务一文件，JSONL 追加（每次运行追加 header + entries），按行数轮转 */
+const TASK_LOG_MAX_LINES = 2000
+
 function taskLogFile(taskId: string): string {
   return `${LOG_DIR}/task-${taskId}.jsonl`
-}
-
-export async function writeTaskRunLog(
-  taskId: string,
-  entries: RunLogEntry[],
-  meta: {
-    id: string
-    startedAt: string
-    finishedAt?: string
-    duration: string
-    status: 'success' | 'error' | 'interrupted'
-    trigger: 'schedule' | 'manual' | 'sidecar'
-    demo: boolean
-  },
-): Promise<void> {
-  await songloft.fs.mkdir(LOG_DIR, { recursive: true })
-  const lines = entries.map((e) => JSON.stringify(e)).join('\n')
-  const envelope = { ...meta, taskId, entries: undefined, ...{ lines: undefined } }
-  // 首行存运行元数据，后续行存逐条日志（读取时区分）
-  const payload = `${JSON.stringify({ ...envelope, kind: 'run-header' })}\n${entries
-    .map((e) => JSON.stringify({ ...e, kind: 'run-entry' }))
-    .join('\n')}\n`
-  await songloft.fs.writeFile(taskLogFile(taskId), payload, { encoding: 'utf8' })
-  void lines
 }
 
 export type TaskRunLogMeta = {
@@ -133,42 +111,61 @@ export type TaskRunLogMeta = {
   startedAt: string
   finishedAt?: string
   duration: string
-  status: 'success' | 'error' | 'interrupted'
-  trigger: 'schedule' | 'manual' | 'sidecar'
+  status: 'success' | 'failed' | 'running'
+  trigger: 'schedule' | 'manual'
   demo: boolean
 }
 
-export async function readTaskRunLog(taskId: string): Promise<{
-  meta: TaskRunLogMeta | null
-  entries: RunLogEntry[]
-}> {
+export async function appendTaskRunLog(
+  taskId: string,
+  entries: RunLogEntry[],
+  meta: TaskRunLogMeta,
+): Promise<void> {
+  await songloft.fs.mkdir(LOG_DIR, { recursive: true })
+  // 首行存运行元数据，后续行存逐条日志（读取时按 header 分批）
+  const payload = [
+    JSON.stringify({ ...meta, taskId, kind: 'run-header' }),
+    ...entries.map((e) => JSON.stringify({ ...e, kind: 'run-entry' })),
+  ].join('\n')
+  const file = taskLogFile(taskId)
+  await songloft.fs.appendFile(file, `${payload}\n`, { encoding: 'utf8' })
+  // 行数轮转：运行频率低，整读裁剪可接受；截断的孤儿条目由读取端跳过
+  const raw = await songloft.fs.readFile(file, { encoding: 'utf8' })
+  const lines = raw.split('\n').filter((line) => line.trim() !== '')
+  if (lines.length > TASK_LOG_MAX_LINES) {
+    await songloft.fs.writeFile(file, `${lines.slice(-TASK_LOG_MAX_LINES).join('\n')}\n`, {
+      encoding: 'utf8',
+    })
+  }
+}
+
+export type TaskRunBatch = { meta: TaskRunLogMeta; entries: RunLogEntry[] }
+
+/** 读单任务全部运行批次（文件内顺序，最新在末尾） */
+export async function readTaskRuns(taskId: string): Promise<TaskRunBatch[]> {
   try {
     const raw = await songloft.fs.readFile(taskLogFile(taskId), { encoding: 'utf8' })
-    const lines = raw.split('\n').filter((line) => line.trim() !== '')
-    let meta: TaskRunLogMeta | null = null
-    const entries: RunLogEntry[] = []
-    for (const line of lines) {
+    const batches: TaskRunBatch[] = []
+    let current: TaskRunBatch | null = null
+    for (const line of raw.split('\n')) {
+      if (line.trim() === '') continue
       try {
         const obj = JSON.parse(line) as Record<string, unknown>
         if (obj.kind === 'run-header') {
           delete obj.kind
-          meta = obj as unknown as TaskRunLogMeta
-        } else if (obj.kind === 'run-entry') {
+          delete obj.taskId
+          current = { meta: obj as unknown as TaskRunLogMeta, entries: [] }
+          batches.push(current)
+        } else if (obj.kind === 'run-entry' && current) {
           delete obj.kind
-          entries.push(obj as unknown as RunLogEntry)
+          current.entries.push(obj as unknown as RunLogEntry)
         }
       } catch {
         // 跳过损坏行
       }
     }
-    return { meta, entries }
+    return batches
   } catch {
-    return { meta: null, entries: [] }
+    return []
   }
-}
-
-/** 最近一次运行的日志（任务弹窗 / 日志页最新批次） */
-export async function readLatestRunEntries(taskId: string, keep: number): Promise<RunLogEntry[]> {
-  const { entries } = await readTaskRunLog(taskId)
-  return entries.slice(-keep)
 }

@@ -4,11 +4,35 @@
 
 import { jsonResponse } from '@songloft/plugin-sdk'
 import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
-import { clearActivityLogs, initLogger, logActivity, readActivityLogs } from '../lib/logger'
+import { enqueueRun, getCurrentRun } from '../lib/executor'
+import {
+  clearActivityLogs,
+  initLogger,
+  logActivity,
+  readActivityLogs,
+  readTaskRuns,
+} from '../lib/logger'
 import { resolveMusicRoot } from '../lib/music-root'
 import { scanLibrary } from '../lib/scanner'
-import { getGeneralSettings, getSources, setGeneralSettings, setSources } from '../lib/storage'
-import type { GeneralSettings, LibraryStats, ScrapeSource } from '../lib/types'
+import { startScheduler } from '../lib/scheduler'
+import {
+  genId,
+  getGeneralSettings,
+  getRunHistory,
+  getSources,
+  getTasks,
+  setGeneralSettings,
+  setRunHistory,
+  setSources,
+  setTasks,
+} from '../lib/storage'
+import type {
+  GeneralSettings,
+  LibraryStats,
+  ScheduleSpec,
+  ScheduleTask,
+  ScrapeSource,
+} from '../lib/types'
 
 /** 路由依赖（main.ts 注入探测函数，避免循环依赖） */
 export type RouteDeps = {
@@ -26,6 +50,7 @@ export function registerRoutes(d: RouteDeps): void {
   void initLogger({
     getRetention: async () => (await getGeneralSettings()).logRetention,
   })
+  startScheduler()
 }
 
 function parseBody(req: HTTPRequest): Record<string, unknown> {
@@ -219,13 +244,213 @@ route('PUT', '/api/sources', async (req) => {
   return jsonResponse({ sources: body.sources })
 })
 
+/* ---------- 任务 CRUD（P1） ---------- */
+
+/** 校验并归一化任务体（POST/PUT 共用）；非法字段回退默认或拒绝 */
+function sanitizeTaskBody(body: Record<string, unknown>): Partial<ScheduleTask> {
+  const out: Partial<ScheduleTask> = {}
+  if (typeof body.name === 'string' && body.name.trim()) out.name = body.name.trim().slice(0, 60)
+  if (typeof body.enabled === 'boolean') out.enabled = body.enabled
+  if (typeof body.demo === 'boolean') out.demo = body.demo
+  if (typeof body.directory === 'string') out.directory = body.directory
+  if (Array.isArray(body.subtasks)) out.subtasks = body.subtasks as ScheduleTask['subtasks']
+  if (Array.isArray(body.subtaskOrder))
+    out.subtaskOrder = body.subtaskOrder as ScheduleTask['subtaskOrder']
+  if (body.subtaskSettings && typeof body.subtaskSettings === 'object') {
+    out.subtaskSettings = body.subtaskSettings as ScheduleTask['subtaskSettings']
+  }
+  if (body.subtaskFlags && typeof body.subtaskFlags === 'object') {
+    out.subtaskFlags = body.subtaskFlags as ScheduleTask['subtaskFlags']
+  }
+  if (body.schedule && typeof body.schedule === 'object') {
+    const spec = body.schedule as Partial<ScheduleSpec> & { kind?: string }
+    if (spec.kind === 'interval' && typeof spec.every === 'number' && spec.every >= 1) {
+      out.schedule = { kind: 'interval', every: Math.round(spec.every), unit: spec.unit ?? 'hour' }
+    } else if (spec.kind === 'daily' && typeof spec.time === 'string') {
+      out.schedule = { kind: 'daily', time: spec.time }
+    } else if (
+      spec.kind === 'weekly' &&
+      Array.isArray(spec.weekdays) &&
+      typeof spec.time === 'string'
+    ) {
+      out.schedule = { kind: 'weekly', weekdays: spec.weekdays, time: spec.time }
+    } else if (
+      spec.kind === 'monthly' &&
+      Array.isArray(spec.days) &&
+      typeof spec.time === 'string'
+    ) {
+      out.schedule = { kind: 'monthly', days: spec.days, time: spec.time }
+    } else if (spec.kind === 'once' && typeof spec.datetime === 'string') {
+      out.schedule = { kind: 'once', datetime: spec.datetime }
+    }
+  }
+  return out
+}
+
+function taskIdFromPath(path: string): string | null {
+  const m = /\/api\/tasks\/([^/]+)(\/.*)?$/.exec(path)
+  return m ? decodeURIComponent(m[1]) : null
+}
+
+route('GET', '/api/tasks', async () => {
+  const tasks = await getTasks()
+  const current = getCurrentRun()
+  return jsonResponse({ tasks, current, enabledCount: tasks.filter((t) => t.enabled).length })
+})
+
+route('POST', '/api/tasks', async (req) => {
+  const body = parseBody(req)
+  const patch = sanitizeTaskBody(body)
+  if (!patch.name) return jsonResponse({ error: '任务名称必填' }, 400)
+  const task: ScheduleTask = {
+    id: genId('task'),
+    name: patch.name,
+    enabled: patch.enabled ?? false,
+    directory: patch.directory ?? '',
+    demo: patch.demo ?? false,
+    subtasks: patch.subtasks ?? [],
+    subtaskOrder: patch.subtaskOrder ?? patch.subtasks ?? [],
+    ...(patch.subtaskSettings ? { subtaskSettings: patch.subtaskSettings } : {}),
+    ...(patch.subtaskFlags ? { subtaskFlags: patch.subtaskFlags } : {}),
+    schedule: patch.schedule ?? { kind: 'daily', time: '02:00' },
+    lastRunAt: null,
+  }
+  const tasks = await getTasks()
+  tasks.push(task)
+  await setTasks(tasks)
+  await logActivity({ level: 'info', source: '刮削任务', message: `创建任务「${task.name}」` })
+  return jsonResponse({ task }, 201)
+})
+
+route('GET', '/api/tasks/:id', async (req) => {
+  const id = taskIdFromPath(req.path)
+  if (!id) return jsonResponse({ error: 'bad id' }, 400)
+  const tasks = await getTasks()
+  const task = tasks.find((t) => t.id === id)
+  if (!task) return jsonResponse({ error: 'task not found' }, 404)
+  return jsonResponse({ task, current: getCurrentRun() })
+})
+
+route('PUT', '/api/tasks/:id', async (req) => {
+  const id = taskIdFromPath(req.path)
+  if (!id) return jsonResponse({ error: 'bad id' }, 400)
+  const body = parseBody(req)
+  const patch = sanitizeTaskBody(body)
+  const tasks = await getTasks()
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return jsonResponse({ error: 'task not found' }, 404)
+  tasks[idx] = { ...tasks[idx], ...patch }
+  await setTasks(tasks)
+  await logActivity({
+    level: 'info',
+    source: '刮削任务',
+    message: `更新任务「${tasks[idx].name}」`,
+  })
+  return jsonResponse({ task: tasks[idx] })
+})
+
+route('DELETE', '/api/tasks/:id', async (req) => {
+  const id = taskIdFromPath(req.path)
+  if (!id) return jsonResponse({ error: 'bad id' }, 400)
+  const tasks = await getTasks()
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return jsonResponse({ error: 'task not found' }, 404)
+  const [removed] = tasks.splice(idx, 1)
+  await setTasks(tasks)
+  await logActivity({ level: 'info', source: '刮削任务', message: `删除任务「${removed.name}」` })
+  return jsonResponse({ success: true })
+})
+
+route('POST', '/api/tasks/:id/run', async (req) => {
+  const id = taskIdFromPath(req.path)
+  if (!id) return jsonResponse({ error: 'bad id' }, 400)
+  const body = parseBody(req)
+  const demo = typeof body.demo === 'boolean' ? body.demo : undefined
+  const ok = await enqueueRun(id, 'manual', demo)
+  if (!ok) return jsonResponse({ error: 'task not found' }, 404)
+  return jsonResponse({ success: true, current: getCurrentRun() })
+})
+
+route('GET', '/api/tasks/:id/runs', async (req) => {
+  const id = taskIdFromPath(req.path)
+  if (!id) return jsonResponse({ error: 'bad id' }, 400)
+  const history = await getRunHistory()
+  const summaries = history[id] ?? []
+  // 倒序返回（最新在前，与前端弹窗列表一致）
+  return jsonResponse({ runs: [...summaries].reverse() })
+})
+
+route('GET', '/api/tasks/current', async () => {
+  return jsonResponse({ current: getCurrentRun() })
+})
+
 route('GET', '/api/logs', async (req) => {
   const url = parseUrl(req)
   const type = url.searchParams.get('type') ?? 'activity'
   const level = url.searchParams.get('level')
   const q = url.searchParams.get('q')
+
+  if (type === 'task') {
+    // 定时任务日志：摊平全部任务的最近一次运行批次（按开始时间倒序）
+    const tasks = await getTasks()
+    const history = await getRunHistory()
+    const runs: {
+      id: string
+      taskId: string
+      taskName: string
+      startedAt: string
+      finishedAt?: string
+      duration: string
+      status: 'success' | 'failed' | 'running'
+      trigger: 'schedule' | 'manual'
+      demo: boolean
+      entries: { time: string; level: string; subtask?: string; message: string }[]
+    }[] = []
+    for (const task of tasks) {
+      const summaries = history[task.id] ?? []
+      const batches = await readTaskRuns(task.id)
+      const entriesByRun = new Map(batches.map((b) => [b.meta.id, b.entries]))
+      for (const summary of summaries.slice(-10)) {
+        runs.push({
+          id: summary.id,
+          taskId: task.id,
+          taskName: task.name,
+          startedAt: summary.startedAt,
+          ...(summary.finishedAt ? { finishedAt: summary.finishedAt } : {}),
+          duration: summary.duration,
+          status: summary.status,
+          trigger: summary.trigger,
+          demo: summary.demo,
+          entries: (entriesByRun.get(summary.id) ?? []).map((e) => ({
+            time: e.time,
+            level: e.level,
+            ...(e.subtask ? { subtask: e.subtask } : {}),
+            message: e.message,
+          })),
+        })
+      }
+    }
+    runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+    let filtered = runs
+    if (level) {
+      const levels = new Set(level.split(','))
+      filtered = filtered.filter((run) => run.entries.some((e) => levels.has(e.level)))
+    }
+    if (q) {
+      const needle = q.toLowerCase()
+      filtered = filtered.filter(
+        (run) =>
+          run.taskName.toLowerCase().includes(needle) ||
+          run.entries.some(
+            (e) => e.message.toLowerCase().includes(needle) || (e.subtask ?? '').includes(needle),
+          ),
+      )
+    }
+    return jsonResponse({ runs: filtered, total: filtered.length })
+  }
+
   if (type !== 'activity') {
-    return jsonResponse({ error: 'type 仅支持 activity（任务运行日志在 P1 提供）' }, 400)
+    return jsonResponse({ error: 'type 仅支持 activity | task' }, 400)
   }
   let logs = await readActivityLogs()
   if (level) {
@@ -247,8 +472,12 @@ route('GET', '/api/logs', async (req) => {
 route('DELETE', '/api/logs', async (req) => {
   const url = parseUrl(req)
   const type = url.searchParams.get('type') ?? 'activity'
+  if (type === 'task') {
+    await setRunHistory({})
+    return jsonResponse({ success: true })
+  }
   if (type !== 'activity') {
-    return jsonResponse({ error: 'type 仅支持 activity' }, 400)
+    return jsonResponse({ error: 'type 仅支持 activity | task' }, 400)
   }
   await clearActivityLogs()
   await logActivity({ level: 'info', source: '系统', message: '操作日志已清空' })

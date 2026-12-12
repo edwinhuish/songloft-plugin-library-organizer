@@ -10,8 +10,12 @@
      判定顺序：显式 VITE_API_MODE > window.SongloftPlugin 存在与否 > mock。
    ============================================================ */
 
-import { activityLogs as mockActivityLogs } from '@/data/mock-data'
-import type { ActivityLogEntry, RunLogLevel } from '@/data/mock-data'
+import {
+  activityLogs as mockActivityLogs,
+  initialTasks,
+  taskRunLogs as mockTaskRunLogs,
+} from '@/data/mock-data'
+import type { ActivityLogEntry, RunLogLevel, ScheduleTask, TaskRunLog } from '@/data/mock-data'
 
 export type ApiMode = 'host' | 'local' | 'mock'
 
@@ -156,4 +160,205 @@ export async function saveSettingsApi(settings: BootstrapResponse['settings']): 
 export async function saveSourcesApi(sources: BootstrapResponse['sources']): Promise<void> {
   if (apiMode === 'mock') return
   await request<unknown>('PUT', '/api/sources', { sources })
+}
+
+/* ============================================================
+   任务端点封装（P1）：后端 ScheduleTask.lastRunAt ↔ 前端 lastRun 展示文案；
+   运行批次含 trigger/demo 元数据（前端 TaskRunLog 只展示，字段并入 startedAt 文案）
+   ============================================================ */
+
+/** 后端任务形状（与 src/lib/types.ts 对齐） */
+type RemoteTask = Omit<ScheduleTask, 'lastRun'> & { demo: boolean; lastRunAt: string | null }
+
+/** CurrentRun（执行器当前运行状态） */
+export type CurrentRun = {
+  taskId: string
+  runId: string
+  demo: boolean
+  trigger: 'schedule' | 'manual'
+  subtaskIndex: number
+  subtask: string | null
+  processed: number
+  total: number
+  startedAt: string
+}
+
+export type TasksResponse = {
+  tasks: ScheduleTask[]
+  current: CurrentRun | null
+  enabledCount: number
+}
+
+/** ISO 时间 → 「上次执行」展示文案（与 mock 数据风格一致） */
+function describeLastRun(lastRunAt: string | null): string {
+  if (!lastRunAt) return '尚未执行'
+  const date = new Date(lastRunAt)
+  if (Number.isNaN(date.getTime())) return '尚未执行'
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const startOfDay = (value: Date) =>
+    new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
+  const dayDiff = Math.round((startOfDay(date) - startOfDay(new Date())) / 86_400_000)
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  if (dayDiff === 0) return `今天 ${clock}`
+  if (dayDiff === 1) return `昨天 ${clock}`
+  if (date.getFullYear() === new Date().getFullYear())
+    return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`
+}
+
+function remoteTaskToLocal(remote: RemoteTask): ScheduleTask {
+  const lastRun = describeLastRun(remote.lastRunAt)
+  return { ...remote, lastRun }
+}
+
+/** 前端任务体 → 后端（lastRun 文案不上传；任务级 demo 由已启用子任务的演练开关派生） */
+function localTaskToRemote(value: Omit<ScheduleTask, 'id' | 'lastRun'>): Record<string, unknown> {
+  const demo = value.subtasks.some((type) => value.subtaskFlags?.[type]?.demo === true)
+  return { ...value, demo }
+}
+
+/** 后端运行批次 → 前端 TaskRunLog（trigger/demo 并入批次时间文案） */
+function remoteRunToLocal(run: {
+  id: string
+  startedAt: string
+  finishedAt?: string
+  duration: string
+  status: TaskRunLog['status']
+  trigger: 'schedule' | 'manual'
+  demo: boolean
+  entries: TaskRunLog['entries']
+}): TaskRunLog {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const started = new Date(run.startedAt)
+  const clock = Number.isNaN(started.getTime())
+    ? run.startedAt
+    : `${pad(started.getMonth() + 1)}-${pad(started.getDate())} ${pad(started.getHours())}:${pad(started.getMinutes())}`
+  const tags = [run.demo ? '演练' : '正式', run.trigger === 'manual' ? '手动' : '定时']
+  return {
+    id: run.id,
+    startedAt: `${clock} · ${tags.join('/')}`,
+    ...(run.finishedAt ? { finishedAt: clock } : {}),
+    duration: run.duration,
+    status: run.status,
+    entries: run.entries,
+  }
+}
+
+/** 后端 /api/logs?type=task 行 → 前端日志行（任务名已由后端拼好） */
+export type TaskLogRun = {
+  id: string
+  taskId: string
+  taskName: string
+  startedAt: string
+  finishedAt?: string
+  duration: string
+  status: TaskRunLog['status']
+  trigger: 'schedule' | 'manual'
+  demo: boolean
+  entries: TaskRunLog['entries']
+}
+
+export async function fetchTasks(): Promise<TasksResponse> {
+  if (apiMode === 'mock') {
+    const tasks = [...initialTasks]
+    return {
+      tasks,
+      current: null,
+      enabledCount: tasks.filter((task) => task.enabled).length,
+    }
+  }
+  const data = await request<{
+    tasks: RemoteTask[]
+    current: CurrentRun | null
+    enabledCount: number
+  }>('GET', '/api/tasks')
+  return { ...data, tasks: data.tasks.map(remoteTaskToLocal) }
+}
+
+export async function createTask(
+  value: Omit<ScheduleTask, 'id' | 'lastRun'>,
+): Promise<ScheduleTask> {
+  if (apiMode === 'mock') {
+    return { ...value, id: `task-${Date.now()}`, lastRun: '尚未执行' }
+  }
+  const data = await request<{ task: RemoteTask }>('POST', '/api/tasks', localTaskToRemote(value))
+  return remoteTaskToLocal(data.task)
+}
+
+export async function updateTask(
+  id: string,
+  value: Omit<ScheduleTask, 'id' | 'lastRun'>,
+): Promise<ScheduleTask> {
+  if (apiMode === 'mock') {
+    return { ...value, id, lastRun: '尚未执行' }
+  }
+  const data = await request<{ task: RemoteTask }>(
+    'PUT',
+    `/api/tasks/${id}`,
+    localTaskToRemote(value),
+  )
+  return remoteTaskToLocal(data.task)
+}
+
+/** 启停/删除等轻量操作只需要发送差异字段 */
+export async function patchTask(id: string, patch: { enabled?: boolean }): Promise<ScheduleTask> {
+  if (apiMode === 'mock') return Promise.reject(new Error('mock 模式无远端任务'))
+  const data = await request<{ task: RemoteTask }>('PUT', `/api/tasks/${id}`, patch)
+  return remoteTaskToLocal(data.task)
+}
+
+export async function deleteTask(id: string): Promise<void> {
+  if (apiMode === 'mock') return
+  await request<unknown>('DELETE', `/api/tasks/${id}`)
+}
+
+export async function runTaskApi(id: string, demo?: boolean): Promise<CurrentRun | null> {
+  if (apiMode === 'mock') return null
+  const data = await request<{ success: boolean; current: CurrentRun | null }>(
+    'POST',
+    `/api/tasks/${id}/run`,
+    demo === undefined ? {} : { demo },
+  )
+  return data.current
+}
+
+/** 单任务的运行批次列表（最新在前）；mock 回假数据 */
+export async function fetchTaskRuns(taskId: string): Promise<TaskRunLog[]> {
+  if (apiMode === 'mock') return mockTaskRunLogs[taskId] ?? []
+  const data = await request<{ runs: Parameters<typeof remoteRunToLocal>[0][] }>(
+    'GET',
+    `/api/tasks/${taskId}/runs`,
+  )
+  return data.runs.map(remoteRunToLocal)
+}
+
+/** 定时任务日志（日志页 schedule 分区）：摊平行的原始批次 */
+export async function fetchTaskLogs(): Promise<TaskLogRun[]> {
+  if (apiMode === 'mock') {
+    const runs: TaskLogRun[] = []
+    for (const task of initialTasks) {
+      for (const batch of mockTaskRunLogs[task.id] ?? []) {
+        runs.push({
+          id: batch.id,
+          taskId: task.id,
+          taskName: task.name,
+          startedAt: batch.startedAt,
+          ...(batch.finishedAt ? { finishedAt: batch.finishedAt } : {}),
+          duration: batch.duration,
+          status: batch.status,
+          trigger: batch.entries.some((e) => e.message.includes('手动')) ? 'manual' : 'schedule',
+          demo: false,
+          entries: batch.entries,
+        })
+      }
+    }
+    return runs
+  }
+  const data = await request<{ runs: TaskLogRun[]; total: number }>('GET', '/api/logs?type=task')
+  return data.runs
+}
+
+export async function clearTaskLogs(): Promise<void> {
+  if (apiMode === 'mock') return
+  await request<unknown>('DELETE', '/api/logs?type=task')
 }

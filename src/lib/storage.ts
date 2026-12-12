@@ -13,6 +13,26 @@ export const STORAGE_KEYS = {
   runHistory: 'tasks/run-history',
 } as const
 
+/** 任务定义的形状校验（storage 里的旧数据可能不完整） */
+export function normalizeTask(raw: Partial<ScheduleTask> & { id?: string }): ScheduleTask | null {
+  if (!raw.id || typeof raw.name !== 'string') return null
+  const order = Array.isArray(raw.subtaskOrder) ? raw.subtaskOrder : []
+  const enabled = Array.isArray(raw.subtasks) ? raw.subtasks : order
+  return {
+    id: raw.id,
+    name: raw.name,
+    enabled: raw.enabled === true,
+    directory: typeof raw.directory === 'string' ? raw.directory : '',
+    demo: raw.demo === true,
+    subtasks: enabled,
+    subtaskOrder: order.length > 0 ? order : enabled,
+    ...(raw.subtaskSettings ? { subtaskSettings: raw.subtaskSettings } : {}),
+    ...(raw.subtaskFlags ? { subtaskFlags: raw.subtaskFlags } : {}),
+    schedule: raw.schedule ?? { kind: 'daily', time: '02:00' },
+    lastRunAt: typeof raw.lastRunAt === 'string' ? raw.lastRunAt : null,
+  }
+}
+
 async function readJson<T>(key: string, fallback: T): Promise<T> {
   try {
     const value = (await songloft.storage.get(key)) as T | null
@@ -61,7 +81,13 @@ export async function setSources(value: ScrapeSource[]): Promise<void> {
 }
 
 export async function getTasks(): Promise<ScheduleTask[]> {
-  return readJson<ScheduleTask[]>(STORAGE_KEYS.tasks, [])
+  const raw = await readJson<(ScheduleTask | (Partial<ScheduleTask> & { id?: string }))[]>(
+    STORAGE_KEYS.tasks,
+    [],
+  )
+  return raw
+    .map((item) => normalizeTask(item as Partial<ScheduleTask> & { id?: string }))
+    .filter((item): item is ScheduleTask => item !== null)
 }
 
 export async function setTasks(value: ScheduleTask[]): Promise<void> {
@@ -78,8 +104,8 @@ export type ScheduleTaskRunSummary = {
   startedAt: string
   finishedAt?: string
   duration: string
-  status: 'success' | 'error' | 'interrupted'
-  trigger: 'schedule' | 'manual' | 'sidecar'
+  status: 'success' | 'failed' | 'running'
+  trigger: 'schedule' | 'manual'
   demo: boolean
   entryCount: number
 }

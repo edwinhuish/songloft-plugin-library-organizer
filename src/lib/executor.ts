@@ -1,0 +1,168 @@
+/* ============================================================
+   执行器：串行队列（同时只跑一个任务）+ 当前运行状态（轮询端点读）
+   + 运行批次日志写入。所有推进点都是 await——VM 单线程锁在间隙放开。
+   ============================================================ */
+
+import { appendTaskRunLog } from './logger'
+import { shouldAutoDisable } from './schedule-due'
+import { appendRunSummary, genId, getTasks, setTasks } from './storage'
+import { SUBTASK_ADAPTERS } from './subtasks'
+import type { CurrentRun, RunLogEntry, RunTrigger, ScheduleTask } from './types'
+
+/** 心跳窗口（scheduler 与 executor 共享）：timed 周期的触发判定窗口 */
+export const HEARTBEAT_MS = 30_000
+
+let current: CurrentRun | null = null
+let running = false
+const queue: { task: ScheduleTask; trigger: RunTrigger; demo: boolean }[] = []
+
+export function getCurrentRun(): CurrentRun | null {
+  return current
+}
+
+/** 手动触发入口（路由 /api/tasks/:id/run 调用）；队列空且未运行时立即执行 */
+export async function enqueueRun(
+  taskId: string,
+  trigger: RunTrigger,
+  demo?: boolean,
+): Promise<boolean> {
+  const tasks = await getTasks()
+  const task = tasks.find((t) => t.id === taskId)
+  if (!task) return false
+  queue.push({ task, trigger, demo: demo ?? task.demo })
+  void drainQueue()
+  return true
+}
+
+async function drainQueue(): Promise<void> {
+  if (running) return
+  running = true
+  try {
+    while (queue.length > 0) {
+      const job = queue.shift()
+      if (job) await executeTask(job.task, job.trigger, job.demo)
+    }
+  } finally {
+    running = false
+  }
+}
+
+function humanDuration(ms: number): string {
+  const s = Math.round(ms / 1000)
+  if (s < 60) return `${s} 秒`
+  return `${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, '0')} 秒`
+}
+
+/** 执行单个任务：逐子任务推进 → 收集日志 → 写批次 → 更新 lastRunAt */
+async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolean): Promise<void> {
+  const runId = genId('run')
+  const startedAt = new Date()
+  const entries: RunLogEntry[] = []
+  current = {
+    taskId: task.id,
+    runId,
+    demo,
+    trigger,
+    subtaskIndex: -1,
+    subtask: null,
+    processed: 0,
+    total: 0,
+    startedAt: startedAt.toISOString(),
+  }
+
+  entries.push({
+    time: startedAt.toISOString().slice(11, 19),
+    level: 'info',
+    message: `${demo ? '演练运行' : '正式运行'}开始（触发：${trigger === 'schedule' ? '定时调度' : '手动'}）`,
+  })
+
+  let failed = false
+  const subtasks = task.subtasks.length > 0 ? task.subtasks : task.subtaskOrder
+  for (let i = 0; i < subtasks.length; i++) {
+    const type = subtasks[i]
+    if (!task.subtasks.includes(type)) continue // 未启用项跳过（占位）
+    current.subtaskIndex = i
+    current.subtask = type
+    current.processed = 0
+    current.total = 0
+
+    const adapter = SUBTASK_ADAPTERS[type]
+    const settings = task.subtaskSettings?.[type] ?? {}
+    try {
+      const result = await adapter({
+        task,
+        demo,
+        settings,
+        reportProgress: (patch) => {
+          if (current && current.runId === runId) Object.assign(current, patch)
+        },
+      })
+      entries.push(...result.entries)
+      if (result.failed) {
+        failed = true
+        // 失败即停止后续子任务（与前端「出错停止」开关语义一致；P1 固定停止）
+        entries.push({
+          time: new Date().toISOString().slice(11, 19),
+          level: 'error',
+          message: `子任务「${type}」失败，停止后续子任务`,
+        })
+        break
+      }
+    } catch (err) {
+      entries.push({
+        time: new Date().toISOString().slice(11, 19),
+        level: 'error',
+        subtask: type,
+        message: `子任务异常：${err instanceof Error ? err.message : String(err)}`,
+      })
+      failed = true
+      break
+    }
+  }
+
+  const finishedAt = new Date()
+  const status: 'success' | 'failed' = failed ? 'failed' : 'success'
+  entries.push({
+    time: finishedAt.toISOString().slice(11, 19),
+    level: failed ? 'error' : 'success',
+    message: failed ? '运行结束（有失败）' : '运行结束（成功）',
+  })
+
+  current = null
+
+  // 写批次日志 + 摘要 + 更新 lastRunAt
+  const duration = humanDuration(finishedAt.getTime() - startedAt.getTime())
+  try {
+    await appendTaskRunLog(task.id, entries, {
+      id: runId,
+      taskId: task.id,
+      startedAt: startedAt.toISOString(),
+      finishedAt: finishedAt.toISOString(),
+      duration,
+      status,
+      trigger,
+      demo,
+    })
+    await appendRunSummary({
+      id: runId,
+      taskId: task.id,
+      startedAt: startedAt.toISOString(),
+      finishedAt: finishedAt.toISOString(),
+      duration,
+      status,
+      trigger,
+      demo,
+      entryCount: entries.length,
+    })
+  } catch {
+    // 日志写失败不影响任务状态更新
+  }
+
+  const tasks = await getTasks()
+  const idx = tasks.findIndex((t) => t.id === task.id)
+  if (idx >= 0) {
+    tasks[idx].lastRunAt = finishedAt.toISOString()
+    if (!failed && shouldAutoDisable(tasks[idx])) tasks[idx].enabled = false
+    await setTasks(tasks)
+  }
+}

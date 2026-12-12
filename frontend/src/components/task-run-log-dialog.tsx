@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ScrollText, Search, X } from 'lucide-react'
+import { toast } from 'sonner'
 import { LEVEL_META, LEVEL_ORDER } from '@/components/log-meta'
 import { Button } from '@/components/ui/button'
 import {
@@ -9,8 +10,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { subtaskLabel, taskRunLogs } from '@/data/mock-data'
+import { subtaskLabel } from '@/data/mock-data'
 import type { RunLogLevel, ScheduleTask, TaskRunLog } from '@/data/mock-data'
+import { apiMode, fetchTaskRuns } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 type TaskRunLogDialogProps = {
@@ -30,8 +32,8 @@ const STATUS_META: Record<TaskRunLog['status'], { label: string; className: stri
  */
 export function TaskRunLogDialog({ task, onOpenChange }: TaskRunLogDialogProps) {
   const taskId = task?.id ?? null
-  const batches = taskId ? (taskRunLogs[taskId] ?? []) : []
 
+  const [batches, setBatches] = useState<TaskRunLog[]>([])
   const [renderedTaskId, setRenderedTaskId] = useState<string | null>(null)
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -41,10 +43,46 @@ export function TaskRunLogDialog({ task, onOpenChange }: TaskRunLogDialogProps) 
   // 换任务时重置到最新批次并清空筛选条件；用渲染期状态调整，避免 effect 内 setState
   if (renderedTaskId !== taskId) {
     setRenderedTaskId(taskId)
-    setSelectedRunId(batches[0]?.id ?? null)
+    setSelectedRunId(null)
     setQuery('')
     setLevels([])
+    setBatches([])
   }
+
+  // 宿主/本地模式：任务变化时拉取该任务的运行批次（await 之后的 setState）
+  useEffect(() => {
+    if (!taskId || apiMode === 'mock') return
+    let cancelled = false
+    fetchTaskRuns(taskId)
+      .then((runs) => {
+        if (!cancelled) {
+          setBatches(runs)
+          setSelectedRunId((prev) => prev ?? runs[0]?.id ?? null)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) toast.error('无法加载运行日志，请检查后端连接')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [taskId])
+
+  // mock 模式：直接读本地假数据
+  useEffect(() => {
+    if (!taskId || apiMode !== 'mock') return
+    let cancelled = false
+    import('@/data/mock-data').then(({ taskRunLogs }) => {
+      if (!cancelled) {
+        const runs = taskRunLogs[taskId] ?? []
+        setBatches(runs)
+        setSelectedRunId((prev) => prev ?? runs[0]?.id ?? null)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [taskId])
 
   const log = batches.find((item) => item.id === selectedRunId) ?? batches[0]
   const entries = log?.entries ?? []

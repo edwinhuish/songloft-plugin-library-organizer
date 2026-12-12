@@ -103,21 +103,31 @@ export type SubtaskType =
 
 export type IntervalUnit = 'minute' | 'hour' | 'day'
 
+/** 执行周期：与前端 ScheduleSpec 同构（interval 的 every/unit 命名对齐前端） */
 export type ScheduleSpec =
-  { kind: 'interval'; unit: IntervalUnit; value: number } | { kind: 'daily'; time: string }
+  | { kind: 'interval'; every: number; unit: IntervalUnit }
+  | { kind: 'daily'; time: string }
+  | { kind: 'weekly'; weekdays: number[]; time: string }
+  | { kind: 'monthly'; days: number[]; time: string }
+  | { kind: 'once'; datetime: string }
 
 export type ScheduleTask = {
   id: string
   name: string
   enabled: boolean
+  /** 扫描根目录（P1 固定曲库根；预留字段与前端对齐） */
+  directory: string
   demo: boolean
+  /** 已启用子任务（顺序即执行顺序） */
   subtasks: SubtaskType[]
-  /** 各子任务开启状态（key 缺失视为 false） */
-  flags: Partial<Record<SubtaskType, Record<string, boolean>>>
-  /** 各子任务参数设置（key 缺失视为目录默认值） */
-  settings: Partial<Record<SubtaskType, Record<string, SettingValue>>>
-  scopeFolderIds: string[]
+  /** 全部子任务位次（连续覆盖 7 项） */
+  subtaskOrder: SubtaskType[]
+  /** 各子任务设置值（key=子任务 type） */
+  subtaskSettings?: Record<string, Record<string, unknown>>
+  /** 各子任务运行开关（出错停止 / 演练模式覆盖） */
+  subtaskFlags?: Record<string, Record<string, boolean>>
   schedule: ScheduleSpec
+  /** 上次运行时间（ISO）；调度防重复依据 */
   lastRunAt: string | null
 }
 
@@ -142,14 +152,34 @@ export type RunLogEntry = {
   message: string
 }
 
+/** 一次运行的完整日志（含元数据头，与前端 TaskRunLog 同构） */
+export type TaskRunStatus = 'success' | 'failed' | 'running'
+
+export type RunTrigger = 'schedule' | 'manual'
+
 export type TaskRunLog = {
   id: string
   taskId: string
   startedAt: string
   finishedAt?: string
   duration: string
-  status: 'success' | 'error' | 'interrupted'
-  trigger: 'schedule' | 'manual' | 'sidecar'
+  status: TaskRunStatus
+  trigger: RunTrigger
   demo: boolean
   entries: RunLogEntry[]
+}
+
+/** 执行器当前运行状态（轮询端点返回） */
+export type CurrentRun = {
+  taskId: string
+  runId: string
+  demo: boolean
+  trigger: RunTrigger
+  /** 当前执行的子任务在 subtasks 中的下标 */
+  subtaskIndex: number
+  subtask: SubtaskType | null
+  /** 已处理文件数（由子任务适配器上报） */
+  processed: number
+  total: number
+  startedAt: string
 }

@@ -467,21 +467,28 @@ QuickJS 沙箱内运行，SDK `@songloft/plugin-sdk`。**单 VM 单线程**：HT
 src/
 ├── main.ts            # 入口：生命周期 + onHTTPRequest 分发；ffmpeg/服务端版本探测注入 routes
 ├── lib/
-│   ├── types.ts       # 与前端共享类型（LibraryTrack/LibraryStats/GeneralSettings/ScrapeSource）
-│   ├── storage.ts     # songloft.storage 封装（settings/sources/tasks 键控读写 + schema 回退默认值）
-│   ├── logger.ts      # 双通道日志 JSONL（logs/activity.jsonl + task-{id}.jsonl），按 logRetention 轮转
+│   ├── types.ts       # 与前端共享类型（LibraryTrack/LibraryStats/GeneralSettings/ScrapeSource/ScheduleTask/ScheduleSpec/RunLogEntry…）
+│   ├── storage.ts     # songloft.storage 封装（settings/sources/tasks/runHistory 键控读写 + schema 回退默认值）
+│   ├── schedule-due.ts# 调度判定纯函数 isTaskDue/shouldAutoDisable（interval 槽位 + timed 窗口 + once）
+│   ├── subtasks.ts    # 子任务适配器：copyAdapter（fs base64 读写 music://）、organizeAdapter（songs.organizePreview/organize）、其余 placeholder
+│   ├── executor.ts    # 串行执行队列：enqueueRun→drainQueue→executeTask（分片 await、CurrentRun 状态、run 日志落盘）
+│   ├── scheduler.ts   # 30s 心跳 tick：到期任务写 lastRunAt 防重复 → enqueueRun(id,'schedule')
+│   ├── logger.ts      # 双通道日志 JSONL（logs/activity.jsonl + logs/task-{id}.jsonl 多批次追加），按条数轮转
 │   ├── music-root.ts  # music_path 推导：songs.list 首个 local 歌曲路径前缀求公共目录（宿主无直接 API）
 │   └── scanner.ts     # 递归 readdir(music://)（MAX_DEPTH=6 防环）→ 文件树 + tracks（host/orphan 合并视图）
 └── routes/index.ts    # 薄路由层：参数解析 + 服务调用；registerRoutes(deps) 依赖注入探测函数
 ```
 
-路由清单（P0）：`GET /api/bootstrap`（版本+统计+设置+检索源聚合）、`GET/PUT /api/settings`、`GET/PUT /api/sources`、`GET/DELETE /api/logs?type=activity`（level/q 过滤在服务端）、`GET /api/library/tree`、`GET /api/library/tracks`。
+路由清单（P0+P1）：`GET /api/bootstrap`（版本+统计+设置+检索源聚合）、`GET/PUT /api/settings`、`GET/PUT /api/sources`、`GET/DELETE /api/logs?type=activity|task`（level/q 过滤在服务端）、`GET /api/library/tree`、`GET /api/library/tracks`、`GET/POST /api/tasks`、`GET/PUT/DELETE /api/tasks/:id`、`POST /api/tasks/:id/run`（手动触发，body 可传 demo）、`GET /api/tasks/:id/runs`（运行批次倒序）、`GET /api/tasks/current`（执行器当前状态）。
 
 关键约束：
-1. **fs 10MB 单文件上限**——日志/缓存一律 JSONL 追加 + 条数轮转（`readAndRotate`），不要整块 JSON 堆积。
+1. **fs 10MB 单文件上限**——日志/缓存一律 JSONL 追加 + 条数轮转（`readAndRotate`/`appendTaskRunLog`），不要整块 JSON 堆积。
 2. **music_path 推导是启发式**——空曲库或全 remote 歌曲时返回 `null`，调用方必须处理降级（bootstrap 的 `stats.musicPath` 可为 null）。
 3. 类型导入两行式、禁 any 等 §3.4 约束对 `src/` 同样生效（React 规则除外）。
 4. `scanner.ts` 的 `walk` 是逐目录 await 的 BFS——每次 readdir 之间让出锁，未来加大扫描量时保持该模式。
+5. **任务运行日志是多批次 JSONL**——每次运行追加一个 `run-header` 行 + N 条 `run-entry` 行到 `logs/task-{id}.jsonl`（`appendTaskRunLog`），读取端 `readTaskRuns` 按 header 分批；单任务文件 2000 行轮转，截断的孤儿条目由读取端跳过。
+6. **调度防重复**——scheduler tick 命中到期任务时**先写 lastRunAt 再入队**（QuickJS 只在 await 交错，30s tick 窗口内重复入队会双跑）；interval 按槽位对齐（分钟/小时对齐 N 倍数、天按 1970 锚点），timed 在心跳窗口命中时:分且 lastRunAt 早于槽位起点才触发，once 成功后自动 `enabled=false`。
+7. **执行器串行**——`drainQueue` 一次只跑一个任务，失败即停该任务后续子任务；`getCurrentRun()` 暴露进度（subtaskIndex/processed/total），子任务适配器通过 `reportProgress` 上报。
 
 ### 4.21 前端 API 层（`frontend/src/lib/api.ts`，三模式）
 
@@ -495,6 +502,8 @@ src/
 1. mock 模式下页面行为与历史版本完全一致（localStorage 设置、mock 统计汇总）——**不要**让页面直接 import mock 绕过 api.ts，新增端点先在 api.ts 加封装 + mock 分支。
 2. 页面用 `apiMode === 'mock'` 判断是否发起请求；bootstrap 拉取失败 toast 降级为本地演示数据，不白屏。
 3. 设置页/日志页的远端状态是**覆盖式**（`setRemote(data)` 整体替换），本地编辑仍即时写 localStorage——两层存储并存，宿主模式以后端为准。
+4. **字段映射收口在 api.ts**——后端 `ScheduleTask.lastRunAt` ↔ 前端 `lastRun` 展示文案（`describeLastRun`）、运行批次的 `trigger/demo` 元数据并入批次时间文案（`remoteRunToLocal`），页面层不感知后端原始形状。
+5. 任务页启停走 `patchTask` 乐观更新（失败回滚 + toast）；运行日志弹窗与日志页 schedule 分区分别走 `fetchTaskRuns(taskId)` 与 `fetchTaskLogs()`（`/api/logs?type=task` 摊平行，含后端拼好的 taskName）。
 
 ---
 
