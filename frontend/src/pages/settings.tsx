@@ -19,15 +19,7 @@ import { Input } from '@/components/ui/input'
 import { MultiSelect } from '@/components/ui/multi-select'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import {
-  FFMPEG_VERSION,
-  GENERAL_SETTINGS,
-  PLUGIN_VERSION,
-  SCRAPE_SOURCES,
-  SERVER_VERSION,
-  folderTree,
-  tracks,
-} from '@/data/mock-data'
+import { GENERAL_SETTINGS } from '@/data/mock-data'
 import type { ScrapeSource, SettingValue, SubtaskSettings } from '@/data/mock-data'
 import {
   apiMode,
@@ -54,7 +46,6 @@ import type {
   SourceTestResult,
   SpotifyCustomOptions,
 } from '@/lib/api'
-import { countTracks, flattenFolders } from '@/lib/library'
 import { cn } from '@/lib/utils'
 
 const STORAGE_KEY = 'media-library-settings'
@@ -177,11 +168,6 @@ const OPTIONAL_CRED_FIELDS: Record<string, string[]> = {
   qq: ['cookie'],
 }
 
-/** mock 模式（无后端）下的源配置对照表，保持与后端注册表一致 */
-const MOCK_SOURCE_META: Record<string, string[]> = {
-  spotify: ['clientId', 'clientSecret'],
-}
-
 type GeneralSettings = BootstrapResponse['settings']
 
 function loadGeneral(): GeneralSettings {
@@ -215,19 +201,19 @@ const GENERAL_FALLBACK: GeneralSettings = {
 }
 
 export function SettingsPage() {
-  const [sources, setSources] = useState<ScrapeSource[]>(SCRAPE_SOURCES)
+  const [sources, setSources] = useState<ScrapeSource[]>([])
   const [credentials, setCredentials] = useState<Record<string, SourceCredentials>>({})
-  /** 源 id → 必需凭据字段（由后端注册表推导；mock 模式用本地兜底） */
-  const [sourceMeta, setSourceMeta] = useState<Record<string, string[]>>(
-    apiMode === 'mock' ? MOCK_SOURCE_META : {},
-  )
-  /** 声纹全局默认值（宿主模式下与 general.voiceprint 同源，改动即时落库） */
+  /** 源 id → 必需凭据字段（由后端注册表推导，见 bootstrap.sourceMeta） */
+  const [sourceMeta, setSourceMeta] = useState<Record<string, string[]>>({})
+  /** 声纹全局默认值（与 general.voiceprint 同源，改动即时落库） */
   const [voiceprint, setVoiceprint] = useState<SubtaskSettings['voiceprint']>(
     () => loadGeneral().voiceprint ?? {},
   )
   const [general, setGeneral] = useState<GeneralSettings>(loadGeneral)
-  /** 宿主模式下 bootstrap 返回的真实数据（版本号/曲库统计）；mock 模式为 null 走本地汇总 */
+  /** bootstrap 返回的真实数据（版本号/曲库统计/源清单） */
   const [remote, setRemote] = useState<BootstrapResponse | null>(null)
+  /** bootstrap 是否已加载完成（用于区分「加载中」与「加载失败」） */
+  const [bootstrapped, setBootstrapped] = useState(false)
   /** 单源连通性测试状态（key=源 id） */
   const [testing, setTesting] = useState<Record<string, boolean>>({})
   const [testResults, setTestResults] = useState<Record<string, SourceTestResult>>({})
@@ -239,33 +225,40 @@ export function SettingsPage() {
   /** 每源基础配置（key=源 id，声纹用 'voiceprint'） */
   const [sourceOptions, setSourceOptions] = useState<Record<string, SourceOptions>>({})
 
-  // 宿主模式下拉取 bootstrap（版本号、曲库统计、已存设置）；mock 模式不发请求
+  // 挂载时拉取 bootstrap（版本号、曲库统计、已存设置、源清单）
   // set-state-in-effect 例外说明：这里只在挂载时发起一次异步请求，同步 setState
   // 位于 await 之后而非 effect 同步体，符合规则
   useEffect(() => {
-    if (apiMode === 'mock') return
     let cancelled = false
     fetchBootstrap()
       .then((data) => {
         if (cancelled) return
         setRemote(data)
         setSources(data.sources)
-        setGeneral(data.settings)
-        // threshold 前后端统一用 0-1 分数，与设置页输入框口径一致
-        setVoiceprint({
-          ...data.settings.voiceprint,
-          threshold:
-            typeof data.settings.voiceprint?.threshold === 'number'
-              ? data.settings.voiceprint.threshold
-              : 0.8,
-        })
         setCredentials(data.credentials ?? {})
         setAcoustidKey(data.acoustidKey ?? '')
         setSourceOptions(data.sourceOptions ?? {})
         setSourceMeta(Object.fromEntries((data.sourceMeta ?? []).map((m) => [m.id, m.requires])))
+        // mock 模式下后端保存是空操作，本地存储才是唯一真源，不能被演示默认值覆盖
+        if (apiMode !== 'mock') {
+          setGeneral(data.settings)
+          // threshold 前后端统一用 0-1 分数，与设置页输入框口径一致
+          setVoiceprint({
+            ...data.settings.voiceprint,
+            threshold:
+              typeof data.settings.voiceprint?.threshold === 'number'
+                ? data.settings.voiceprint.threshold
+                : 0.8,
+          })
+        }
+        setBootstrapped(true)
       })
-      .catch(() => {
-        if (!cancelled) toast.error('无法连接插件后端，显示本地演示数据')
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setBootstrapped(true)
+        toast.error('无法连接插件后端', {
+          description: err instanceof Error ? err.message : '曲库统计与版本信息暂不可用',
+        })
       })
     return () => {
       cancelled = true
@@ -443,46 +436,56 @@ export function SettingsPage() {
         {/* 曲库概况 */}
         <section className="flex flex-col gap-2.5">
           <SectionTitle icon={Database} title="曲库统计" hint="基于当前扫描结果汇总" />
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatCard icon={Music2} label="曲目总数" value={`${stats.trackCount}`} unit="首" />
-            <StatCard icon={Disc3} label="专辑数量" value={`${stats.albumCount}`} unit="张" />
-            <StatCard
-              icon={Fingerprint}
-              label="艺术家数量"
-              value={`${stats.artistCount}`}
-              unit="位"
-            />
-            <StatCard icon={Database} label="占用空间" value={stats.totalSize} unit="" />
-          </div>
-          <div className="rounded-2xl border border-outline-variant/50 bg-surface-lowest p-4 elevation-1">
-            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-              <p className="text-[12px] text-muted-foreground">
-                根目录
-                <span className="ml-2 font-mono text-[11.5px] text-foreground/85">
-                  {stats.musicPath ?? folderTree.path}
-                </span>
-              </p>
-              <p className="text-[12px] text-muted-foreground">
-                文件夹 <span className="tabular-nums text-foreground/85">{stats.folderCount}</span>
-                <span className="mx-1.5">·</span>
-                待整理 <span className="tabular-nums text-foreground/85">{stats.inboxCount}</span>
-                <span className="mx-1.5">·</span>
-                乱码文件{' '}
-                <span className="tabular-nums text-foreground/85">{stats.garbledCount}</span>
-              </p>
+          {stats ? (
+            <>
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <StatCard icon={Music2} label="曲目总数" value={`${stats.trackCount}`} unit="首" />
+                <StatCard icon={Disc3} label="专辑数量" value={`${stats.albumCount}`} unit="张" />
+                <StatCard
+                  icon={Fingerprint}
+                  label="艺术家数量"
+                  value={`${stats.artistCount}`}
+                  unit="位"
+                />
+                <StatCard icon={Database} label="占用空间" value={stats.totalSize} unit="" />
+              </div>
+              <div className="rounded-2xl border border-outline-variant/50 bg-surface-lowest p-4 elevation-1">
+                <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+                  <p className="text-[12px] text-muted-foreground">
+                    根目录
+                    <span className="ml-2 font-mono text-[11.5px] text-foreground/85">
+                      {stats.musicPath ?? '未配置'}
+                    </span>
+                  </p>
+                  <p className="text-[12px] text-muted-foreground">
+                    文件夹{' '}
+                    <span className="tabular-nums text-foreground/85">{stats.folderCount}</span>
+                    <span className="mx-1.5">·</span>
+                    待整理{' '}
+                    <span className="tabular-nums text-foreground/85">{stats.inboxCount}</span>
+                    <span className="mx-1.5">·</span>
+                    乱码文件{' '}
+                    <span className="tabular-nums text-foreground/85">{stats.garbledCount}</span>
+                  </p>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {stats.formatBreakdown.map(([format, count]) => (
+                    <span
+                      key={format}
+                      className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-1 text-[11px] text-secondary-foreground"
+                    >
+                      {format}
+                      <span className="tabular-nums opacity-70">{count}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="rounded-2xl border border-outline-variant/50 bg-surface-lowest p-6 text-center text-[12.5px] text-muted-foreground elevation-1">
+              {bootstrapped ? '曲库统计加载失败，请检查插件后端连接' : '正在汇总曲库统计…'}
             </div>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {stats.formatBreakdown.map(([format, count]) => (
-                <span
-                  key={format}
-                  className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-1 text-[11px] text-secondary-foreground"
-                >
-                  {format}
-                  <span className="tabular-nums opacity-70">{count}</span>
-                </span>
-              ))}
-            </div>
-          </div>
+          )}
         </section>
 
         {/* 网络检索源（含声纹识别） */}
@@ -1391,21 +1394,21 @@ export function SettingsPage() {
             <VersionRow
               icon={Disc3}
               label="插件版本"
-              value={remote?.pluginVersion ?? PLUGIN_VERSION}
+              value={remote?.pluginVersion ?? '读取中…'}
               hint="曲库整理 · library-organizer"
               last={false}
             />
             <VersionRow
               icon={Server}
               label="服务端版本"
-              value={remote?.serverVersion ?? SERVER_VERSION}
+              value={remote?.serverVersion ?? '读取中…'}
               hint="Songloft 宿主服务（插件要求 ≥ 1.3.0）"
               last={false}
             />
             <VersionRow
               icon={Clapperboard}
               label="FFmpeg 版本"
-              value={remote?.ffmpegVersion ?? FFMPEG_VERSION}
+              value={remote?.ffmpegVersion ?? '读取中…'}
               hint="宿主机音视频工具，用于格式转换与 CUE 切割（songloft.command 检测）"
               last
             />
@@ -1416,9 +1419,10 @@ export function SettingsPage() {
                 <Button
                   variant="outline"
                   size="sm"
+                  disabled={!remote}
                   onClick={() =>
                     toast.success('已是最新版本', {
-                      description: `插件 ${remote?.pluginVersion ?? PLUGIN_VERSION}`,
+                      description: `插件 ${remote?.pluginVersion ?? '—'}`,
                     })
                   }
                 >
@@ -1432,9 +1436,10 @@ export function SettingsPage() {
                 <Button
                   variant="ghost"
                   size="sm"
+                  disabled={!remote}
                   onClick={() =>
                     toast.info('服务连接正常', {
-                      description: `Songloft ${remote?.serverVersion ?? SERVER_VERSION}`,
+                      description: `Songloft ${remote?.serverVersion ?? '—'}`,
                     })
                   }
                 >
@@ -1448,9 +1453,10 @@ export function SettingsPage() {
                 <Button
                   variant="ghost"
                   size="sm"
+                  disabled={!remote}
                   onClick={() =>
                     toast.success('FFmpeg 可用', {
-                      description: `songloft.command.exec('ffmpeg -version') → ${remote?.ffmpegVersion ?? FFMPEG_VERSION}`,
+                      description: `songloft.command.exec('ffmpeg -version') → ${remote?.ffmpegVersion ?? '—'}`,
                     })
                   }
                 >
@@ -1477,63 +1483,23 @@ const SOURCE_HINTS: Record<string, string> = {
   musicbrainz: '开源音乐百科，适合古典与小众发行版',
 }
 
-/** 曲库统计：宿主模式用后端聚合结果，mock 模式由 mock 数据即时汇总 */
+/** 曲库统计：只在拿到后端聚合结果时展示，未加载/失败均为空 */
 function buildStats(remoteStats: BootstrapResponse['stats'] | null) {
-  const folders = flattenFolders(folderTree).filter((folder) => folder.id !== 'root')
-  const inboxCount = countTracks(
-    folderTree.children?.find((item) => item.id === 'inbox') ?? folderTree,
-  )
-
-  if (remoteStats) {
-    const totalGb = remoteStats.totalSizeBytes / 1024 / 1024 / 1024
-    return {
-      trackCount: remoteStats.trackCount,
-      albumCount: remoteStats.albumCount,
-      artistCount: remoteStats.artistCount,
-      folderCount: remoteStats.folderCount,
-      inboxCount: remoteStats.orphanCount,
-      garbledCount: remoteStats.garbledCount,
-      formatBreakdown: Object.entries(remoteStats.formatCounts).sort((a, b) => b[1] - a[1]),
-      totalSize:
-        remoteStats.totalSizeBytes > 0
-          ? `${totalGb >= 1 ? totalGb.toFixed(2) : (totalGb * 1024).toFixed(0)}${totalGb >= 1 ? ' GB' : ' MB'}`
-          : '--',
-      musicPath: remoteStats.musicPath,
-    }
-  }
-
-  const trackCount = tracks.length
-  const albumCount = new Set(tracks.map((track) => `${track.artist} - ${track.album}`)).size
-  const artistCount = new Set(tracks.map((track) => track.artist)).size
-  const folderCount = folders.length
-  const garbledCount = tracks.filter((track) => track.garbled).length
-
-  const sizes: Record<string, number> = {}
-  for (const track of tracks) {
-    sizes[track.format] = (sizes[track.format] ?? 0) + 1
-  }
-  const formatBreakdown = Object.entries(sizes).sort((a, b) => b[1] - a[1])
-
-  // 粗略累加展示用总空间：MB 为基准，GB 进位
-  const totalMb = tracks.reduce((sum, track) => {
-    const value = Number.parseFloat(track.size)
-    if (Number.isNaN(value)) return sum
-    if (track.size.includes('GB')) return sum + value * 1024
-    return sum + value
-  }, 0)
-  const totalSize =
-    totalMb >= 1024 ? `${(totalMb / 1024).toFixed(2)} GB` : `${Math.round(totalMb)} MB`
-
+  if (!remoteStats) return null
+  const totalGb = remoteStats.totalSizeBytes / 1024 / 1024 / 1024
   return {
-    trackCount,
-    albumCount,
-    artistCount,
-    folderCount,
-    inboxCount,
-    garbledCount,
-    formatBreakdown,
-    totalSize,
-    musicPath: null as string | null,
+    trackCount: remoteStats.trackCount,
+    albumCount: remoteStats.albumCount,
+    artistCount: remoteStats.artistCount,
+    folderCount: remoteStats.folderCount,
+    inboxCount: remoteStats.orphanCount,
+    garbledCount: remoteStats.garbledCount,
+    formatBreakdown: Object.entries(remoteStats.formatCounts).sort((a, b) => b[1] - a[1]),
+    totalSize:
+      remoteStats.totalSizeBytes > 0
+        ? `${totalGb >= 1 ? totalGb.toFixed(2) : (totalGb * 1024).toFixed(0)}${totalGb >= 1 ? ' GB' : ' MB'}`
+        : '--',
+    musicPath: remoteStats.musicPath,
   }
 }
 

@@ -259,11 +259,56 @@ export type LibraryTracksResponse = {
    ============================================================ */
 
 export async function fetchBootstrap(): Promise<BootstrapResponse> {
-  if (apiMode === 'mock') {
-    // mock 模式下设置页读 data/mock-data.ts 的本地表，这里只为类型占位
-    throw new Error('mock 模式无 bootstrap')
-  }
+  if (apiMode === 'mock') return mockBootstrap()
   return request<BootstrapResponse>('GET', '/api/bootstrap')
+}
+
+/** mock 模式下的 bootstrap：由演示曲库即时汇总，形状与后端返回保持一致 */
+async function mockBootstrap(): Promise<BootstrapResponse> {
+  const { SCRAPE_SOURCES, PLUGIN_VERSION, SERVER_VERSION, FFMPEG_VERSION, folderTree, tracks } =
+    await import('@/data/mock-data')
+  const { flattenFolders } = await import('@/lib/library')
+  const formatCounts: Record<string, number> = {}
+  const artists = new Set<string>()
+  const albums = new Set<string>()
+  let garbledCount = 0
+  for (const track of tracks) {
+    formatCounts[track.format] = (formatCounts[track.format] ?? 0) + 1
+    if (track.artist && track.artist !== '未知艺术家') artists.add(track.artist)
+    if (track.album && track.album !== '未知专辑') albums.add(track.album)
+    if (track.garbled) garbledCount++
+  }
+  return {
+    pluginVersion: PLUGIN_VERSION,
+    serverVersion: SERVER_VERSION,
+    ffmpegVersion: FFMPEG_VERSION,
+    stats: {
+      trackCount: tracks.length,
+      albumCount: albums.size,
+      artistCount: artists.size,
+      // 演示数据没有真实文件大小，与后端 P0 一样留 0
+      totalSizeBytes: 0,
+      folderCount: Math.max(flattenFolders(folderTree).length - 1, 0),
+      orphanCount: 0,
+      garbledCount,
+      formatCounts,
+      musicPath: folderTree.path,
+    },
+    settings: {
+      writeBackToLibrary: true,
+      registerLyricsProvider: true,
+      registerCoversProvider: true,
+      demoByDefault: false,
+      logRetention: 2000,
+      scrapeTimeout: 15,
+      voiceprint: { threshold: 0.8 },
+    },
+    sources: SCRAPE_SOURCES,
+    credentials: {},
+    acoustidKey: '',
+    sourceOptions: {},
+    sourceMeta: [{ id: 'spotify', requires: ['clientId', 'clientSecret'] }],
+  }
 }
 
 /** 曲库文件夹树 + 曲目总数 + 根目录绝对路径 */
