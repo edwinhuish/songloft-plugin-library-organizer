@@ -1419,29 +1419,32 @@ export function SettingsPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={!remote}
-                  onClick={() =>
-                    toast.success('已是最新版本', {
-                      description: `插件 ${remote?.pluginVersion ?? '—'}`,
-                    })
-                  }
+                  disabled
+                  title="插件清单未配置 updateUrl，暂不支持在线检查"
                 >
                   检查插件更新
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="top">向更新源查询新版本</TooltipContent>
+              <TooltipContent side="top">未配置更新源（plugin.json updateUrl 为空）</TooltipContent>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={!remote}
-                  onClick={() =>
-                    toast.info('服务连接正常', {
-                      description: `Songloft ${remote?.serverVersion ?? '—'}`,
-                    })
-                  }
+                  onClick={async () => {
+                    try {
+                      const data = await fetchBootstrap()
+                      setRemote(data)
+                      toast.success('服务连接正常', {
+                        description: `Songloft ${data.serverVersion ?? '—'}`,
+                      })
+                    } catch (err) {
+                      toast.error('服务连接失败', {
+                        description: err instanceof Error ? err.message : String(err),
+                      })
+                    }
+                  }}
                 >
                   检查服务状态
                 </Button>
@@ -1453,12 +1456,23 @@ export function SettingsPage() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={!remote}
-                  onClick={() =>
-                    toast.success('FFmpeg 可用', {
-                      description: `songloft.command.exec('ffmpeg -version') → ${remote?.ffmpegVersion ?? '—'}`,
-                    })
-                  }
+                  onClick={async () => {
+                    try {
+                      const data = await fetchBootstrap()
+                      setRemote(data)
+                      if (data.ffmpegVersion) {
+                        toast.success('FFmpeg 可用', { description: data.ffmpegVersion })
+                      } else {
+                        toast.error('未检测到 FFmpeg', {
+                          description: '格式转换、CUE 切割与响度归一化将无法执行',
+                        })
+                      }
+                    } catch (err) {
+                      toast.error('FFmpeg 检测失败', {
+                        description: err instanceof Error ? err.message : String(err),
+                      })
+                    }
+                  }}
                 >
                   检测 FFmpeg
                 </Button>
