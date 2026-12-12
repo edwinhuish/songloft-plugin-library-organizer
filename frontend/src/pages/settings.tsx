@@ -55,14 +55,6 @@ const SOURCE_CRED_FIELDS: Record<
       type: 'password',
     },
   ],
-  migu: [
-    {
-      key: 'token',
-      label: 'Token',
-      placeholder: '网页版请求头里的 token 值',
-      type: 'password',
-    },
-  ],
   spotify: [
     { key: 'clientId', label: 'Client ID', placeholder: 'Spotify 应用 Client ID', type: 'text' },
     {
@@ -153,7 +145,7 @@ export function SettingsPage() {
     })
   }
 
-  /** 凭据输入变更：防抖 800ms 后整体保存（QQ Cookie/咪咕 Token/Spotify OAuth） */
+  /** 凭据输入变更：防抖 800ms 后整体保存（QQ Cookie / Spotify OAuth） */
   const credTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const updateCredential = (sourceId: string, field: keyof SourceCredentials, value: string) => {
     setCredentials((prev) => {
@@ -410,9 +402,9 @@ export function SettingsPage() {
 const SOURCE_HINTS: Record<string, string> = {
   qq: '曲名、歌手、专辑与封面，中文曲目覆盖广；建议配置 Cookie 以稳定检索',
   netease: '元数据与歌词齐全，支持按专辑整体匹配',
-  kugou: 'KRC 歌词与封面资源丰富',
+  kugou: 'KRC 歌词与封面资源丰富，免配置直接可用',
   kuwo: '华语老歌与影视原声补充源，免配置直接可用',
-  migu: '中国移动曲库，港澳台曲目较全；需配置 Token',
+  migu: '中国移动曲库，港澳台曲目较全，免配置直接可用',
   itunes: 'Apple 音乐库，欧美与日韩曲目标签规范',
   spotify: '国际曲库，艺人与专辑结构最规范；需配置 OAuth 应用凭据',
   musicbrainz: '开源音乐百科，适合古典与小众发行版',

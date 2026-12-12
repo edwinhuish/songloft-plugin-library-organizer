@@ -256,12 +256,11 @@ route('PUT', '/api/sources', async (req) => {
   return jsonResponse({ sources: body.sources })
 })
 
-/* ---------- 检索源凭据（QQ Cookie/咪咕 Token/Spotify OAuth） ---------- */
+/* ---------- 检索源凭据（QQ Cookie / Spotify OAuth） ---------- */
 
 /** 白名单：只允许已知源的已知凭据字段，杜绝任意键写入 */
 const CREDENTIAL_FIELDS: Record<string, readonly string[]> = {
   qq: ['cookie'],
-  migu: ['token'],
   spotify: ['clientId', 'clientSecret'],
 }
 

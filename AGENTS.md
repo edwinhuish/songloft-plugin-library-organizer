@@ -472,7 +472,7 @@ src/
 │   ├── schedule-due.ts# 调度判定纯函数 isTaskDue/shouldAutoDisable（interval 槽位 + timed 窗口 + once）
 │   ├── subtasks.ts    # 子任务适配器：copy / organize / garbled（双重编码还原）/ zh-convert（opencc-js）/ scrape（调 scrape-task）；split-cue、voiceprint 仍为 placeholder
 │   ├── scrape-task.ts # scrape 子任务主体：matchMode 三档评分匹配 + skipMatched 过滤 + songs.update 写入（演练模式零写入）
-│   ├── scrape-sources.ts # 检索源适配器：netease/kugou/itunes/musicbrainz 有 search；qq/kuwo/migu/spotify 需签名或 OAuth 无实现；fetchNeteaseLyric 供歌词 provider
+│   ├── scrape-sources.ts # 检索源适配器：netease/kugou/kuwo/migu/itunes/musicbrainz 免凭据可用；qq 需 Cookie、spotify 需 OAuth（凭据存 settings/credentials）；fetchNeteaseLyric 供歌词 provider
 │   ├── garbled.ts     # 双重编码还原（UTF-8→Latin-1 误读）：手写 UTF-8 解码器（QuickJS 无 TextEncoder）；GBK/Big5 不支持
 │   ├── zh-convert.ts  # opencc-js 封装：cn↔tw 双向转换器惰性创建复用；字典内嵌 bundle（约 2.2MB）
 │   ├── executor.ts    # 串行执行队列：enqueueRun→drainQueue→executeTask（分片 await、CurrentRun 状态、run 日志落盘）
@@ -498,7 +498,7 @@ src/
 
 | 子任务 | 实现 | 关键决策 |
 | --- | --- | --- |
-| `scrape` | `scrape-task.ts` + `scrape-sources.ts` | 5 源可用：网易老接口/酷狗 mobilecdn/iTunes/MusicBrainz + **酷我老接口**（免签名）；QQ（Cookie）/咪咕（Token）/Spotify（OAuth）已实装但**需设置页配凭据**，缺凭据跳过并日志提示；酷我响应是单引号伪 JSON（`parseKuwoPseudoJson` 剥壳后替换） |
+| `scrape` | `scrape-task.ts` + `scrape-sources.ts` | 6 源免凭据：网易老接口 / 酷狗 `songsearch.kugou.com/song_search_v2` / 酷我老接口（伪 JSON） / **咪咕 `c.musicapp.migu.cn`（`ua: Ios_migu` 免 Token）** / iTunes / MusicBrainz（字段限定 + 503 重试）；QQ 需 Cookie、Spotify 需 OAuth，设置页配好凭据后可用，缺凭据跳过并日志提示 |
 | `garbled` | `garbled.ts` 双重编码还原 | 只支持 UTF-8→Latin-1 误读还原（可逆）；GBK/Big5 需码表且宿主读盘后字节已不可逆，**不做**（日志说明）；手写 UTF-8 解码器因为 QuickJS 无 TextEncoder |
 | `zh-convert` | `zh-convert.ts`（opencc-js） | cn↔tw 双向；文件名经 `songs.organize` 重命名 + 标签经 `songs.update`；字典内嵌 bundle 约 2.2MB 是**可接受的**（纯 JS 无 Node builtin） |
 
@@ -510,7 +510,8 @@ src/
 5. **演练模式零写入**——`ctx.demo` 时只记录「将做什么」，`songs.update`/`songs.organize` 都不调用。
 6. **每个文件之间 `await new Promise(r => setTimeout(r, 0))` 让出锁**——批处理不能同步循环（§4.20 总则）。
 7. **provider 注册时机**——`syncProviders()` 在 onInit 与设置 PUT 后调用；宿主回调端点路径固定 `/lyric-search`、`/cover-search`，响应形状 `{lyric}` / `{cover_url}`，无结果返回 `{}`（不是 404）。
-8. **检索源凭据（P3）**——存独立 storage 键 `settings/credentials`（key=源 id，`getSourceCredentials/setSourceCredentials`），不并入 general settings；路由 `GET/PUT /api/credentials` 白名单校验（`CREDENTIAL_FIELDS`：qq.cookie / migu.token / spotify.clientId+clientSecret），其余键一律丢弃；`ScrapeSourceDef.requires` 描述所需凭据字段，`runScrapeSubtask` 启动时按 `requires` 全缺即跳过并 warn「在设置页 → 网络检索源里配置」；部分缺失仍会尝试。QQ Cookie 格式 `qm_keyst=...; uin=...`（浏览器 DevTools 复制整段）；咪咕 Token 从网页版请求头复制；Spotify 走 Client Credentials（POST /api/token，Basic 头**手写 UTF-8→base64**，QuickJS 无 btoa/Buffer），token 内存缓存按 expires_in 过期。设置页凭据输入按 `SOURCE_CRED_FIELDS` 渲染（password 型），前端 800ms 防抖整体 PUT。
+8. **检索源凭据**——存独立 storage 键 `settings/credentials`（key=源 id，`getSourceCredentials/setSourceCredentials`），不并入 general settings；路由 `GET/PUT /api/credentials` 白名单校验（`CREDENTIAL_FIELDS` 仅 qq.cookie / spotify.clientId+clientSecret），其余键一律丢弃；`ScrapeSourceDef.requires` 描述所需凭据字段，`runScrapeSubtask` 启动时按 `requires` 全缺即跳过并 warn「在设置页 → 网络检索源里配置」；部分缺失仍会尝试。QQ Cookie 格式 `qm_keyst=...; uin=...`（浏览器 DevTools 复制整段）；Spotify 走 Client Credentials（POST /api/token，Basic 头**手写 UTF-8→base64**，QuickJS 无 btoa/Buffer），token 内存缓存按 expires_in 过期。设置页凭据输入按 `SOURCE_CRED_FIELDS` 渲染（password 型），前端 800ms 防抖整体 PUT。
+9. **免凭据源的实测坑**——酷狗 `mobilecdn.kugou.com` HTTPS 证书 altname 不匹配，必须用 `songsearch.kugou.com/song_search_v2`，且标题/歌手带 `<em>` 高亮需剥离；酷我 `search.kuwo.cn/r.s` 缺 `ft=music&client=kt&strategy=2012` 等参数会命中电台库，封面是相对路径需拼 `img1.kuwo.cn/wmvpic/`；咪咕免 Token 靠 `ua: Ios_migu` + `appid: ce` 等头，响应需 `data.code === '000000'` 判成功；QQ `musicu.fcg` 免 Cookie 命中率极低（风控 code 2001），**不要**再尝试去掉 Cookie 的免凭据方案；MusicBrainz 关键词写成 `recording:"曲名" AND artist:"歌手"` 避免命中同名专辑/艺人，服务端偶发 503 需退避重试一次。
 
 ### 4.21 前端 API 层（`frontend/src/lib/api.ts`，三模式）
 

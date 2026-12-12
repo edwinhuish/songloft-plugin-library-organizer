@@ -1,6 +1,6 @@
 /* ============================================================
    联网检索源适配器：每个公开源一个 search 函数（fetch + 结构化解析）。
-   免签名源直接可用；需要凭据的源（QQ Cookie/咪咕 Token/Spotify OAuth）
+   免签名源直接可用；需要凭据的源（QQ Cookie / Spotify OAuth）
    在设置页配置后可用，缺凭据时按 requires 描述降级跳过。
    ============================================================ */
 
@@ -128,29 +128,43 @@ async function searchNetease(keyword: string, timeoutMs: number): Promise<Scrape
     .filter((hit) => hit.title !== '')
 }
 
-/* ---------- 酷狗音乐（mobilecdn 公开搜索） ---------- */
+/* ---------- 酷狗音乐（songsearch 公开搜索；字段含 <em> 高亮需清理） ---------- */
 
-type KugouInfo = {
-  songname?: unknown
-  singername?: unknown
-  albumname?: unknown
-  duration?: unknown
+type KugouItem = {
+  SongName?: unknown
+  SingerName?: unknown
+  AlbumName?: unknown
+  Duration?: unknown
+  Image?: unknown
+  MixSongID?: unknown
+}
+
+/** 酷狗搜索命中的标题/歌手带 <em> 高亮标签，按标签切分取纯文本 */
+function stripKugouHighlight(value: unknown): string {
+  return asString(value)
+    .replace(/<\/?em>/g, '')
+    .trim()
 }
 
 async function searchKugou(keyword: string, timeoutMs: number): Promise<ScrapeSearchHit[]> {
-  const url = `https://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=${encodeURIComponent(
+  const url = `https://songsearch.kugou.com/song_search_v2?keyword=${encodeURIComponent(
     keyword,
-  )}&page=1&pagesize=8`
-  const data = await fetchJson(url, timeoutMs)
-  if (!isRecord(data) || !isRecord(data.data) || !Array.isArray(data.data.info)) return []
-  return (data.data.info as KugouInfo[])
+  )}&page=1&pagesize=8&platform=WebFilter&format=json`
+  const data = await fetchJson(url, timeoutMs, { 'User-Agent': UA })
+  if (!isRecord(data) || !isRecord(data.data) || !Array.isArray(data.data.lists)) return []
+  return (data.data.lists as KugouItem[])
     .filter(isRecord)
     .map((item) => {
-      const duration = asNumber(item.duration)
+      const duration = asNumber(item.Duration)
+      // 酷狗封面模板用 {size} 占位，取 480 尺寸
+      const image = asString(item.Image).replace('{size}', '480')
+      const songId = asString(item.MixSongID)
       return {
-        title: asString(item.songname),
-        artist: asString(item.singername),
-        album: asString(item.albumname),
+        title: stripKugouHighlight(item.SongName),
+        artist: stripKugouHighlight(item.SingerName),
+        album: stripKugouHighlight(item.AlbumName),
+        ...(image ? { coverUrl: image.replace(/^http:/, 'https:') } : {}),
+        ...(songId ? { sourceSongId: songId } : {}),
         ...(duration && duration > 0 ? { durationSec: duration } : {}),
       }
     })
@@ -197,11 +211,23 @@ type MusicBrainzRecording = {
 }
 
 async function searchMusicBrainz(keyword: string, timeoutMs: number): Promise<ScrapeSearchHit[]> {
-  const url = `https://musicbrainz.org/ws/2/recording?query=${encodeURIComponent(keyword)}&fmt=json&limit=8`
-  const data = await fetchJson(url, timeoutMs, {
+  // 关键词按「歌手 曲名」传入，限定 recording 与 artist 字段做 AND 匹配，避免命中同名专辑/艺人
+  const parts = keyword.trim().split(/\s+/)
+  const query =
+    parts.length >= 2
+      ? `recording:"${parts.slice(1).join(' ')}" AND artist:"${parts[0]}"`
+      : `recording:"${keyword.trim()}"`
+  const url = `https://musicbrainz.org/ws/2/recording?query=${encodeURIComponent(query)}&fmt=json&limit=8`
+  const headers = {
     'User-Agent': 'SongloftLibraryOrganizer/0.1 (plugin)',
     Accept: 'application/json',
-  })
+  }
+  // 官方服务端偶发 503（busy / rate limit），失败后退避重试一次以降低空结果概率
+  let data = await fetchJson(url, timeoutMs, headers)
+  if (data === null) {
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    data = await fetchJson(url, timeoutMs, headers)
+  }
   if (!isRecord(data) || !Array.isArray(data.recordings)) return []
   return (data.recordings as MusicBrainzRecording[])
     .filter(isRecord)
@@ -318,6 +344,8 @@ type KuwoSong = {
   ALBUM?: unknown
   DURATION?: unknown
   MUSICRID?: unknown
+  MVPIC?: unknown
+  hts_MVPIC?: unknown
   web_albumpic_short?: unknown
 }
 
@@ -331,8 +359,42 @@ function decodeKuwoText(value: unknown): string {
     .trim()
 }
 
+/**
+ * 酷我封面：MVPI 类字段是「324/xx/xx/yyy.jpg」相对路径，需要拼到 img{1-4}.kuwo.cn/wmvpic；
+ * 相册短图是「120/s3s94/93/211513640.jpg」，替换尺寸段即可拿大图。
+ */
+function buildKuwoCover(item: KuwoSong): string {
+  const mvp = asString(item.hts_MVPIC) || asString(item.MVPIC)
+  if (mvp) {
+    if (/^https?:/.test(mvp)) return mvp.replace(/^http:/, 'https:')
+    return `https://img1.kuwo.cn/wmvpic/${mvp}`
+  }
+  const albumShort = asString(item.web_albumpic_short)
+  if (albumShort) {
+    const sized = albumShort.replace(/^120\//, '500/')
+    return `https://img1.kuwo.cn/star/albumcover/${sized}`
+  }
+  return ''
+}
+
 async function searchKuwo(keyword: string, timeoutMs: number): Promise<ScrapeSearchHit[]> {
-  const url = `https://search.kuwo.cn/r.s?all=${encodeURIComponent(keyword)}&pn=0&rn=8&rformat=json&encoding=utf8`
+  // 缺 ft/client/strategy 等参数时接口会跑到「电台/节目」库，命中与歌曲无关，必须补齐
+  const query = [
+    'vipver=1',
+    'client=kt',
+    'ft=music',
+    'cluster=0',
+    'strategy=2012',
+    'encoding=utf8',
+    'rformat=json',
+    'mobi=1',
+    'issubtitle=1',
+    'show_copyright_off=1',
+    'pn=0',
+    'rn=8',
+    `all=${encodeURIComponent(keyword)}`,
+  ].join('&')
+  const url = `https://search.kuwo.cn/r.s?${query}`
   const headers: Record<string, string> = { Referer: 'https://www.kuwo.cn/', 'User-Agent': UA }
   try {
     const res = await fetch(url, {
@@ -346,13 +408,13 @@ async function searchKuwo(keyword: string, timeoutMs: number): Promise<ScrapeSea
       .filter(isRecord)
       .map((item) => {
         const musicrid = asString(item.MUSICRID)
-        const pic = asString(item.web_albumpic_short)
+        const cover = buildKuwoCover(item)
         const duration = asNumber(item.DURATION)
         return {
           title: decodeKuwoText(item.SONGNAME) || decodeKuwoText(item.NAME),
           artist: decodeKuwoText(item.ARTIST),
           album: decodeKuwoText(item.ALBUM),
-          ...(pic ? { coverUrl: pic.replace('_300', '_500') } : {}),
+          ...(cover ? { coverUrl: cover } : {}),
           ...(musicrid ? { sourceSongId: musicrid.replace(/^MUSIC_/, '') } : {}),
           ...(duration && duration > 0 ? { durationSec: duration } : {}),
         }
@@ -363,59 +425,72 @@ async function searchKuwo(keyword: string, timeoutMs: number): Promise<ScrapeSea
   }
 }
 
-/* ---------- 咪咕音乐（jadeite 搜索接口；Token 从网页端请求头复制） ---------- */
+/* ---------- 咪咕音乐（musicapp 公开搜索；免 Token，靠 ua=Ios_migu 头通过校验） ---------- */
 
 type MiguSong = {
-  songName?: unknown
-  singerName?: unknown
-  albumName?: unknown
-  duration?: unknown
-  songId?: unknown
-  albumImg?: unknown
+  name?: unknown
+  singers?: unknown
+  albums?: unknown
+  imgItems?: unknown
   copyrightId?: unknown
+  contentId?: unknown
 }
 
-async function searchMigu(
-  keyword: string,
-  timeoutMs: number,
-  creds?: SourceCredentials,
-): Promise<ScrapeSearchHit[]> {
-  const token = creds?.token?.trim()
-  if (!token) return [] // 无 Token 必 403，直接跳过（上层日志说明）
-  const body = JSON.stringify({
-    text: keyword,
-    pageNo: 1,
-    pageSize: 8,
-    searchSwitch: { song: 1 },
+/** 从咪咕图片列表取封面，优先 imgSizeType=02（中等尺寸） */
+function pickMiguCover(images: unknown): string {
+  if (!Array.isArray(images)) return ''
+  const records = images.filter(isRecord)
+  const preferred = records.find((img) => asString(img.imgSizeType) === '02')
+  return asString((preferred ?? records[0])?.img)
+}
+
+async function searchMigu(keyword: string, timeoutMs: number): Promise<ScrapeSearchHit[]> {
+  const searchSwitch = JSON.stringify({
+    song: 1,
+    album: 0,
+    singer: 0,
+    tagSong: 1,
+    mvSong: 0,
+    bestShow: 1,
   })
+  const url =
+    'https://c.musicapp.migu.cn/v1.0/content/search_all.do' +
+    `?text=${encodeURIComponent(keyword)}&pageNo=1&pageSize=8&isCopyright=1&sort=1` +
+    `&searchSwitch=${encodeURIComponent(searchSwitch)}`
   const headers: Record<string, string> = {
-    token,
-    if_none_match: '*',
+    appid: 'ce',
+    channel: '014X031',
+    subchannel: '014X031',
+    ua: 'Ios_migu',
+    version: '6.8.8',
+    Origin: 'https://y.migu.cn',
+    Referer: 'https://y.migu.cn/app/v4/zt/2022/music/index.html',
     Accept: 'application/json, text/plain, */*',
-    Referer: 'https://m.music.migu.cn/v3/?channel=1001320029',
     'User-Agent': UA,
   }
-  const data = await fetchPostJson(
-    'https://jadeite.migu.cn/music_search/v2/search/searchAll',
-    body,
-    timeoutMs,
-    headers,
-  )
+  const data = await fetchJson(url, timeoutMs, headers)
   if (!isRecord(data) || data.code !== '000000') return []
-  const songResult = isRecord(data.songResult) ? data.songResult : {}
+  const songResult = isRecord(data.songResultData) ? data.songResultData : {}
   if (!Array.isArray(songResult.result)) return []
   return (songResult.result as MiguSong[])
     .filter(isRecord)
     .map((item) => {
-      const durationMs = asNumber(item.duration)
-      const fullId = asString(item.copyrightId) || asString(item.songId)
+      const singers = Array.isArray(item.singers)
+        ? item.singers
+            .filter(isRecord)
+            .map((s) => asString(s.name))
+            .filter(Boolean)
+        : []
+      const albums = Array.isArray(item.albums) ? item.albums.filter(isRecord) : []
+      const albumName = asString(albums[0]?.name)
+      const cover = pickMiguCover(item.imgItems)
+      const songId = asString(item.copyrightId) || asString(item.contentId)
       return {
-        title: asString(item.songName),
-        artist: asString(item.singerName),
-        album: asString(item.albumName),
-        ...(asString(item.albumImg) ? { coverUrl: asString(item.albumImg) } : {}),
-        ...(fullId ? { sourceSongId: fullId } : {}),
-        ...(durationMs && durationMs > 0 ? { durationSec: Math.round(durationMs / 1000) } : {}),
+        title: asString(item.name),
+        artist: singers.join('/'),
+        album: albumName,
+        ...(cover ? { coverUrl: cover } : {}),
+        ...(songId ? { sourceSongId: songId } : {}),
       }
     })
     .filter((hit) => hit.title !== '')
@@ -541,7 +616,7 @@ export const SCRAPE_SOURCE_DEFS: ScrapeSourceDef[] = [
   { id: 'qq', name: 'QQ音乐', requires: ['cookie'], search: searchQQ },
   { id: 'kugou', name: '酷狗音乐', search: searchKugou },
   { id: 'kuwo', name: '酷我音乐', search: searchKuwo },
-  { id: 'migu', name: '咪咕音乐', requires: ['token'], search: searchMigu },
+  { id: 'migu', name: '咪咕音乐', search: searchMigu },
   { id: 'itunes', name: 'iTunes', search: searchItunes },
   { id: 'spotify', name: 'Spotify', requires: ['clientId', 'clientSecret'], search: searchSpotify },
   { id: 'musicbrainz', name: 'MusicBrainz', search: searchMusicBrainz },
