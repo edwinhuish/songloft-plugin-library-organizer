@@ -1,6 +1,6 @@
 import { AudioLines, Disc3, Music2 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
-import type { AudioFormat, Track } from '@/data/mock-data'
+import type { AudioFormat, Track } from '@/data/library'
 import { cn } from '@/lib/utils'
 
 const GRID =

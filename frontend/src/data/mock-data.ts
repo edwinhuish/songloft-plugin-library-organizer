@@ -2,31 +2,7 @@
    演示数据（真实项目里由后端曲库扫描接口返回）
    ============================================================ */
 
-export type AudioFormat = 'FLAC' | 'WAV' | 'APE' | 'MP3' | 'M4A' | 'CUE'
-
-export type FolderNode = {
-  id: string
-  name: string
-  /** 完整路径，用于计算「选中文件夹及其所有子文件夹」 */
-  path: string
-  children?: FolderNode[]
-}
-
-export type Track = {
-  id: string
-  title: string
-  artist: string
-  album: string
-  format: AudioFormat
-  duration: string
-  size: string
-  bitrate: string
-  /** 所属叶子文件夹 id */
-  folderId: string
-  path: string
-  /** 文件名疑似乱码 */
-  garbled?: boolean
-}
+import type { FolderNode, Track } from '@/data/library'
 
 export const LIBRARY_ROOT = '/volume1/媒体库/音乐'
 

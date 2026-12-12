@@ -27,7 +27,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { BatchActionKey, FolderNode, SettingValue, Track } from '@/data/mock-data'
+import type { FolderNode, Track } from '@/data/library'
+import type { BatchActionKey, SettingValue } from '@/data/mock-data'
 import { cn } from '@/lib/utils'
 
 type ActionKey = BatchActionKey | 'close'

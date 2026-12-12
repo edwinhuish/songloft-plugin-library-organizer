@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react'
 import { ChevronRight, Folder, FolderOpen } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
-import type { FolderNode } from '@/data/mock-data'
+import type { FolderNode, Track } from '@/data/library'
 import { collectFolderIds, countTracks } from '@/lib/library'
 import { cn } from '@/lib/utils'
 
 type FolderTreeProps = {
   root: FolderNode
+  /** 全部曲目，用于统计每个文件夹下的曲目数 */
+  tracks: Track[]
   selectedIds: string[]
   onToggle: (id: string) => void
   onSelectAll: () => void
@@ -17,14 +19,16 @@ type FolderTreeProps = {
 
 export function FolderTree({
   root,
+  tracks,
   selectedIds,
   onToggle,
   onSelectAll,
   onClear,
   effectiveCount,
 }: FolderTreeProps) {
+  // 默认展开根节点与它的一级子目录：用户一眼能看到主要分类，深层目录按需展开
   const [expanded, setExpanded] = useState<Set<string>>(
-    () => new Set(['root', 'c-pop', 'rock', 'classical', 'ost']),
+    () => new Set([root.id, ...(root.children ?? []).map((child) => child.id)]),
   )
 
   const selected = useMemo(() => new Set(selectedIds), [selectedIds])
@@ -70,6 +74,7 @@ export function FolderTree({
         <TreeNode
           node={root}
           depth={0}
+          tracks={tracks}
           selected={selected}
           expanded={expanded}
           onToggle={onToggle}
@@ -90,6 +95,7 @@ export function FolderTree({
 function TreeNode({
   node,
   depth,
+  tracks,
   selected,
   expanded,
   onToggle,
@@ -97,6 +103,7 @@ function TreeNode({
 }: {
   node: FolderNode
   depth: number
+  tracks: Track[]
   selected: Set<string>
   expanded: Set<string>
   onToggle: (id: string) => void
@@ -105,7 +112,7 @@ function TreeNode({
   const hasChildren = Boolean(node.children && node.children.length > 0)
   const isOpen = expanded.has(node.id)
   const isSelected = selected.has(node.id)
-  const count = countTracks(node)
+  const count = countTracks(node, tracks)
   const childIds = collectFolderIds(node)
 
   // 子文件夹全选时父级显示为已选（半选态交由 Checkbox 的 indeterminate 表达）
@@ -193,6 +200,7 @@ function TreeNode({
               key={child.id}
               node={child}
               depth={depth + 1}
+              tracks={tracks}
               selected={selected}
               expanded={expanded}
               onToggle={onToggle}

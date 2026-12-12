@@ -2,8 +2,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { FolderOpen } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { Input } from '@/components/ui/input'
-import { folderTree } from '@/data/mock-data'
-import { listFolderPaths, isKnownDirectory, suggestDirectories } from '@/lib/library'
+import { isKnownDirectory, suggestDirectories } from '@/lib/library'
+import { useFolderPaths } from '@/lib/use-folder-paths'
 import { cn } from '@/lib/utils'
 
 /** 下拉最大高度（px），空间不足时按可用空间收缩 */
@@ -53,7 +53,7 @@ export function DirectoryInput({
   const [open, setOpen] = useState(false)
   const [menu, setMenu] = useState<MenuBox | null>(null)
 
-  const paths = useMemo(() => listFolderPaths(folderTree), [])
+  const paths = useFolderPaths()
   const suggestions = useMemo(() => suggestDirectories(paths, value), [paths, value])
   const knownDirectory = useMemo(() => isKnownDirectory(paths, value), [paths, value])
   // 选中叶子目录时虽无候选，仍保持下拉展开并给出空态提示

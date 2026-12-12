@@ -1,5 +1,4 @@
-import { tracks } from '@/data/mock-data'
-import type { FolderNode, Track } from '@/data/mock-data'
+import type { FolderNode, Track } from '@/data/library'
 
 /** 深度优先展开为数组 */
 export function flattenFolders(node: FolderNode): FolderNode[] {
@@ -21,20 +20,57 @@ export function findFolder(root: FolderNode, id: string): FolderNode | null {
 }
 
 /** 选中文件夹集合（含子文件夹）下的全部曲目 */
-export function tracksUnderFolders(root: FolderNode, selectedFolderIds: string[]): Track[] {
+export function tracksUnderFolders(
+  root: FolderNode,
+  allTracks: Track[],
+  selectedFolderIds: string[],
+): Track[] {
   if (selectedFolderIds.length === 0) return []
   const allowed = new Set<string>()
   for (const id of selectedFolderIds) {
     const folder = findFolder(root, id)
     if (folder) collectFolderIds(folder).forEach((fid) => allowed.add(fid))
   }
-  return tracks.filter((track) => allowed.has(track.folderId))
+  return allTracks.filter((track) => allowed.has(track.folderId))
 }
 
 /** 某文件夹（含子文件夹）下的曲目数量 */
-export function countTracks(folder: FolderNode): number {
+export function countTracks(folder: FolderNode, allTracks: Track[]): number {
   const ids = new Set(collectFolderIds(folder))
-  return tracks.filter((track) => ids.has(track.folderId)).length
+  return allTracks.filter((track) => ids.has(track.folderId)).length
+}
+
+const SIZE_UNIT_TO_MB: Record<string, number> = {
+  B: 1 / 1024 / 1024,
+  KB: 1 / 1024,
+  MB: 1,
+  GB: 1024,
+  TB: 1024 * 1024,
+}
+
+/** 「12.3 MB」这类展示串换算成 MB；后端暂未提供文件大小时（`--`）返回 null */
+export function sizeToMegabytes(size: string): number | null {
+  const match = /^([\d.]+)\s*(B|KB|MB|GB|TB)$/i.exec(size.trim())
+  if (!match) return null
+  const value = Number.parseFloat(match[1])
+  const factor = SIZE_UNIT_TO_MB[match[2].toUpperCase()]
+  return Number.isFinite(value) && factor ? value * factor : null
+}
+
+/**
+ * 曲目总大小（MB）。后端 P0 不逐文件 stat，size 恒为 `--`，
+ * 此时返回 null 让界面显示「—」而不是误导性的 0.0。
+ */
+export function sumTrackSizeMb(tracks: Track[]): number | null {
+  let total = 0
+  let known = 0
+  for (const track of tracks) {
+    const mb = sizeToMegabytes(track.size)
+    if (mb === null) continue
+    total += mb
+    known += 1
+  }
+  return known === 0 ? null : total
 }
 
 /** 全部已知目录的完整路径，保持树的深度优先顺序 */

@@ -1,28 +1,78 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ComponentType } from 'react'
-import { FolderSearch, HardDrive, ListMusic, Search, X } from 'lucide-react'
+import { FileWarning, FolderSearch, HardDrive, ListMusic, RefreshCw, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { FolderTree } from '@/components/folder-tree'
 import { SelectionToolbar } from '@/components/selection-toolbar'
 import { TrackTable } from '@/components/track-table'
 import { Input } from '@/components/ui/input'
-import { folderTree, tracks as allTracks } from '@/data/mock-data'
-import type { FolderNode } from '@/data/mock-data'
-import { collectFolderIds, findFolder, flattenFolders, tracksUnderFolders } from '@/lib/library'
+import type { FolderNode, Track } from '@/data/library'
+import { fetchLibraryTracks, fetchLibraryTree } from '@/lib/api'
+import {
+  collectFolderIds,
+  findFolder,
+  flattenFolders,
+  sumTrackSizeMb,
+  tracksUnderFolders,
+} from '@/lib/library'
 import { cn } from '@/lib/utils'
 
+/** 曲库尚未加载时的空树，让渲染逻辑不必到处判空 */
+const EMPTY_TREE: FolderNode = { id: '', name: '', path: '', children: [] }
+/** 稳定的空曲目列表，避免 useMemo 依赖每次渲染都变 */
+const NO_TRACKS: Track[] = []
+
+/** 一次扫描的结果：按请求批次号区分「加载中」与「已就绪」 */
+type LibraryState =
+  | { key: number; status: 'loading' }
+  | { key: number; status: 'ready'; tree: FolderNode; tracks: Track[] }
+  | { key: number; status: 'error'; error: string }
+
 export function LibraryWorkbenchPage() {
-  const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>(() => {
-    const initial = findFolder(folderTree, 'c-pop')
-    return initial ? collectFolderIds(initial) : []
-  })
-  const [trackSelection, setTrackSelection] = useState<{
-    owner: typeof selectedFolderIds
-    ids: string[]
-  }>({ owner: selectedFolderIds, ids: [] })
+  const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([])
+  const [library, setLibrary] = useState<LibraryState>({ key: 0, status: 'loading' })
+  const [reloadKey, setReloadKey] = useState(0)
   const [query, setQuery] = useState('')
+  /** 曲目多选，绑定在产生它的文件夹集合上 */
+  const [trackSelection, setTrackSelection] = useState<{
+    owner: string[]
+    ids: string[]
+  }>({ owner: [], ids: [] })
   /** 控制栏是否被用户手动收起；选择变化时自动恢复显示 */
   const [toolbarDismissed, setToolbarDismissed] = useState(false)
+
+  // loading 由「结果批次 ≠ 当前请求批次」推导，effect 内只负责异步回填结果
+  const pending = library.key !== reloadKey
+  const loading = library.status === 'loading' || pending
+  const tree = library.status === 'ready' ? library.tree : EMPTY_TREE
+  const allTracks = library.status === 'ready' ? library.tracks : NO_TRACKS
+  const error = library.status === 'error' ? library.error : null
+
+  // 文件夹树与曲目清单都来自后端扫描结果，两个接口并发拉取
+  useEffect(() => {
+    let alive = true
+    Promise.all([fetchLibraryTree(), fetchLibraryTracks()])
+      .then(([treeRes, tracksRes]) => {
+        if (!alive) return
+        setLibrary({
+          key: reloadKey,
+          status: 'ready',
+          tree: treeRes.tree,
+          tracks: tracksRes.tracks,
+        })
+      })
+      .catch((err: unknown) => {
+        if (!alive) return
+        setLibrary({
+          key: reloadKey,
+          status: 'error',
+          error: err instanceof Error ? err.message : '曲库扫描失败',
+        })
+      })
+    return () => {
+      alive = false
+    }
+  }, [reloadKey])
 
   // 曲目选择绑定在产生它的文件夹集合上：文件夹变化即在渲染期失效，避免「选了却看不到」
   const selectedTrackIds = useMemo(
@@ -34,8 +84,8 @@ export function LibraryWorkbenchPage() {
   }
 
   const visibleTracks = useMemo(
-    () => tracksUnderFolders(folderTree, selectedFolderIds),
-    [selectedFolderIds],
+    () => tracksUnderFolders(tree, allTracks, selectedFolderIds),
+    [tree, allTracks, selectedFolderIds],
   )
 
   const filteredTracks = useMemo(() => {
@@ -70,7 +120,7 @@ export function LibraryWorkbenchPage() {
   // 只保留「顶层」选中项：父目录已选中时不再重复统计子目录
   const selectedFolders = useMemo(() => {
     const picked = selectedFolderIds
-      .map((id) => findFolder(folderTree, id))
+      .map((id) => findFolder(tree, id))
       .filter((folder): folder is FolderNode => folder !== null)
     return picked.filter(
       (folder) =>
@@ -80,10 +130,10 @@ export function LibraryWorkbenchPage() {
             folder.path.startsWith(other.path.endsWith('/') ? other.path : `${other.path}/`),
         ),
     )
-  }, [selectedFolderIds])
+  }, [tree, selectedFolderIds])
 
   const toggleFolder = (id: string) => {
-    const target = findFolder(folderTree, id)
+    const target = findFolder(tree, id)
     if (!target) return
     const subtreeIds = collectFolderIds(target)
     setSelectedFolderIds((prev) => {
@@ -94,7 +144,7 @@ export function LibraryWorkbenchPage() {
   }
 
   const selectAllFolders = () => {
-    setSelectedFolderIds(flattenFolders(folderTree).map((folder) => folder.id))
+    setSelectedFolderIds(flattenFolders(tree).map((folder) => folder.id))
   }
 
   const toggleTrack = (id: string) => {
@@ -115,17 +165,11 @@ export function LibraryWorkbenchPage() {
     )
   }
 
-  const totalSize = useMemo(
-    () =>
-      allTracks
-        .reduce(
-          (sum, track) =>
-            sum + Number.parseFloat(track.size) * (track.size.includes('GB') ? 1024 : 1),
-          0,
-        )
-        .toFixed(1),
-    [],
-  )
+  const totalSize = useMemo(() => sumTrackSizeMb(allTracks), [allTracks])
+  const selectedSize = useMemo(() => sumTrackSizeMb(selectedTracks), [selectedTracks])
+  const formatSize = (mb: number | null) => (mb === null ? '—' : `${mb.toFixed(1)} MB`)
+  /** 含根节点，标题里的文件夹数按「不含根」计 */
+  const folders = useMemo(() => flattenFolders(tree), [tree])
 
   const headerTitle =
     selectedFolders.length === 0
@@ -157,8 +201,21 @@ export function LibraryWorkbenchPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <StatChip icon={ListMusic} label={`${allTracks.length} 首`} />
-          <StatChip icon={FolderSearch} label={`${flattenFolders(folderTree).length} 个文件夹`} />
-          <StatChip icon={HardDrive} label={`${totalSize} MB`} />
+          <StatChip icon={FolderSearch} label={`${Math.max(folders.length - 1, 0)} 个文件夹`} />
+          <StatChip
+            icon={HardDrive}
+            label={totalSize === null ? '大小未知' : formatSize(totalSize)}
+          />
+          <button
+            type="button"
+            onClick={() => setReloadKey((key) => key + 1)}
+            disabled={loading}
+            title="重新扫描曲库"
+            className="inline-flex items-center gap-1.5 rounded-full border border-outline-variant/60 bg-surface-container px-3 py-1.5 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} strokeWidth={1.8} />
+            {loading ? '扫描中' : '重新扫描'}
+          </button>
         </div>
       </div>
 
@@ -166,7 +223,8 @@ export function LibraryWorkbenchPage() {
         {/* 文件夹面板 */}
         <aside className="flex max-h-[46vh] shrink-0 flex-col overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1 md:max-h-none md:w-[280px] lg:w-[320px]">
           <FolderTree
-            root={folderTree}
+            root={tree}
+            tracks={allTracks}
             selectedIds={selectedFolderIds}
             onToggle={toggleFolder}
             onSelectAll={selectAllFolders}
@@ -206,7 +264,11 @@ export function LibraryWorkbenchPage() {
             </div>
           </div>
 
-          {filteredTracks.length > 0 ? (
+          {loading ? (
+            <LoadingState />
+          ) : error ? (
+            <ErrorState message={error} onRetry={() => setReloadKey((key) => key + 1)} />
+          ) : filteredTracks.length > 0 ? (
             <TrackTable
               tracks={filteredTracks}
               selectedIds={selectedTrackIds}
@@ -229,15 +291,7 @@ export function LibraryWorkbenchPage() {
               共 {filteredTracks.length} 首{query && ` · 已筛选「${query}」`}
             </span>
             <span className="tabular-nums">
-              已选 {selectedTrackIds.length} 首 ·{' '}
-              {selectedTracks
-                .reduce(
-                  (sum, track) =>
-                    sum + Number.parseFloat(track.size) * (track.size.includes('GB') ? 1024 : 1),
-                  0,
-                )
-                .toFixed(1)}{' '}
-              MB
+              已选 {selectedTrackIds.length} 首 · {formatSize(selectedSize)}
             </span>
           </div>
         </section>
@@ -272,6 +326,36 @@ function StatChip({
       <Icon className="size-3.5" strokeWidth={1.8} />
       <span className="tabular-nums">{label}</span>
     </span>
+  )
+}
+
+function LoadingState() {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+      <RefreshCw className="size-6 animate-spin text-muted-foreground" strokeWidth={1.6} />
+      <p className="text-[12.5px] text-muted-foreground">正在扫描曲库…</p>
+    </div>
+  )
+}
+
+function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+      <span className="grid size-14 place-items-center rounded-full bg-error/12 text-error">
+        <FileWarning className="size-6" strokeWidth={1.6} />
+      </span>
+      <div>
+        <p className="text-[14px] font-medium">曲库读取失败</p>
+        <p className="mt-1 max-w-sm text-[12px] break-words text-muted-foreground">{message}</p>
+      </div>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="mt-1 rounded-full bg-primary-container px-4 py-1.5 text-[12.5px] font-medium text-on-primary-container transition-colors hover:brightness-[0.97] dark:hover:brightness-110"
+      >
+        重试
+      </button>
+    </div>
   )
 }
 
