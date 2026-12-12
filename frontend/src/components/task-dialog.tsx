@@ -11,6 +11,7 @@ import {
 import { DirectoryInput } from '@/components/directory-input'
 import { ScheduleEditor } from '@/components/schedule-editor'
 import { SettingsFields } from '@/components/settings-fields'
+import { SubtaskStageTag } from '@/components/subtask-stage-tag'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -25,6 +26,7 @@ import { Label } from '@/components/ui/label'
 import {
   SUBTASK_CATALOG,
   SUBTASK_SETTINGS,
+  SUBTASK_STAGE,
   executionOrder,
   normalizeSubtaskOrder,
   normalizeSubtasks,
@@ -523,6 +525,8 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                         >
                           {label}
                         </span>
+
+                        <SubtaskStageTag stage={SUBTASK_STAGE[type]} />
                       </button>
 
                       {enabled && settings && (

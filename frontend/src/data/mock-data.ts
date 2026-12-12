@@ -392,6 +392,20 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
   },
 ]
 
+/** 子任务的环节：名称右侧小标签用的纯展示元数据；检索 = 联网检索 + 声纹识别 */
+export type SubtaskStage = '预处理' | '检索' | '整理'
+
+/** type → 环节归属：按目录默认顺序划分（检索之前为预处理、之后为整理），与任务内实际位次无关 */
+export const SUBTASK_STAGE: Record<SubtaskType, SubtaskStage> = {
+  garbled: '预处理',
+  'zh-convert': '预处理',
+  'split-cue': '预处理',
+  scrape: '检索',
+  voiceprint: '检索',
+  copy: '整理',
+  organize: '整理',
+}
+
 /** 保留用户设定的执行顺序，仅去重并丢弃未知类型；用于读取与保存前归一化 */
 export function normalizeSubtasks(types: SubtaskType[]): SubtaskType[] {
   const known = new Set(SUBTASK_CATALOG.map((item) => item.type))
