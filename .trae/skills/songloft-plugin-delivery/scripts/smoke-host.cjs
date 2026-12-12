@@ -26,7 +26,15 @@ const songs = [
     bit_rate: 320_000,
     sample_rate: 44100,
   },
+  // 远程歌曲也会被全量分页读取，但曲库扫描会按 type=local 过滤。
+  ...Array.from({ length: 1000 }, (_, index) => ({
+    id: index + 2,
+    type: 'online',
+    title: `远程曲 ${index + 1}`,
+    file_path: '',
+  })),
 ]
+const songListCalls = []
 
 const sandbox = {
   console,
@@ -94,7 +102,12 @@ sandbox.songloft = {
   },
   fs: fsMock,
   songs: {
-    list: async () => songs,
+    list: async (options = {}) => {
+      songListCalls.push(options)
+      const limit = options.limit ?? 20
+      const offset = options.offset ?? 0
+      return songs.slice(offset, offset + limit)
+    },
     getById: async (id) => songs.find((s) => s.id === id) ?? null,
     update: async (id, patch) => Object.assign(songs.find((s) => s.id === id), patch),
     organize: async () => [{ id: 1, status: 'ok' }],
@@ -147,6 +160,11 @@ function check(name, cond, extra) {
     JSON.stringify(r.json?.stats ?? r),
   )
   check('bootstrap sources array', Array.isArray(r.json?.sources), r.json?.sources)
+  check(
+    'songs.list complete pagination beyond 1000',
+    songListCalls.some((call) => call.offset === 1000 && call.limit === 1000),
+    songListCalls,
+  )
 
   r = await call('GET', '/api/library/tracks')
   check('tracks 200 (empty disk okay)', r.status === 200 && Array.isArray(r.json.tracks), r)

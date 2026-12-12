@@ -9,6 +9,7 @@ import { getActionCurrentRun, runBatchAction } from '../lib/actions'
 import type { BatchActionKey, RunActionRequest } from '../lib/actions'
 import { enqueueRun, getCurrentRun } from '../lib/executor'
 import { utf8BytesToString } from '../lib/garbled'
+import { listAllHostSongs } from '../lib/host-songs'
 import {
   clearActivityLogs,
   initLogger,
@@ -115,29 +116,23 @@ export type HostSong = {
   sampleRate: number
 }
 
-/** 拉取全部本地歌曲：宿主单次 limit 上限 10000，按 offset 翻页直到取完 */
+/** 拉取全部本地歌曲；完整分页由 host-songs 统一处理 */
 async function fetchHostSongs(): Promise<HostSong[]> {
-  const pageSize = 10000
+  const songs = await listAllHostSongs()
   const out: HostSong[] = []
-  for (let offset = 0; ; offset += pageSize) {
-    const songs = await songloft.songs.list({ limit: pageSize, offset })
-    for (const s of songs) {
-      if (s.type !== 'local' || !s.file_path) continue
-      out.push({
-        id: s.id,
-        title: s.title,
-        artist: s.artist ?? '',
-        album: s.album ?? '',
-        duration: s.duration ?? 0,
-        filePath: s.file_path,
-        fileSize: s.file_size ?? 0,
-        bitRate: s.bit_rate ?? 0,
-        sampleRate: s.sample_rate ?? 0,
-      })
-    }
-    if (songs.length < pageSize) break
-    // 防御异常宿主忽略 offset 导致死循环
-    if (songs.length === 0) break
+  for (const s of songs) {
+    if (s.type !== 'local' || !s.file_path) continue
+    out.push({
+      id: s.id,
+      title: s.title,
+      artist: s.artist ?? '',
+      album: s.album ?? '',
+      duration: s.duration ?? 0,
+      filePath: s.file_path,
+      fileSize: s.file_size ?? 0,
+      bitRate: s.bit_rate ?? 0,
+      sampleRate: s.sample_rate ?? 0,
+    })
   }
   return out
 }

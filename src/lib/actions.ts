@@ -5,6 +5,7 @@
    ============================================================ */
 
 import type { Song } from '@songloft/plugin-sdk'
+import { listAllHostSongs } from './host-songs'
 import { logActivity } from './logger'
 import {
   buildTrackPathVariants,
@@ -338,7 +339,7 @@ async function runStandaloneAction(
 
       // 元数据比对：标题 + 艺术家 + 专辑相同即视为疑似重复
       let metaGroups = 0
-      const hostSongs = await songloft.songs.list({ limit: 10000 })
+      const hostSongs = await listAllHostSongs()
       const selectedSongs = hostSongs.filter(
         (s) =>
           s.type === 'local' && s.file_path && selectedVariants.has(normalizePath(s.file_path)),
@@ -735,7 +736,7 @@ async function runStandaloneAction(
       progress(0)
       let renamed = 0
       let tagUpdated = 0
-      const hostSongs = await songloft.songs.list({ limit: 10000 })
+      const hostSongs = await listAllHostSongs()
       // 绝对路径为键，同时保留 music:// 形式的键以兼容相对路径选择
       const byPath = new Map<string, Song>()
       for (const song of hostSongs.filter((s) => s.type === 'local' && s.file_path)) {

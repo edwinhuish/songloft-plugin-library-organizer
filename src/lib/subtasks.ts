@@ -7,6 +7,7 @@ import { hasAcoustIdKey, lookupAcoustId } from './acoustid'
 import type { AcoustIdMatch } from './acoustid'
 import { splitCueFile } from './cue'
 import { repairGarbledText } from './garbled'
+import { listAllHostSongs } from './host-songs'
 import { writeCacheManifest, writeLibraryIndex } from './library-index'
 import { normalizeFileLoudness, parseLoudnessSettings } from './loudness'
 import {
@@ -127,7 +128,7 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
   // 宿主 organize 按「已入库歌曲」为单位操作（id + target_path 相对 music_path），
   // 磁盘孤儿文件不在此列——它们要等刮削入库后才可被整理。
-  const hostSongs = await songloft.songs.list({ limit: 10000 })
+  const hostSongs = await listAllHostSongs()
   let locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
   // 批量操作：只保留选中曲目
   if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
@@ -326,7 +327,7 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
   const wantCover = ctx.settings.coverCache === true
 
   const rootAbs = await resolveMusicRoot()
-  const hostSongsList = await songloft.songs.list({ limit: 10000 })
+  const hostSongsList = await listAllHostSongs()
   let indexSongs = hostSongsList.filter((s) => s.type === 'local' && s.file_path)
   // 批量操作：只索引选中曲目；定时任务仍扫描全曲库（索引应覆盖整个音乐根）
   if (ctx.trackPaths) {
@@ -416,7 +417,7 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
 
   const rootAbs = await resolveMusicRoot()
   // 响度均衡按曲目改写文件：任务运行覆盖全曲库，批量操作只处理选中曲目
-  const hostSongsList = await songloft.songs.list({ limit: 10000 })
+  const hostSongsList = await listAllHostSongs()
   let locals = hostSongsList.filter((s) => s.type === 'local' && s.file_path)
   if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
   if (locals.length === 0) {
@@ -495,7 +496,7 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
   }
   // 前端开关「同时修复标签」（renameFiles）：关闭时只还原文件名；内嵌标签始终检测
   const renameEnabled = ctx.settings.renameFiles !== false
-  const hostSongs = await songloft.songs.list({ limit: 10000 })
+  const hostSongs = await listAllHostSongs()
   const rootAbs = await resolveMusicRoot()
   let locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
   // 批量操作：只保留选中曲目
@@ -612,7 +613,7 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
   const target = ctx.settings.target === '繁体' ? '繁体' : '简体'
   const includeTags = ctx.settings.includeTags !== false
-  const hostSongs = await songloft.songs.list({ limit: 10000 })
+  const hostSongs = await listAllHostSongs()
   const rootAbs = await resolveMusicRoot()
   let locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
   // 批量操作：只保留选中曲目
@@ -769,7 +770,7 @@ const scrapeAdapter: SubtaskAdapter = async (ctx) => {
     }
   }
 
-  const hostSongs = await songloft.songs.list({ limit: 10000 })
+  const hostSongs = await listAllHostSongs()
   const locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
   const pending: { id: number; title: string; artist: string; album: string; duration: number }[] =
     locals.map((s) => ({
@@ -911,7 +912,7 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
     }
   }
 
-  const hostSongsList = await songloft.songs.list({ limit: 10000 })
+  const hostSongsList = await listAllHostSongs()
   const localRaw = hostSongsList.filter((s) => s.type === 'local' && s.file_path)
   const locals = localRaw.map((s) => ({
     id: s.id,
