@@ -401,7 +401,7 @@ function LogItem({ row, last }: { row: LogRow; last: boolean }) {
           {row.message}
         </p>
         {row.detail && (
-          <p className="mt-0.5 font-mono text-[11px] break-all text-muted-foreground">
+          <p className="mt-0.5 max-h-64 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] break-all text-muted-foreground">
             {row.detail}
           </p>
         )}

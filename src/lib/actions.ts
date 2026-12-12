@@ -231,15 +231,25 @@ async function executeAction(
   // 文件/标签可能已变化，下一次工作台请求重新扫描磁盘
   invalidateScanCache()
 
-  // 写入操作日志（日志页「操作日志」分区）
+  // 写入操作日志（日志页「操作日志」分区）。详情只保留尾部有限行，
+  // 防止万级曲目演练一次写入数 MB、把 activity.jsonl 推到宿主 10MB 上限。
   try {
+    const MAX_DETAIL_LINES = 200
+    const detailLines = entries.map((e) => `${e.time} ${e.message}`)
+    const omitted = Math.max(detailLines.length - MAX_DETAIL_LINES, 0)
+    const detail = [
+      ...(omitted > 0 ? [`… 省略前 ${omitted} 行，仅显示最后 ${MAX_DETAIL_LINES} 行`] : []),
+      ...detailLines.slice(-MAX_DETAIL_LINES),
+    ]
+      .join('\n')
+      .slice(-40_000)
     await logActivity({
       level: failed ? 'error' : 'success',
       source: '曲库工作台',
       message: failed
         ? `批量操作失败：${ACTION_LABELS[req.action]}（${trackCount} 首）`
         : `批量操作完成：${ACTION_LABELS[req.action]}（${trackCount} 首）`,
-      detail: entries.map((e) => `${e.time} ${e.message}`).join('\n'),
+      detail,
     })
   } catch {
     // 日志写失败不影响结果
