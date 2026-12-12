@@ -62,15 +62,19 @@ async function request<T>(
   if (apiMode === 'host') {
     const b = bridge()
     if (!b) throw new Error('宿主桥接不可用')
-    switch (method) {
-      case 'GET':
-        return (await b.apiGet(path)) as T
-      case 'POST':
-        return (await b.apiPost(path, body)) as T
-      case 'PUT':
-        return (await b.apiPut(path, body)) as T
-      case 'DELETE':
-        return (await b.apiDelete(path)) as T
+    try {
+      switch (method) {
+        case 'GET':
+          return (await b.apiGet(path)) as T
+        case 'POST':
+          return (await b.apiPost(path, body)) as T
+        case 'PUT':
+          return (await b.apiPut(path, body)) as T
+        case 'DELETE':
+          return (await b.apiDelete(path)) as T
+      }
+    } catch (err) {
+      throw new Error(extractBridgeError(err, method, path))
     }
   }
   const res = await fetch(`${API_BASE}${path}`, {
@@ -79,8 +83,31 @@ async function request<T>(
       ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
       : {}),
   })
-  if (!res.ok) throw new Error(`${method} ${path} → ${res.status}`)
+  if (!res.ok) {
+    let detail = ''
+    try {
+      const data = (await res.json()) as { message?: string; error?: string }
+      detail = data.message || data.error || ''
+    } catch {
+      // 非 JSON 错误响应（网关/鉴权层）忽略正文
+    }
+    throw new Error(`${method} ${path} → ${res.status}${detail ? `：${detail}` : ''}`)
+  }
   return (await res.json()) as T
+}
+
+/** 宿主桥接抛错可能是 Error、字符串或 { message, ... }，统一提取可读信息 */
+function extractBridgeError(err: unknown, method: string, path: string): string {
+  const fallback = `${method} ${path} 请求失败`
+  if (err instanceof Error) return err.message || fallback
+  if (typeof err === 'string' && err) return err
+  if (err && typeof err === 'object') {
+    const message = (err as { message?: unknown }).message
+    if (typeof message === 'string' && message) return message
+    const error = (err as { error?: unknown }).error
+    if (typeof error === 'string' && error) return error
+  }
+  return fallback
 }
 
 /* ============================================================

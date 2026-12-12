@@ -837,7 +837,13 @@ export function createRouteHandler(): (req: HTTPRequest) => Promise<HTTPResponse
     const path = (req.path.split('?')[0] ?? '/').replace(/\/+$/, '') || '/'
     for (const r of routes) {
       if (r.method === req.method && r.test.test(path)) {
-        return r.handler(req)
+        try {
+          return await r.handler(req)
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err)
+          songloft.log.error(`API ${req.method} ${path} failed: ${message}`)
+          return jsonResponse({ error: 'internal error', message }, 500)
+        }
       }
     }
     return jsonResponse({ error: 'not found', path }, 404)
