@@ -5,6 +5,8 @@
 import { jsonResponse } from '@songloft/plugin-sdk'
 import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 import { verifyAcoustIdKey } from '../lib/acoustid'
+import { getActionCurrentRun, runBatchAction } from '../lib/actions'
+import type { BatchActionKey, RunActionRequest } from '../lib/actions'
 import { enqueueRun, getCurrentRun } from '../lib/executor'
 import {
   clearActivityLogs,
@@ -700,6 +702,30 @@ route('GET', '/api/tasks/:id/runs', async (req) => {
   const summaries = history[id] ?? []
   // 倒序返回（最新在前，与前端弹窗列表一致）
   return jsonResponse({ runs: [...summaries].reverse() })
+})
+
+/* ---------- 批量操作（曲库工作台选中曲目 → 独立于任务的执行通道） ---------- */
+
+route('POST', '/api/actions', async (req) => {
+  const body = parseBody(req) as Partial<RunActionRequest>
+  if (typeof body.action !== 'string') return jsonResponse({ error: 'action 字段缺失' }, 400)
+  if (!Array.isArray(body.trackPaths) || body.trackPaths.some((p) => typeof p !== 'string')) {
+    return jsonResponse({ error: 'trackPaths 必须是字符串数组' }, 400)
+  }
+  const result = await runBatchAction({
+    action: body.action as BatchActionKey,
+    trackPaths: body.trackPaths,
+    ...(typeof body.demo === 'boolean' ? { demo: body.demo } : {}),
+    ...(body.params && typeof body.params === 'object'
+      ? { params: body.params as Record<string, unknown> }
+      : {}),
+  })
+  // started=false 表示拒绝并发或空清单，业务结果在 body 里，不占用 HTTP 错误码
+  return jsonResponse(result)
+})
+
+route('GET', '/api/actions/current', async () => {
+  return jsonResponse({ current: getActionCurrentRun() })
 })
 
 route('GET', '/api/logs', async (req) => {

@@ -362,6 +362,7 @@ export type TaskRunLog = {
 
 /** 执行器当前运行状态（轮询端点返回） */
 export type CurrentRun = {
+  /** 任务 id；批量操作运行时为 action-<key> 前缀 */
   taskId: string
   runId: string
   demo: boolean
@@ -373,4 +374,8 @@ export type CurrentRun = {
   processed: number
   total: number
   startedAt: string
+  /** 批量操作专属：展示名（如「乱码修复 · 12 首」）；任务运行为空 */
+  label?: string
+  /** 批量操作专属：操作类型 key（与前端 BatchActionKey 对齐） */
+  actionKey?: string
 }

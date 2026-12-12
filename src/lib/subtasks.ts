@@ -31,6 +31,12 @@ export type SubtaskContext = {
   demo: boolean
   /** 该子任务的设置值（未配置时为空对象，适配器自行回退） */
   settings: Record<string, unknown>
+  /**
+   * 批量操作传入的曲目范围（music:// 相对路径集合）。
+   * 任务运行为 undefined → 适配器按任务目录/全曲库工作；
+   * 批量操作为 Set → 适配器只处理清单内的曲目（能按曲目过滤的适配器）。
+   */
+  trackPaths?: Set<string>
   /** 进度上报（executor 提供，写入 current 状态） */
   reportProgress: (
     patch: Partial<Pick<CurrentRun, 'subtask' | 'subtaskIndex' | 'processed' | 'total'>>,
@@ -109,9 +115,11 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
   // 宿主 organize 按「已入库歌曲」为单位操作（id + target_path 相对 music_path），
   // 磁盘孤儿文件不在此列——它们要等刮削入库后才可被整理。
   const hostSongs = await songloft.songs.list({ limit: 10000 })
-  const locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
+  let locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
+  // 批量操作：只保留选中曲目
+  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(s.file_path))
   if (locals.length === 0) {
-    return { entries: [entry('info', 'organize', '曲库内无本地歌曲，跳过')] }
+    return { entries: [entry('info', 'organize', '没有可整理的歌曲，跳过')] }
   }
   entries.push(entry('info', 'organize', `待整理 ${locals.length} 首已入库歌曲`))
   ctx.reportProgress({ subtask: 'organize', processed: 0, total: locals.length })
@@ -325,11 +333,12 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
   const options = parseLoudnessSettings(ctx.settings)
 
   const rootAbs = await resolveMusicRoot()
-  // 与 index 一致：响度均衡面向全曲库（改写文件按绝对路径操作）
+  // 响度均衡按曲目改写文件：任务运行覆盖全曲库，批量操作只处理选中曲目
   const hostSongsList = await songloft.songs.list({ limit: 10000 })
-  const locals = hostSongsList.filter((s) => s.type === 'local' && s.file_path)
+  let locals = hostSongsList.filter((s) => s.type === 'local' && s.file_path)
+  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(s.file_path))
   if (locals.length === 0) {
-    return { entries: [entry('info', 'loudness', '曲库内无本地歌曲，跳过')] }
+    return { entries: [entry('info', 'loudness', '没有可处理的歌曲，跳过')] }
   }
   ctx.reportProgress({ subtask: 'loudness', processed: 0, total: locals.length })
 
@@ -405,9 +414,11 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
   // 前端开关「同时修复标签」（renameFiles）：关闭时只还原文件名；内嵌标签始终检测
   const renameEnabled = ctx.settings.renameFiles !== false
   const hostSongs = await songloft.songs.list({ limit: 10000 })
-  const locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
+  let locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
+  // 批量操作：只保留选中曲目
+  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(s.file_path))
   if (locals.length === 0) {
-    return { entries: [entry('info', 'garbled', '曲库内无本地歌曲，跳过')] }
+    return { entries: [entry('info', 'garbled', '没有可检查的歌曲，跳过')] }
   }
 
   // 逐首检查：文件名与标签双重编码还原
@@ -514,9 +525,11 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
   const target = ctx.settings.target === '繁体' ? '繁体' : '简体'
   const includeTags = ctx.settings.includeTags !== false
   const hostSongs = await songloft.songs.list({ limit: 10000 })
-  const locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
+  let locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
+  // 批量操作：只保留选中曲目
+  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(s.file_path))
   if (locals.length === 0) {
-    return { entries: [entry('info', 'zh-convert', '曲库内无本地歌曲，跳过')] }
+    return { entries: [entry('info', 'zh-convert', '没有可转换的歌曲，跳过')] }
   }
   ctx.reportProgress({ subtask: 'zh-convert', processed: 0, total: locals.length })
 
@@ -673,20 +686,32 @@ const scrapeAdapter: SubtaskAdapter = async (ctx) => {
       album: s.album ?? '',
       duration: s.duration ?? 0,
     }))
-  if (pending.length === 0) {
-    return { entries: [entry('info', 'scrape', '曲库内无本地歌曲，跳过')] }
+  // 批量操作：只保留选中曲目
+  const filteredPending = ctx.trackPaths
+    ? locals
+        .filter((s) => ctx.trackPaths!.has(s.file_path))
+        .map((s) => ({
+          id: s.id,
+          title: s.title,
+          artist: s.artist ?? '',
+          album: s.album ?? '',
+          duration: s.duration ?? 0,
+        }))
+    : pending
+  if (filteredPending.length === 0) {
+    return { entries: [entry('info', 'scrape', '没有可刮削的歌曲，跳过')] }
   }
-  ctx.reportProgress({ subtask: 'scrape', processed: 0, total: pending.length })
+  ctx.reportProgress({ subtask: 'scrape', processed: 0, total: filteredPending.length })
 
   const outcome = await runScrapeSubtask(
-    pending,
+    filteredPending,
     ctx.settings,
     sourceOptions,
     ctx.demo,
     enabledSourceNames,
     credentials,
   )
-  ctx.reportProgress({ processed: pending.length })
+  ctx.reportProgress({ processed: filteredPending.length })
   return { entries: outcome.entries, failed: outcome.failed }
 }
 
@@ -794,20 +819,31 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
   }
 
   const hostSongsList = await songloft.songs.list({ limit: 10000 })
-  const locals = hostSongsList
-    .filter((s) => s.type === 'local' && s.file_path)
-    .map((s) => ({
-      id: s.id,
-      title: s.title ?? '',
-      artist: s.artist ?? '',
-      album: s.album ?? '',
-      duration: s.duration ?? 0,
-    }))
+  const localRaw = hostSongsList.filter((s) => s.type === 'local' && s.file_path)
+  const locals = localRaw.map((s) => ({
+    id: s.id,
+    title: s.title ?? '',
+    artist: s.artist ?? '',
+    album: s.album ?? '',
+    duration: s.duration ?? 0,
+  }))
   if (locals.length === 0) {
     return { entries: [entry('info', 'voiceprint', '曲库内无本地歌曲，跳过')] }
   }
 
-  const targets = pickVoiceprintTargets(locals, scope)
+  // 批量操作：声纹范围在选中曲目里再按 scope 挑；任务运行按全曲库挑
+  const candidates = ctx.trackPaths
+    ? localRaw
+        .filter((s) => ctx.trackPaths!.has(s.file_path))
+        .map((s) => ({
+          id: s.id,
+          title: s.title ?? '',
+          artist: s.artist ?? '',
+          album: s.album ?? '',
+          duration: s.duration ?? 0,
+        }))
+    : locals
+  const targets = pickVoiceprintTargets(candidates, scope)
   if (targets.length === 0) {
     return {
       entries: [entry('info', 'voiceprint', `按「${scope}」筛选后没有待处理的歌曲，跳过`)],
