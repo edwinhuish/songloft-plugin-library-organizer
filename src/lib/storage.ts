@@ -2,8 +2,15 @@
    配置持久化封装：songloft.storage 之上的 schema 化读写
    ============================================================ */
 
+import { findSourceDefById } from './scrape-sources'
 import { DEFAULT_GENERAL_SETTINGS } from './types'
-import type { GeneralSettings, ScheduleTask, ScrapeSource, SourceCredentialsMap } from './types'
+import type {
+  GeneralSettings,
+  ScheduleTask,
+  ScrapeSource,
+  SourceCredentials,
+  SourceCredentialsMap,
+} from './types'
 
 /** storage 键名常量（集中管理，避免散落字符串） */
 export const STORAGE_KEYS = {
@@ -57,10 +64,10 @@ export async function setGeneralSettings(value: GeneralSettings): Promise<void> 
   await writeJson(STORAGE_KEYS.general, value)
 }
 
-/** 默认检索源清单（id 顺序即「联网检索」的查询顺序） */
+/** 默认检索源清单（id 顺序即「联网检索」的查询顺序；需凭据的源默认关闭） */
 export const DEFAULT_SOURCES: ScrapeSource[] = [
   { id: 'netease', name: '网易云音乐', enabled: true },
-  { id: 'qq', name: 'QQ音乐', enabled: true },
+  { id: 'qq', name: 'QQ音乐', enabled: false },
   { id: 'kugou', name: '酷狗音乐', enabled: false },
   { id: 'kuwo', name: '酷我音乐', enabled: false },
   { id: 'migu', name: '咪咕音乐', enabled: false },
@@ -69,12 +76,40 @@ export const DEFAULT_SOURCES: ScrapeSource[] = [
   { id: 'musicbrainz', name: 'MusicBrainz', enabled: false },
 ]
 
+/** 该源还缺哪些必需凭据（无 requires 的源恒为空） */
+export function missingCredentialFields(
+  sourceId: string,
+  credentials: SourceCredentialsMap,
+): string[] {
+  const def = findSourceDefById(sourceId)
+  const cred = credentials[sourceId] ?? {}
+  return (def?.requires ?? []).filter((field) => {
+    const value = cred[field as keyof SourceCredentials]
+    return typeof value !== 'string' || value.trim() === ''
+  })
+}
+
+/** 读检索源配置；缺凭据的源强制降级为停用，避免出现「已启用但永远被跳过」的状态 */
 export async function getSources(): Promise<ScrapeSource[]> {
   const stored = await readJson<ScrapeSource[] | null>(STORAGE_KEYS.sources, null)
-  if (!stored || !Array.isArray(stored)) return DEFAULT_SOURCES
-  // 新增的默认源自动补到末尾；被移除的源丢弃
-  const byId = new Map(stored.map((s) => [s.id, s]))
-  return DEFAULT_SOURCES.map((d) => byId.get(d.id) ?? { ...d })
+  const base: ScrapeSource[] =
+    !stored || !Array.isArray(stored)
+      ? DEFAULT_SOURCES.map((s) => ({ ...s }))
+      : (() => {
+          // 保留用户调整过的顺序；新增的默认源补到末尾，已不在注册表里的源丢弃
+          const known = new Set(DEFAULT_SOURCES.map((d) => d.id))
+          const kept = stored
+            .filter((s) => known.has(s.id))
+            .map((s) => ({ id: s.id, name: s.name, enabled: s.enabled === true }))
+          const seen = new Set(kept.map((s) => s.id))
+          return [...kept, ...DEFAULT_SOURCES.filter((d) => !seen.has(d.id)).map((d) => ({ ...d }))]
+        })()
+  const credentials = await getSourceCredentials()
+  return base.map((s) =>
+    s.enabled && missingCredentialFields(s.id, credentials).length > 0
+      ? { ...s, enabled: false }
+      : s,
+  )
 }
 
 export async function setSources(value: ScrapeSource[]): Promise<void> {

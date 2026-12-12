@@ -627,6 +627,11 @@ export function findSourceDef(name: string): ScrapeSourceDef | null {
   return SCRAPE_SOURCE_DEFS.find((d) => d.name === name) ?? null
 }
 
+/** 按源 id 查定义（storage / 路由里的 ScrapeSource 以 id 关联） */
+export function findSourceDefById(id: string): ScrapeSourceDef | null {
+  return SCRAPE_SOURCE_DEFS.find((d) => d.id === id) ?? null
+}
+
 /** 歌词 provider 专用：按网易歌曲 id 取 LRC 文本（无歌词返回 null） */
 export async function fetchNeteaseLyric(songId: string, timeoutMs: number): Promise<string | null> {
   const url = `https://music.163.com/api/song/lyric?id=${encodeURIComponent(songId)}&lv=1&kv=1&tv=-1`

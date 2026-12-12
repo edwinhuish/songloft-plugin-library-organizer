@@ -99,7 +99,6 @@ export type ScrapeSource = {
 /** 检索源凭据（key 为源 id；与前端设置页凭据输入对齐） */
 export type SourceCredentials = {
   cookie?: string
-  token?: string
   clientId?: string
   clientSecret?: string
 }

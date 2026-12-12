@@ -34,36 +34,44 @@ import {
   saveCredentialsApi,
   saveSettingsApi,
   saveSourcesApi,
+  testSourceApi,
 } from '@/lib/api'
-import type { BootstrapResponse, SourceCredentials } from '@/lib/api'
+import type { BootstrapResponse, SourceCredentials, SourceTestResult } from '@/lib/api'
 import { countTracks, flattenFolders } from '@/lib/library'
 import { cn } from '@/lib/utils'
 
 const VOICEPRINT_FIELDS = SUBTASK_SETTINGS.voiceprint
 const STORAGE_KEY = 'media-library-settings'
 
-/** 需要凭据的检索源及其输入框（key 与后端 CREDENTIAL_FIELDS 白名单一致） */
-const SOURCE_CRED_FIELDS: Record<
+/** 凭据字段的展示元信息（key 与后端 CREDENTIAL_FIELDS 白名单一一对应） */
+const CRED_FIELD_META: Record<
   string,
-  { key: keyof SourceCredentials; label: string; placeholder: string; type: 'text' | 'password' }[]
+  { label: string; placeholder: string; type: 'text' | 'password'; help?: string }
 > = {
-  qq: [
-    {
-      key: 'cookie',
-      label: 'Cookie（含 qm_keyst）',
-      placeholder: 'qm_keyst=...; uin=...',
-      type: 'password',
-    },
-  ],
-  spotify: [
-    { key: 'clientId', label: 'Client ID', placeholder: 'Spotify 应用 Client ID', type: 'text' },
-    {
-      key: 'clientSecret',
-      label: 'Client Secret',
-      placeholder: 'Spotify 应用 Client Secret',
-      type: 'password',
-    },
-  ],
+  cookie: {
+    label: 'Cookie',
+    placeholder: 'qm_keyst=...; uin=...',
+    type: 'password',
+    help: '在 y.qq.com 登录后按 F12 → Network → 任取一个请求，复制请求头里的整段 Cookie',
+  },
+  clientId: {
+    label: 'Client ID',
+    placeholder: 'Spotify 应用 Client ID',
+    type: 'text',
+    help: '在 Spotify Developer Dashboard 创建应用后获取',
+  },
+  clientSecret: {
+    label: 'Client Secret',
+    placeholder: 'Spotify 应用 Client Secret',
+    type: 'password',
+    help: '与 Client ID 同页展示，仅创建时可见，请及时保存',
+  },
+}
+
+/** mock 模式（无后端）下的源配置对照表，保持与后端注册表一致 */
+const MOCK_SOURCE_META: Record<string, string[]> = {
+  qq: ['cookie'],
+  spotify: ['clientId', 'clientSecret'],
 }
 
 type GeneralSettings = BootstrapResponse['settings']
@@ -91,10 +99,17 @@ const GENERAL_FALLBACK: GeneralSettings = {
 export function SettingsPage() {
   const [sources, setSources] = useState<ScrapeSource[]>(SCRAPE_SOURCES)
   const [credentials, setCredentials] = useState<Record<string, SourceCredentials>>({})
+  /** 源 id → 必需凭据字段（由后端注册表推导；mock 模式用本地兜底） */
+  const [sourceMeta, setSourceMeta] = useState<Record<string, string[]>>(
+    apiMode === 'mock' ? MOCK_SOURCE_META : {},
+  )
   const [voiceprint, setVoiceprint] = useState<SubtaskSettings['voiceprint']>({})
   const [general, setGeneral] = useState<GeneralSettings>(loadGeneral)
   /** 宿主模式下 bootstrap 返回的真实数据（版本号/曲库统计）；mock 模式为 null 走本地汇总 */
   const [remote, setRemote] = useState<BootstrapResponse | null>(null)
+  /** 单源连通性测试状态（key=源 id） */
+  const [testing, setTesting] = useState<Record<string, boolean>>({})
+  const [testResults, setTestResults] = useState<Record<string, SourceTestResult>>({})
 
   // 宿主模式下拉取 bootstrap（版本号、曲库统计、已存设置）；mock 模式不发请求
   // set-state-in-effect 例外说明：这里只在挂载时发起一次异步请求，同步 setState
@@ -109,6 +124,7 @@ export function SettingsPage() {
         setSources(data.sources)
         setGeneral(data.settings)
         setCredentials(data.credentials ?? {})
+        setSourceMeta(Object.fromEntries((data.sourceMeta ?? []).map((m) => [m.id, m.requires])))
       })
       .catch(() => {
         if (!cancelled) toast.error('无法连接插件后端，显示本地演示数据')
@@ -120,16 +136,60 @@ export function SettingsPage() {
 
   const stats = useMemo(() => buildStats(remote?.stats ?? null), [remote])
 
+  /** 某源缺失的必需凭据字段（空数组 = 可直接启用） */
+  const missingFields = (sourceId: string): string[] =>
+    (sourceMeta[sourceId] ?? []).filter((field) => {
+      const value = credentials[sourceId]?.[field as keyof SourceCredentials]
+      return typeof value !== 'string' || value.trim() === ''
+    })
+
   const toggleSource = (id: string, enabled: boolean) => {
+    const missing = missingFields(id)
+    if (enabled && missing.length > 0) {
+      const source = sources.find((item) => item.id === id)
+      toast.error(`「${source?.name}」缺少必需配置`, {
+        description: `请先填写 ${missing.map((f) => CRED_FIELD_META[f]?.label ?? f).join('、')}`,
+      })
+      return
+    }
     setSources((prev) => {
       const next = prev.map((item) => (item.id === id ? { ...item, enabled } : item))
-      void saveSourcesApi(next)
+      void saveSourcesApi(next).catch(() => toast.error('保存检索源配置失败'))
       return next
     })
     const source = sources.find((item) => item.id === id)
     toast(enabled ? `已启用「${source?.name}」` : `已停用「${source?.name}」`, {
       description: enabled ? '「联网检索」会按这里的顺序依次查询' : '该数据源不再参与检索',
     })
+  }
+
+  /** 单源连通性测试：用输入框里的草稿凭据实测一次 */
+  const runSourceTest = async (sourceId: string) => {
+    setTesting((prev) => ({ ...prev, [sourceId]: true }))
+    try {
+      const result = await testSourceApi(sourceId, credentials[sourceId])
+      setTestResults((prev) => ({ ...prev, [sourceId]: result }))
+      const source = sources.find((item) => item.id === sourceId)
+      if (result.ok) {
+        toast.success(`「${source?.name}」可用`, {
+          description: `命中 ${result.count} 条 · ${result.elapsedMs}ms${
+            result.sample ? ` · 首条「${result.sample.title}」` : ''
+          }`,
+        })
+      } else if (result.reason === 'missing-credentials') {
+        toast.error(`「${source?.name}」配置不完整`, {
+          description: `缺少 ${(result.missing ?? []).join('、')}`,
+        })
+      } else {
+        toast.error(`「${source?.name}」测试失败`, { description: result.message ?? '无返回结果' })
+      }
+    } catch (err) {
+      toast.error('连通性测试请求失败', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setTesting((prev) => ({ ...prev, [sourceId]: false }))
+    }
   }
 
   const updateVoiceprint = (key: string, value: SettingValue) => {
@@ -156,7 +216,20 @@ export function SettingsPage() {
       if (credTimerRef.current) clearTimeout(credTimerRef.current)
       credTimerRef.current = setTimeout(() => {
         void saveCredentialsApi(next)
+          .then(() => {
+            // 配置补齐后后端才允许启用该源，这里同步刷新一次启用态
+            if (apiMode === 'mock') return
+            return fetchBootstrap().then((data) => setSources(data.sources))
+          })
+          .catch(() => toast.error('保存凭据失败'))
       }, 800)
+      return next
+    })
+    // 配置一改就清掉旧测试结论，避免误导
+    setTestResults((prev) => {
+      if (!prev[sourceId]) return prev
+      const next = { ...prev }
+      delete next[sourceId]
       return next
     })
   }
@@ -229,53 +302,167 @@ export function SettingsPage() {
           />
           <div className="overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1">
             {sources.map((source, index) => {
-              const credFields = SOURCE_CRED_FIELDS[source.id]
+              const fields = sourceMeta[source.id] ?? []
+              const needsConfig = fields.length > 0
+              const missing = missingFields(source.id)
+              const blocked = missing.length > 0
+              const result = testResults[source.id]
+              const isTesting = testing[source.id] === true
               return (
                 <div
                   key={source.id}
                   className={cn(
-                    'px-4 py-3 transition-colors hover:bg-state-hover',
+                    'px-4 py-3 transition-colors',
                     index !== sources.length - 1 && 'border-b border-outline-variant/35',
+                    source.enabled ? 'hover:bg-state-hover' : 'bg-surface-high/20',
                   )}
                 >
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-[13.5px] font-medium">{source.name}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p
+                          className={cn(
+                            'text-[13.5px] font-medium',
+                            !source.enabled && 'text-muted-foreground',
+                          )}
+                        >
+                          {source.name}
+                        </p>
+                        <span
+                          className={cn(
+                            'rounded-full px-1.5 py-[1px] text-[10px] leading-4',
+                            needsConfig
+                              ? blocked
+                                ? 'bg-destructive/12 text-destructive'
+                                : 'bg-primary/12 text-primary'
+                              : 'bg-secondary text-secondary-foreground',
+                          )}
+                        >
+                          {needsConfig ? (blocked ? '待配置' : '已配置') : '免配置'}
+                        </span>
+                        {source.enabled && (
+                          <span className="rounded-full bg-primary/12 px-1.5 py-[1px] text-[10px] leading-4 text-primary">
+                            已启用
+                          </span>
+                        )}
+                      </div>
                       <p className="mt-0.5 text-[11px] text-muted-foreground">
                         {SOURCE_HINTS[source.id] ?? '公开的音乐元数据数据库'}
                       </p>
                     </div>
-                    <Switch
-                      checked={source.enabled}
-                      onCheckedChange={(checked) => toggleSource(source.id, checked)}
-                      aria-label={`${source.enabled ? '停用' : '启用'} ${source.name}`}
-                    />
-                  </div>
-                  {/* 需要凭据的源：行下展开输入（未配置时检索会跳过并在日志提示） */}
-                  {credFields && (
-                    <div className="mt-2.5 grid gap-2 border-t border-outline-variant/30 pt-2.5 sm:grid-cols-2">
-                      {credFields.map((field) => (
-                        <label key={field.key} className="flex flex-col gap-1">
-                          <span className="text-[11px] text-muted-foreground">
-                            {field.label}
-                            {field.type === 'password' && '（建议从浏览器开发者工具复制）'}
-                          </span>
-                          <Input
-                            type={field.type}
-                            value={
-                              (credentials[source.id]?.[field.key] as string | undefined) ?? ''
-                            }
-                            onChange={(event) =>
-                              updateCredential(source.id, field.key, event.target.value)
-                            }
-                            placeholder={field.placeholder}
-                            aria-label={`${source.name} ${field.label}`}
-                            autoComplete="off"
-                            className="h-8 rounded-lg bg-surface-lowest font-mono text-[12px]"
-                          />
-                        </label>
-                      ))}
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={isTesting || blocked}
+                            onClick={() => void runSourceTest(source.id)}
+                            className="h-7 px-2 text-[11.5px]"
+                          >
+                            {isTesting ? '测试中…' : '测试'}
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent side="top">
+                          {blocked
+                            ? '请先补全下方配置再测试'
+                            : `用「周杰伦 晴天」真实请求一次${source.name}`}
+                        </TooltipContent>
+                      </Tooltip>
+                      <Switch
+                        checked={source.enabled}
+                        disabled={blocked}
+                        onCheckedChange={(checked) => toggleSource(source.id, checked)}
+                        aria-label={
+                          blocked
+                            ? `${source.name} 缺少配置，无法启用`
+                            : `${source.enabled ? '停用' : '启用'} ${source.name}`
+                        }
+                      />
                     </div>
+                  </div>
+
+                  {/* 该源的配置项：字段来自后端 requires，与源一一对应 */}
+                  {needsConfig && (
+                    <div className="mt-2.5 grid gap-2 border-t border-outline-variant/30 pt-2.5 sm:grid-cols-2">
+                      {fields.map((field) => {
+                        const meta = CRED_FIELD_META[field] ?? {
+                          label: field,
+                          placeholder: '',
+                          type: 'text' as const,
+                        }
+                        const filled =
+                          (
+                            (credentials[source.id]?.[field as keyof SourceCredentials] as
+                              string | undefined) ?? ''
+                          ).trim() !== ''
+                        return (
+                          <label key={field} className="flex flex-col gap-1">
+                            <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                              {meta.label}
+                              <span className={filled ? 'text-primary' : 'text-destructive'}>
+                                {filled ? '已填写' : '必填'}
+                              </span>
+                            </span>
+                            <Input
+                              type={meta.type}
+                              value={
+                                (credentials[source.id]?.[field as keyof SourceCredentials] as
+                                  string | undefined) ?? ''
+                              }
+                              onChange={(event) =>
+                                updateCredential(
+                                  source.id,
+                                  field as keyof SourceCredentials,
+                                  event.target.value,
+                                )
+                              }
+                              placeholder={meta.placeholder}
+                              aria-label={`${source.name} ${meta.label}`}
+                              autoComplete="off"
+                              className="h-8 rounded-lg bg-surface-lowest font-mono text-[12px]"
+                            />
+                            {meta.help && (
+                              <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                                {meta.help}
+                              </span>
+                            )}
+                          </label>
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  {/* 测试结果：成功展示命中样本，失败说明原因 */}
+                  {result && (
+                    <p
+                      className={cn(
+                        'mt-2 rounded-lg px-2.5 py-1.5 text-[11px] leading-4',
+                        result.ok
+                          ? 'bg-primary/8 text-foreground/80'
+                          : 'bg-destructive/8 text-destructive',
+                      )}
+                    >
+                      {result.ok
+                        ? `可用：命中 ${result.count} 条 · ${result.elapsedMs}ms${
+                            result.sample
+                              ? ` · 「${result.sample.title}」${result.sample.artist ? ` / ${result.sample.artist}` : ''}`
+                              : ''
+                          }`
+                        : result.reason === 'missing-credentials'
+                          ? `配置不完整：缺少 ${(result.missing ?? []).join('、')}`
+                          : `不可用：${result.message ?? '无返回结果'}`}
+                    </p>
+                  )}
+
+                  {blocked && (
+                    <p className="mt-1.5 text-[10.5px] leading-4 text-muted-foreground/80">
+                      补全{' '}
+                      <span className="text-destructive">
+                        {missing.map((f) => CRED_FIELD_META[f]?.label ?? f).join('、')}
+                      </span>{' '}
+                      后才能启用该源
+                    </p>
                   )}
                 </div>
               )

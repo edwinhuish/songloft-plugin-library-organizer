@@ -15,6 +15,7 @@ import {
 import { resolveMusicRoot } from '../lib/music-root'
 import { scanLibrary } from '../lib/scanner'
 import { startScheduler } from '../lib/scheduler'
+import { SCRAPE_SOURCE_DEFS, findSourceDefById } from '../lib/scrape-sources'
 import {
   genId,
   getGeneralSettings,
@@ -181,6 +182,8 @@ route('GET', '/api/bootstrap', async () => {
     settings,
     sources,
     credentials,
+    // 源元信息：前端据此标注「免配置 / 需凭据」，避免前端硬编码一份清单
+    sourceMeta: SCRAPE_SOURCE_DEFS.map((def) => ({ id: def.id, requires: def.requires ?? [] })),
   })
 })
 
@@ -242,6 +245,23 @@ route('GET', '/api/sources', async () => {
 route('PUT', '/api/sources', async (req) => {
   const body = parseBody(req) as { sources?: ScrapeSource[] }
   if (!Array.isArray(body.sources)) return jsonResponse({ error: 'sources 数组缺失' }, 400)
+  // 缺必需凭据的源不允许被启用（前端也会禁用开关，这里是最后一道闸）
+  const credentials = await getSourceCredentials()
+  const blocked = body.sources
+    .filter((s) => s.enabled)
+    .map((s) => {
+      const def = findSourceDefById(s.id)
+      const cred = credentials[s.id] ?? {}
+      const missing = (def?.requires ?? []).filter((field) => {
+        const value = cred[field as keyof SourceCredentials]
+        return typeof value !== 'string' || value.trim() === ''
+      })
+      return { id: s.id, name: s.name, missing }
+    })
+    .filter((item) => item.missing.length > 0)
+  if (blocked.length > 0) {
+    return jsonResponse({ error: '缺少必需凭据，无法启用这些检索源', blocked }, 400)
+  }
   await setSources(body.sources)
   await logActivity({
     level: 'info',
@@ -297,6 +317,71 @@ route('PUT', '/api/credentials', async (req) => {
   await setSourceCredentials(next)
   await logActivity({ level: 'info', source: '系统', message: '检索源凭据已更新' })
   return jsonResponse({ credentials: next })
+})
+
+const TEST_KEYWORD = '周杰伦 晴天'
+
+/**
+ * 单源连通性测试：用「当前输入框里的草稿凭据」（不传则用已存凭据）真实请求一次。
+ * 让用户在保存前就能确认 Cookie / OAuth 是否有效，不必等任务跑完看日志。
+ */
+route('POST', '/api/credentials/test', async (req) => {
+  const body = parseBody(req) as {
+    sourceId?: unknown
+    credentials?: Record<string, unknown>
+    keyword?: unknown
+  }
+  const sourceId = typeof body.sourceId === 'string' ? body.sourceId : ''
+  const def = findSourceDefById(sourceId)
+  if (!def) return jsonResponse({ error: '未知检索源' }, 400)
+  if (!def.search) return jsonResponse({ error: '该源暂无可用检索接口' }, 400)
+
+  const keyword =
+    typeof body.keyword === 'string' && body.keyword.trim() ? body.keyword.trim() : TEST_KEYWORD
+  // 草稿凭据优先：只接受白名单字段，其余丢弃
+  const draft = body.credentials
+  const creds =
+    draft && typeof draft === 'object'
+      ? (sanitizeCredentials({ [sourceId]: draft })[sourceId] ?? {})
+      : ((await getSourceCredentials())[sourceId] ?? {})
+
+  const requires = def.requires ?? []
+  const missing = requires.filter((field) => {
+    const value = creds[field as keyof SourceCredentials]
+    return typeof value !== 'string' || value.trim() === ''
+  })
+  if (missing.length === requires.length && requires.length > 0) {
+    return jsonResponse({ ok: false, reason: 'missing-credentials', missing })
+  }
+
+  const timeoutMs = Math.round((await getGeneralSettings()).scrapeTimeout * 1000)
+  const startedAt = Date.now()
+  try {
+    const hits = await def.search(keyword, timeoutMs, creds)
+    const elapsedMs = Date.now() - startedAt
+    const first = hits[0]
+    // 需凭据的源返回空，通常是凭据失效/被风控，措辞要能指向排查方向
+    const emptyHint =
+      requires.length > 0
+        ? '请求已发出但无结果，凭据可能已失效或被风控拦截'
+        : '请求成功但无命中结果，可能是网络被拦截或接口变更'
+    return jsonResponse({
+      ok: hits.length > 0,
+      keyword,
+      count: hits.length,
+      elapsedMs,
+      sample: first ? { title: first.title, artist: first.artist, album: first.album } : null,
+      ...(hits.length === 0 ? { reason: 'error', message: emptyHint } : {}),
+    })
+  } catch (err) {
+    return jsonResponse({
+      ok: false,
+      reason: 'error',
+      keyword,
+      elapsedMs: Date.now() - startedAt,
+      message: err instanceof Error ? err.message : String(err),
+    })
+  }
 })
 
 /* ---------- 任务 CRUD（P1） ---------- */

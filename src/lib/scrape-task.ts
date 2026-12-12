@@ -94,7 +94,6 @@ function isMatch(
 /** 凭据字段的中文说明（缺凭据日志用） */
 const CRED_FIELD_LABEL: Record<string, string> = {
   cookie: 'Cookie',
-  token: 'Token',
   clientId: 'Client ID',
   clientSecret: 'Client Secret',
 }

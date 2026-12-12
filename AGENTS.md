@@ -498,12 +498,14 @@ src/
 
 | 子任务 | 实现 | 关键决策 |
 | --- | --- | --- |
-| `scrape` | `scrape-task.ts` + `scrape-sources.ts` | 6 源免凭据：网易老接口 / 酷狗 `songsearch.kugou.com/song_search_v2` / 酷我老接口（伪 JSON） / **咪咕 `c.musicapp.migu.cn`（`ua: Ios_migu` 免 Token）** / iTunes / MusicBrainz（字段限定 + 503 重试）；QQ 需 Cookie、Spotify 需 OAuth，设置页配好凭据后可用，缺凭据跳过并日志提示 |
+| `scrape` | `scrape-task.ts` + `scrape-sources.ts` | 6 源免凭据：网易老接口 / 酷狗 `songsearch.kugou.com/song_search_v2` / 酷我老接口（伪 JSON） / **咪咕 `c.musicapp.migu.cn`（`ua: Ios_migu` 免 Token）** / iTunes / MusicBrainz（字段限定 + 503 重试）；QQ 需 Cookie、Spotify 需 OAuth，**配置缺失时开关禁用、后端 PUT /api/sources 也会拒绝启用**（双重闸门） |
 | `garbled` | `garbled.ts` 双重编码还原 | 只支持 UTF-8→Latin-1 误读还原（可逆）；GBK/Big5 需码表且宿主读盘后字节已不可逆，**不做**（日志说明）；手写 UTF-8 解码器因为 QuickJS 无 TextEncoder |
 | `zh-convert` | `zh-convert.ts`（opencc-js） | cn↔tw 双向；文件名经 `songs.organize` 重命名 + 标签经 `songs.update`；字典内嵌 bundle 约 2.2MB 是**可接受的**（纯 JS 无 Node builtin） |
 
 实装细节约束：
-1. **源以 name 关联**——任务设置 `sources` 与设置页 `ScrapeSource.name` 均存显示名（如「网易云音乐」），`findSourceDef(name)` 按 name 查，不要按 id。
+1. **两套 id 体系，别混用**——任务设置 `sources` 与设置页 `ScrapeSource.name` 存显示名（「网易云音乐」），`findSourceDef(name)` 按 **name** 查；storage / 路由（`/api/sources`、`/api/credentials`）里是 **id**（`netease`），用 `findSourceDefById(id)`。凭据键、`requires` 校验、连通性测试一律走 id。
+2. **缺凭据不能启用**——三道闸：设置页开关 `disabled`（`missingFields(id).length > 0`）、`PUT /api/sources` 拒绝并返回 `blocked` 明细、`getSources()` 读盘时把缺凭据的已启用源强制降为停用。破坏任一层都会出现「已启用但永远被跳过」的假状态。
+3. **连通性测试**——`POST /api/credentials/test` 用输入框草稿凭据（不落库）真实请求一次，默认关键词「周杰伦 晴天」；`bootstrap.sourceMeta` 由后端 `SCRAPE_SOURCE_DEFS` 推导 `requires`，前端不硬编码源清单，否则加源时两边必须同步改。
 2. **fetch 必须带 `X-Fetch-Timeout-Ms` 头**（取自 `general.scrapeTimeout` 秒 × 1000，SDK 限制 ≤30s）——超时是宿主强制的，缺头不等于不限时。
 3. **匹配评分**：`matchLevel`（0=全等 1=包含 2=不匹配）× matchMode 阈值（宽松≤2 / 标准≤1 / 严格=0）；标题不匹配直接淘汰。命中取总分最小者。
 4. **写入走 `songs.update`**（title/artist/album/coverUrl）——年份/流派等宿主无 API 的字段**不写入**（前端 schema 里有也应保持跳过并在日志说明）；重命名走 `songs.organize`（复用 P1 的冲突/CUE 保护）。

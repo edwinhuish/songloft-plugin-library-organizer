@@ -1682,14 +1682,15 @@ export type ScrapeSource = {
   enabled: boolean
 }
 
+/** 网络检索源：免凭据源默认开启部分示例；需凭据的源默认停用（与后端 DEFAULT_SOURCES 对齐） */
 export const SCRAPE_SOURCES: ScrapeSource[] = [
-  { id: 'qq', name: 'QQ音乐', enabled: true },
   { id: 'netease', name: '网易云音乐', enabled: true },
+  { id: 'qq', name: 'QQ音乐', enabled: false },
   { id: 'kugou', name: '酷狗音乐', enabled: false },
   { id: 'kuwo', name: '酷我音乐', enabled: false },
   { id: 'migu', name: '咪咕音乐', enabled: false },
   { id: 'itunes', name: 'iTunes', enabled: false },
-  { id: 'spotify', name: 'Spotify', enabled: true },
+  { id: 'spotify', name: 'Spotify', enabled: false },
   { id: 'musicbrainz', name: 'MusicBrainz', enabled: false },
 ]
 

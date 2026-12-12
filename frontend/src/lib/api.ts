@@ -103,14 +103,31 @@ export type BootstrapResponse = {
   sources: { id: string; name: string; enabled: boolean }[]
   /** 检索源凭据（key=源 id；仅配置过的源有键） */
   credentials: Record<string, SourceCredentials>
+  /** 源元信息（requires 为空即免凭据；后端注册表推导，前端不硬编码） */
+  sourceMeta?: SourceMeta[]
 }
 
 export type SourceCredentials = {
   cookie?: string
-  token?: string
   clientId?: string
   clientSecret?: string
 }
+
+/** 检索源连通性测试结果（后端 POST /api/credentials/test） */
+export type SourceTestResult = {
+  ok: boolean
+  /** 缺失凭据字段（reason=missing-credentials 时有值） */
+  missing?: string[]
+  reason?: 'missing-credentials' | 'error'
+  message?: string
+  count?: number
+  elapsedMs?: number
+  keyword?: string
+  sample?: { title: string; artist: string; album: string } | null
+}
+
+/** 设置页展示的源元信息（免凭据 / 需凭据），由后端 scrape 源注册表推导 */
+export type SourceMeta = { id: string; requires: string[] }
 
 export type LogsResponse = {
   logs: ActivityLogEntry[]
@@ -176,6 +193,24 @@ export async function saveCredentialsApi(
 ): Promise<void> {
   if (apiMode === 'mock') return
   await request<unknown>('PUT', '/api/credentials', { credentials })
+}
+
+/** 单源连通性测试（用当前输入框的草稿凭据实测一次，不落库） */
+export async function testSourceApi(
+  sourceId: string,
+  credentials?: SourceCredentials,
+): Promise<SourceTestResult> {
+  if (apiMode === 'mock') {
+    // 演示模式：给一个固定成功响应，避免设置页在无后端时按钮失效
+    return {
+      ok: true,
+      keyword: '周杰伦 晴天',
+      count: 8,
+      elapsedMs: 320,
+      sample: { title: '晴天', artist: '周杰伦', album: '叶惠美' },
+    }
+  }
+  return request<SourceTestResult>('POST', '/api/credentials/test', { sourceId, credentials })
 }
 
 /* ============================================================
