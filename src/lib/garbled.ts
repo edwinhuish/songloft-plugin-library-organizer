@@ -5,6 +5,56 @@
    这类文件无法在插件内无损修复，运行时日志说明降级。
    ============================================================ */
 
+/**
+ * UTF-8 字节 → 字符串（QuickJS 无 TextDecoder）。
+ * 与严格的双重编码检测不同，这里容忍非法字节并用 U+FFFD 替换，
+ * 用于 HTTP 请求体等「必须尽量解析」的场景。
+ */
+export function utf8BytesToString(input: Uint8Array | ArrayBuffer): string {
+  const bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : input
+  let out = ''
+  let i = 0
+  while (i < bytes.length) {
+    const b = bytes[i]
+    if (b < 0x80) {
+      out += String.fromCharCode(b)
+      i += 1
+    } else if (b >= 0xc2 && b <= 0xdf && i + 1 < bytes.length && (bytes[i + 1] & 0xc0) === 0x80) {
+      out += String.fromCharCode(((b & 0x1f) << 6) | (bytes[i + 1] & 0x3f))
+      i += 2
+    } else if (
+      b >= 0xe0 &&
+      b <= 0xef &&
+      i + 2 < bytes.length &&
+      (bytes[i + 1] & 0xc0) === 0x80 &&
+      (bytes[i + 2] & 0xc0) === 0x80
+    ) {
+      const cp = ((b & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f)
+      out += String.fromCharCode(cp)
+      i += 3
+    } else if (
+      b >= 0xf0 &&
+      b <= 0xf4 &&
+      i + 3 < bytes.length &&
+      (bytes[i + 1] & 0xc0) === 0x80 &&
+      (bytes[i + 2] & 0xc0) === 0x80 &&
+      (bytes[i + 3] & 0xc0) === 0x80
+    ) {
+      const cp =
+        ((b & 0x07) << 18) |
+        ((bytes[i + 1] & 0x3f) << 12) |
+        ((bytes[i + 2] & 0x3f) << 6) |
+        (bytes[i + 3] & 0x3f)
+      out += String.fromCharCode(0xd800 + ((cp - 0x10000) >> 10), 0xdc00 + ((cp - 0x10000) & 0x3ff))
+      i += 4
+    } else {
+      out += '\uFFFD'
+      i += 1
+    }
+  }
+  return out
+}
+
 /** 将 Latin-1 字节序列按 UTF-8 解码；遇到非法序列返回 null */
 function decodeUtf8FromLatin1(bytes: number[]): string | null {
   let out = ''

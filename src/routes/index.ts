@@ -8,6 +8,7 @@ import { verifyAcoustIdKey } from '../lib/acoustid'
 import { getActionCurrentRun, runBatchAction } from '../lib/actions'
 import type { BatchActionKey, RunActionRequest } from '../lib/actions'
 import { enqueueRun, getCurrentRun } from '../lib/executor'
+import { utf8BytesToString } from '../lib/garbled'
 import {
   clearActivityLogs,
   initLogger,
@@ -83,7 +84,10 @@ export function registerRoutes(d: RouteDeps): void {
 function parseBody(req: HTTPRequest): Record<string, unknown> {
   if (!req.body) return {}
   try {
-    return JSON.parse(String(req.body)) as Record<string, unknown>
+    // SDK 约定 body 为 Uint8Array；QuickJS 无 TextDecoder，不能直接 String(bytes)
+    // （那会得到 "123,34,..."）。兼容宿主直接传字符串的旧版本。
+    const text = typeof req.body === 'string' ? req.body : utf8BytesToString(req.body as Uint8Array)
+    return JSON.parse(text) as Record<string, unknown>
   } catch {
     return {}
   }

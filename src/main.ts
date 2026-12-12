@@ -4,6 +4,7 @@
 
 import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 import { jsonResponse } from '@songloft/plugin-sdk'
+import { utf8BytesToString } from './lib/garbled'
 import {
   fetchKugouLyric,
   fetchKuwoLyric,
@@ -84,7 +85,11 @@ export async function syncProviders(): Promise<void> {
 async function handleLyricSearch(req: HTTPRequest): Promise<HTTPResponse> {
   let body: { title?: unknown; artist?: unknown } = {}
   try {
-    body = req.body ? (JSON.parse(String(req.body)) as typeof body) : {}
+    body = req.body
+      ? (JSON.parse(
+          typeof req.body === 'string' ? req.body : utf8BytesToString(req.body as Uint8Array),
+        ) as typeof body)
+      : {}
   } catch {
     return jsonResponse({}, 400)
   }
@@ -267,7 +272,11 @@ async function searchKuwoLyric(title: string, artist: string): Promise<string | 
 async function handleCoverSearch(req: HTTPRequest): Promise<HTTPResponse> {
   let body: { title?: unknown; artist?: unknown; album?: unknown } = {}
   try {
-    body = req.body ? (JSON.parse(String(req.body)) as typeof body) : {}
+    body = req.body
+      ? (JSON.parse(
+          typeof req.body === 'string' ? req.body : utf8BytesToString(req.body as Uint8Array),
+        ) as typeof body)
+      : {}
   } catch {
     return jsonResponse({}, 400)
   }
