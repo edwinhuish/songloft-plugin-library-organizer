@@ -286,7 +286,7 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
   let okCount = 0
   let totalTracks = 0
   for (let i = 0; i < cues.length; i++) {
-    const outcome = await splitCueFile(toAbsolutePath(cues[i].rel, rootAbs), options)
+    const outcome = await splitCueFile(toAbsolutePath(cues[i].rel, rootAbs), options, rootAbs)
     if (outcome.ok) {
       okCount += 1
       totalTracks += outcome.count
@@ -440,7 +440,7 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
     const abs = toAbsolutePath(song.file_path, rootAbs)
     const format = (song.file_path.split('.').pop() ?? '').toUpperCase()
     const displayName = abs.split('/').pop() || song.file_path
-    const outcome = await normalizeFileLoudness(abs, format, options)
+    const outcome = await normalizeFileLoudness(abs, format, options, rootAbs)
     if (outcome.status === 'ok') {
       normalized += 1
       if (outcome.fromLufs !== null) {

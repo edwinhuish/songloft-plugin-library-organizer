@@ -3,6 +3,8 @@
    子任务 split-cue 与批量操作 /api/actions 共用本模块
    ============================================================ */
 
+import { musicFileExists, readMusicTextFile, removeMusicFile } from './music-root'
+
 /** CUE 文件中的一条音轨 */
 export type CueTrack = {
   /** 轨号（CUE 的 TRACK 01 行） */
@@ -43,7 +45,7 @@ function unquote(s: string): string {
 export function parseCue(text: string): CueSheet | null {
   const sheet: CueSheet = { audioFile: '', tracks: [] }
   let current: CueTrack | null = null
-  for (const raw of text.split(/\r?\n/)) {
+  for (const raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const line = raw.trim()
     const [keyword, ...rest] = line.split(/\s+/)
     const arg = rest.join(' ')
@@ -111,6 +113,9 @@ function codecArgs(outputFormat: string): string[] {
   }
 }
 
+/** 容器/编码器不支持的输出格式直接拒绝，避免 ffmpeg 留下半成品 */
+const SUPPORTED_OUTPUT_EXTS = new Set(['flac', 'wav', 'mp3', 'ogg', 'wma', 'm4a', 'ape'])
+
 /** 轨号补零到两位（CUE 惯例） */
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
@@ -140,21 +145,44 @@ export type SplitCueOutcome = {
 export async function splitCueFile(
   cueAbsPath: string,
   options: SplitCueOptions,
+  rootAbs: string | null,
 ): Promise<SplitCueOutcome> {
-  const read = await songloft.command.exec('cat', [cueAbsPath], { timeout: 10_000 })
-  if (read.exitCode !== 0) return { ok: false, count: 0, outputs: [], message: 'CUE 文件读取失败' }
+  let cueText: string
+  try {
+    cueText = await readMusicTextFile(cueAbsPath, rootAbs)
+  } catch (err) {
+    return {
+      ok: false,
+      count: 0,
+      outputs: [],
+      message: `CUE 文件读取失败：${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
 
-  const sheet = parseCue(read.stdout)
+  const sheet = parseCue(cueText)
   if (!sheet)
     return { ok: false, count: 0, outputs: [], message: 'CUE 解析失败（缺 FILE 或 INDEX 01）' }
 
-  const dir = cueAbsPath.slice(0, cueAbsPath.lastIndexOf('/'))
+  const slash = Math.max(cueAbsPath.lastIndexOf('/'), cueAbsPath.lastIndexOf('\\'))
+  const dir = slash >= 0 ? cueAbsPath.slice(0, slash) : ''
   const audioAbs = `${dir}/${sheet.audioFile}`
   // 输出扩展名：维持源格式时取整轨的扩展名
   const srcExt = sheet.audioFile.includes('.') ? sheet.audioFile.split('.').pop()! : 'flac'
   const outExt = options.outputFormat === '维持源格式' ? srcExt : options.outputFormat.toLowerCase()
+  if (!SUPPORTED_OUTPUT_EXTS.has(outExt.toLowerCase())) {
+    return { ok: false, count: 0, outputs: [], message: `不支持的输出格式：${outExt}` }
+  }
+  if (!(await musicFileExists(audioAbs, rootAbs))) {
+    return {
+      ok: false,
+      count: 0,
+      outputs: [],
+      message: `CUE 指向的音频文件不存在：${sheet.audioFile}`,
+    }
+  }
 
   const outputs: string[] = []
+  const outputAbsPaths: string[] = []
   for (const track of sheet.tracks) {
     const safeTitle = track.title.replace(/[/\\:*?"<>|]/g, '_') || `Track ${pad2(track.no)}`
     const outName = `${pad2(track.no)} - ${safeTitle}.${outExt}`
@@ -166,13 +194,21 @@ export async function splitCueFile(
     args.push('-i', audioAbs)
     // 轨间淡入淡出：淡入从头开始，淡出在轨道末尾前 fadeMs 处开始
     if (options.fadeMs > 0 && duration !== null) {
-      const fadeSec = options.fadeMs / 1000
+      const fadeSec = Math.min(options.fadeMs / 1000, duration / 2)
       args.push(
         '-af',
         `afade=t=in:st=0:d=${fadeSec},afade=t=out:st=${Math.max(duration - fadeSec, 0)}:d=${fadeSec}`,
       )
     }
-    args.push(...codecArgs(options.outputFormat), '-map_metadata', '0', outAbs)
+    args.push(...codecArgs(options.outputFormat), '-map_metadata', '0')
+    // 覆盖整轨中的合集标题/表演者，写入当前轨信息；不支持的容器会忽略对应标签
+    const performer = track.performer || sheet.performer
+    if (track.title) args.push('-metadata', `title=${track.title}`)
+    if (performer) args.push('-metadata', `artist=${performer}`)
+    if (sheet.album) args.push('-metadata', `album=${sheet.album}`)
+    args.push('-metadata', `track=${track.no}`)
+    args.push(outAbs)
+
     const run = await songloft.command.exec('ffmpeg', args, { timeout: 300_000 })
     if (run.exitCode !== 0) {
       const hint = run.stderr.trim().split('\n').slice(-2).join(' ').slice(0, 200)
@@ -183,13 +219,22 @@ export async function splitCueFile(
         message: `第 ${track.no} 轨切割失败${hint ? `：${hint}` : ''}`,
       }
     }
+    if (!(await musicFileExists(outAbs, rootAbs))) {
+      return {
+        ok: false,
+        count: outputs.length,
+        outputs,
+        message: `第 ${track.no} 轨命令返回成功但输出文件不存在，已停止且不删除源文件`,
+      }
+    }
     outputs.push(outName)
+    outputAbsPaths.push(outAbs)
   }
 
-  // 全部成功且要求删源时才删除整轨与 CUE
-  if (options.deleteSource) {
+  // 全部成功且要求删源时才删除整轨与 CUE；逐个确认输出存在后才执行
+  if (options.deleteSource && outputAbsPaths.length === sheet.tracks.length) {
     for (const f of [audioAbs, cueAbsPath]) {
-      await songloft.command.exec('rm', ['-f', f], { timeout: 10_000 })
+      await removeMusicFile(f, rootAbs)
     }
   }
 

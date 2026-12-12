@@ -3,6 +3,8 @@
    子任务 loudness 与批量操作 /api/actions 共用本模块
    ============================================================ */
 
+import { removeMusicFile, renameMusicFile } from './music-root'
+
 /** 目标响度（LUFS）→ 前端选项文案的映射 */
 const TARGET_LUFS: Record<string, number> = {
   '-14 LUFS': -14,
@@ -86,14 +88,16 @@ export async function normalizeFileLoudness(
   absPath: string,
   format: string,
   options: LoudnessOptions,
+  rootAbs: string | null,
 ): Promise<LoudnessOutcome> {
   if (options.skipLossy && LOSSY_FORMATS.has(format.toUpperCase())) {
     return { status: 'skipped', reason: `${format} 为有损格式，按设置跳过` }
   }
 
   const lufs = TARGET_LUFS[options.target] ?? -14
-  const peak = options.peak ?? -1
-  const tmpPath = absPath.replace(/(\.[^.]+)$/, '.loudnorm$1')
+  // 与设置控件默认值一致（min=-6）；未显式配置时使用 -1 会造成界面与实际不符
+  const peak = options.peak ?? -6
+  const tmpPath = absPath.replace(/(\.[^.]+)$/, '.loudnorm.tmp$1')
 
   // 第一遍：-f null 只测量，输出丢弃
   const measure = await songloft.command.exec(
@@ -139,7 +143,7 @@ export async function normalizeFileLoudness(
   if (second.exitCode !== 0) {
     // 清理可能残留的半成品
     try {
-      await songloft.command.exec('rm', ['-f', tmpPath], { timeout: 10_000 })
+      await removeMusicFile(tmpPath, rootAbs)
     } catch {
       // 清理失败不影响错误上报
     }
@@ -147,10 +151,20 @@ export async function normalizeFileLoudness(
     return { status: 'error', message: `响度写入失败${hint ? `：${hint}` : ''}` }
   }
 
-  // 用归一化后的文件替换原文件（保留时间戳靠 mv 的默认行为）
-  const move = await songloft.command.exec('mv', ['-f', tmpPath, absPath], { timeout: 30_000 })
-  if (move.exitCode !== 0) {
-    return { status: 'error', message: '临时文件替换失败' }
+  // 用归一化后的文件替换原文件。fs.rename 在同盘是原子替换，
+  // 跨盘走宿主复制+删除；失败时保留原文件并清理临时产物。
+  try {
+    await renameMusicFile(tmpPath, absPath, rootAbs)
+  } catch (err) {
+    try {
+      await removeMusicFile(tmpPath, rootAbs)
+    } catch {
+      // ignore
+    }
+    return {
+      status: 'error',
+      message: `临时文件替换失败：${err instanceof Error ? err.message : String(err)}`,
+    }
   }
 
   const fromLufs = Number.parseFloat(measured.input_i)

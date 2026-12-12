@@ -185,3 +185,73 @@ function commonPrefixDir(a: string, b: string): string {
 export function invalidateMusicRoot(): void {
   cachedRoot = null
 }
+
+/* ============================================================
+   跨平台文件操作
+   优先 songloft.fs.rename/unlink（支持 music://、受路径穿越防护），
+   避免依赖 cat/mv/rm 等 Unix 工具；绝对路径必须能映射回音乐根。
+   ============================================================ */
+
+function toMusicUri(absPath: string, rootAbs: string | null): string | null {
+  const rel = toLibraryRelative(absPath, rootAbs)
+  return isSafeLibraryRelative(rel) ? `music://${rel}` : null
+}
+
+/** 读取音乐目录内的文本文件（CUE/索引等），最大 10MB 由宿主保证 */
+export async function readMusicTextFile(absPath: string, rootAbs: string | null): Promise<string> {
+  const uri = toMusicUri(absPath, rootAbs)
+  if (!uri) throw new Error('文件不在音乐根目录内，无法读取')
+  return songloft.fs.readFile(uri, { encoding: 'utf8' })
+}
+
+/** 删除音乐目录内的文件；文件不存在视为成功（幂等清理） */
+export async function removeMusicFile(absPath: string, rootAbs: string | null): Promise<void> {
+  const uri = toMusicUri(absPath, rootAbs)
+  if (!uri) throw new Error('文件不在音乐根目录内，无法删除')
+  try {
+    await songloft.fs.unlink(uri)
+  } catch (err) {
+    // 宿主对不存在的文件会返回错误；清理临时文件时忽略这类情况
+    if (err instanceof Error && /no such file|not exist|不存在/i.test(err.message)) return
+    throw err
+  }
+}
+
+/** 重命名/移动音乐目录内的文件（宿主 MoveFile 支持跨设备） */
+export async function renameMusicFile(
+  absFrom: string,
+  absTo: string,
+  rootAbs: string | null,
+): Promise<void> {
+  const from = toMusicUri(absFrom, rootAbs)
+  const to = toMusicUri(absTo, rootAbs)
+  if (!from || !to) throw new Error('源路径或目标路径不在音乐根目录内，无法移动')
+  await songloft.fs.rename(from, to)
+}
+
+/** 判断音乐目录内文件是否存在；无法映射到音乐根时返回 false */
+export async function musicFileExists(absPath: string, rootAbs: string | null): Promise<boolean> {
+  const uri = toMusicUri(absPath, rootAbs)
+  if (!uri) return false
+  try {
+    return await songloft.fs.exists(uri)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 删除空目录。宿主 fs 没有 rmdir，只能调用系统命令。
+ * 仅允许音乐根之内的绝对路径；rmdir 本身保证非空目录不会被删除。
+ */
+export async function removeEmptyMusicDir(
+  absPath: string,
+  rootAbs: string | null,
+): Promise<boolean> {
+  const rel = toLibraryRelative(absPath, rootAbs)
+  if (!isSafeLibraryRelative(rel)) return false
+  const run = await songloft.command.exec('rmdir', [toAbsolutePath(rel, rootAbs)], {
+    timeout: 10_000,
+  })
+  return run.exitCode === 0
+}
