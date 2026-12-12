@@ -30,6 +30,8 @@ description: 以真实 Songloft 宿主契约为准开发、审计并发布本插
 - 选中曲目可能来自绝对路径、相对路径或 `music://` 路径。过滤宿主歌曲时使用 `buildTrackPathVariants()` 生成所有等价形式，并对 `file_path` 做 `normalizePath()`。
 - `normalizePath()` 必须保留开头的 `scheme://`，不能把 `music://` 合并成 `music:/`。
 - `HTTPRequest.body` 是 `Uint8Array`，QuickJS 没有 `TextDecoder`。必须用 `utf8BytesToString()` 解码，禁止 `String(req.body)`（会变成 `"123,34,..."`，导致所有 POST/PUT 静默解析为空对象）。
+- `songs.list()` 不传 `limit` 时宿主默认只返回 20 首；当前宿主也没有 10000 条硬上限。所有需要全量歌曲的流程统一使用 `listAllHostSongs()`，显式 `orderBy: 'id', order: 'asc'` 并按原始页长推进 `offset`；按歌曲 ID 去重，检测异常宿主忽略 offset，禁止再写单次 `limit: 10000` 后直接处理。
+- 工作台 tree/tracks/bootstrap 会并发扫描，使用 `getOrScanLibrary()` 合并 Promise 和 5 秒短缓存；任务或批量操作结束必须 `invalidateScanCache()`。前端目录补全另有模块级缓存，目录结构变化后调用 `invalidateFolderPaths()`。
 
 ## 路由与 HTTP 契约
 
@@ -46,7 +48,9 @@ description: 以真实 Songloft 宿主契约为准开发、审计并发布本插
 - 所有网络请求带宿主要求的超时头；`command.exec` 显式设置合理 timeout，单次上限以 SDK 为准。
 - 日志走既有 JSONL 与轮转机制，不要向插件 storage 写无限增长的大数组。
 - 批量操作和任务运行都要通过 `reportProgress` 更新 `processed` / `total`；总数为 0 时前端显示不确定进度。
-- 演练模式必须保证零写入：不得调用 `songs.update`、`songs.organize`、ffmpeg 输出替换、`mv`、`rm`、`rmdir` 或删除清单。
+- 定时任务与批量操作共用 `run-lock` 互斥；调度器遇锁时不能写 `lastRunAt`，否则该轮会被永久跳过。调度周期判断使用 cron 槽位与心跳窗口，不要用「上次运行时间 + 固定间隔」覆盖小时/天任务。
+- 日志必须限量：批量 activity detail 只保留尾部约 200 行/40KB；任务单批次最多约 1200 条并保留 header 与 warn/error，避免 JSONL 轮转后丢失整批开头。
+- 演练模式必须保证零写入：不得调用 `songs.update`、`songs.organize`、ffmpeg 输出替换、`mv`、`rm`、`rmdir` 或删除清单。任务级 `demo` 不能覆盖所有子任务，必须读取 `subtaskFlags[type].demo/stopOnError`；批量操作则使用本次请求的 demo。
 - 表单未触碰字段不会出现在 values 中。提交前按 `BATCH_ACTION_SETTINGS` 补齐与控件一致的默认值；危险操作尤其检查 `keepSource`、`deleteSource`、`caseSensitive`。
 - 删除、覆盖、移动类能力默认必须保守。不要把「未传参数」解释成删除源文件。
 - `songs.update` 只支持标题、艺术家、专辑、URL、封面、时长、视频标记等声明字段；不要传 `file_path`。重命名优先走 `songs.organize`，未入库文件才考虑 shell `mv` 并提示下次扫描同步。
@@ -66,9 +70,11 @@ npm run verify
 npm run build
 cd dist/_build && ../../node_modules/.bin/songloft-plugin validate
 node .trae/skills/songloft-plugin-delivery/scripts/smoke-host.cjs
+node .trae/skills/songloft-plugin-delivery/scripts/test-copy-files.cjs
 ```
 
-- 冒烟脚本在 Node `vm` 中加载真实构建产物并模拟宿主桥接，覆盖请求体 UTF-8 解码、静态路由顺序、任务 CRUD、设置/凭据保存、批量操作启动与歌词回调；它不执行真实 ffmpeg，也不写真实曲库。修改路由或请求解析后必须运行。
+- 冒烟脚本在 Node `vm` 中加载真实构建产物并模拟宿主桥接，覆盖请求体 UTF-8 解码、静态路由顺序、任务 CRUD、设置/凭据保存、批量操作启动、歌词回调与完整歌曲分页；它不执行真实 ffmpeg，也不写真实曲库。修改路由或请求解析后必须运行。
+- 复制测试转译真实 `copy-files.ts`，用虚拟 `cp`/PowerShell 验证路径边界、同名策略和失败计数，不执行真实文件复制。复制不得经 `fs.readFile/writeFile` 中转整首音乐（10MB 限制），源/目标目录重叠必须拒绝。
 
 - 根目录 `npm run validate` 只检查根 `plugin.json`；构建工具把 `entryHash` / `zipHash` 写入 `dist/_build/plugin.json`，因此以实际打包目录的校验结果为准，除非工具链以后修复该行为。
 - 检查 zip 内包含最新 hash 的前端资源、`main.js` 和非空 `entryHash` / `zipHash`，且不含 `.env`。
