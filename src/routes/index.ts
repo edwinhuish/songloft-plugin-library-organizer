@@ -34,15 +34,17 @@ import type {
   ScrapeSource,
 } from '../lib/types'
 
-/** 路由依赖（main.ts 注入探测函数，避免循环依赖） */
+/** 路由依赖（main.ts 注入探测函数与 provider 同步，避免循环依赖） */
 export type RouteDeps = {
   probeFfmpegVersion: () => Promise<string>
   probeServerVersion: () => Promise<string>
+  syncProviders: () => Promise<void>
 }
 
 let deps: RouteDeps = {
   probeFfmpegVersion: async () => 'unknown',
   probeServerVersion: async () => 'unknown',
+  syncProviders: async () => {},
 }
 
 export function registerRoutes(d: RouteDeps): void {
@@ -219,6 +221,7 @@ route('PUT', '/api/settings', async (req) => {
         : current.scrapeTimeout,
   }
   await setGeneralSettings(next)
+  await deps.syncProviders() // 歌词/封面 provider 开关可能变化
   await logActivity({ level: 'info', source: '系统', message: '通用设置已更新' })
   return jsonResponse(next)
 })

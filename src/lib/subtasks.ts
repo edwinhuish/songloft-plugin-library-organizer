@@ -3,7 +3,11 @@
    全部实现必须小步 await——同 VM 单线程，长同步块会饿死轮询端点。
    ============================================================ */
 
+import { repairGarbledText } from './garbled'
+import { runScrapeSubtask } from './scrape-task'
+import { getGeneralSettings, getSources } from './storage'
 import type { CurrentRun, RunLogEntry, ScheduleTask, SubtaskType } from './types'
+import { convertZhText } from './zh-convert'
 
 /** 子任务执行上下文（executor 构造，适配器只读） */
 export type SubtaskContext = {
@@ -158,7 +162,7 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
   }
 }
 
-/* ---------- 其余子任务（P2/P3 实装，P1 记录跳过日志） ---------- */
+/* ---------- 其余子任务（P3 实装：split-cue / voiceprint 记录跳过日志） ---------- */
 
 function placeholderAdapter(type: SubtaskType, label: string): SubtaskAdapter {
   return async () => ({
@@ -166,12 +170,283 @@ function placeholderAdapter(type: SubtaskType, label: string): SubtaskAdapter {
   })
 }
 
+/* ---------- 乱码修复（P2：双重编码还原 + organize 重命名） ---------- */
+
+const garbledAdapter: SubtaskAdapter = async (ctx) => {
+  const entries: RunLogEntry[] = []
+  // encoding：本版只支持「自动检测」（双重编码还原）；GBK/Big5 需码表，显式选择时日志说明
+  const encoding = typeof ctx.settings.encoding === 'string' ? ctx.settings.encoding : '自动检测'
+  if (encoding === 'GBK' || encoding === 'Big5') {
+    entries.push(
+      entry(
+        'warn',
+        'garbled',
+        `推测编码选了 ${encoding}：插件内无该码表且宿主读盘后字节已不可逆，本版仅支持自动检测（双重编码还原）`,
+      ),
+    )
+  }
+  // 前端开关「同时修复标签」（renameFiles）：关闭时只还原文件名；内嵌标签始终检测
+  const renameEnabled = ctx.settings.renameFiles !== false
+  const hostSongs = await songloft.songs.list({ limit: 10000 })
+  const locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
+  if (locals.length === 0) {
+    return { entries: [entry('info', 'garbled', '曲库内无本地歌曲，跳过')] }
+  }
+
+  // 逐首检查：文件名与标签双重编码还原
+  const renameItems: { id: number; target_path: string; from: string }[] = []
+  let tagFixed = 0
+  let checked = 0
+  ctx.reportProgress({ subtask: 'garbled', processed: 0, total: locals.length })
+
+  for (const song of locals) {
+    checked++
+    const filename = song.file_path.split('/').pop() ?? ''
+    const stem = filename.replace(/\.[^.]+$/, '')
+    const repairedName = repairGarbledText(stem)
+    const repairedTitle = repairGarbledText(song.title)
+    const repairedArtist = repairGarbledText(song.artist)
+    const repairedAlbum = repairGarbledText(song.album)
+
+    if (repairedTitle || repairedArtist || repairedAlbum) tagFixed++
+    if (repairedName) {
+      const dir = song.file_path.slice(0, song.file_path.length - filename.length)
+      const ext = filename.slice(stem.length)
+      const relTarget = `${dir}${repairedName}${ext}`.replace(/^music:\/\//, '')
+      renameItems.push({ id: song.id, target_path: relTarget, from: filename })
+    }
+
+    // 标签还原跟随「同时修复标签」开关（renameFiles 开关控制标签是否写入）
+    if (!ctx.demo && renameEnabled && (repairedTitle || repairedArtist || repairedAlbum)) {
+      try {
+        await songloft.songs.update(song.id, {
+          ...(repairedTitle ? { title: repairedTitle } : {}),
+          ...(repairedArtist ? { artist: repairedArtist } : {}),
+          ...(repairedAlbum ? { album: repairedAlbum } : {}),
+        })
+      } catch (err) {
+        entries.push(
+          entry(
+            'warn',
+            'garbled',
+            `标签修复失败（${filename}）：${err instanceof Error ? err.message : String(err)}`,
+          ),
+        )
+      }
+    }
+    ctx.reportProgress({ processed: checked })
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  }
+
+  entries.push(
+    entry(
+      'info',
+      'garbled',
+      `检查 ${checked} 首：${renameItems.length} 个文件名可还原，${tagFixed} 处标签可还原`,
+    ),
+  )
+
+  if (renameItems.length > 0) {
+    if (ctx.demo) {
+      for (const item of renameItems.slice(0, 10)) {
+        entries.push(
+          entry('info', 'garbled', `${item.from} → ${item.target_path.split('/').pop()}`),
+        )
+      }
+      if (renameItems.length > 10) {
+        entries.push(entry('info', 'garbled', `… 其余 ${renameItems.length - 10} 项省略`))
+      }
+    } else {
+      try {
+        const results = await songloft.songs.organize(
+          renameItems.map((r) => ({ id: r.id, target_path: r.target_path })),
+        )
+        let renamed = 0
+        let skipped = 0
+        for (const r of results) {
+          if (r.status === 'ok') renamed++
+          else skipped++
+        }
+        entries.push(entry('success', 'garbled', `文件名还原：${renamed} 成功，${skipped} 跳过`))
+      } catch (err) {
+        return {
+          entries: [
+            ...entries,
+            entry(
+              'error',
+              'garbled',
+              `文件名还原失败：${err instanceof Error ? err.message : String(err)}`,
+            ),
+          ],
+          failed: true,
+        }
+      }
+    }
+  }
+
+  entries.push(
+    entry('success', 'garbled', '乱码修复完成（GBK/Big5 类乱码需宿主重新读盘后处理，本次未涉及）'),
+  )
+  return { entries }
+}
+
+/* ---------- 简繁转换（P2：opencc-js，文件名 + 标签） ---------- */
+
+const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
+  const entries: RunLogEntry[] = []
+  const target = ctx.settings.target === '繁体' ? '繁体' : '简体'
+  const includeTags = ctx.settings.includeTags !== false
+  const hostSongs = await songloft.songs.list({ limit: 10000 })
+  const locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
+  if (locals.length === 0) {
+    return { entries: [entry('info', 'zh-convert', '曲库内无本地歌曲，跳过')] }
+  }
+  ctx.reportProgress({ subtask: 'zh-convert', processed: 0, total: locals.length })
+
+  const renameItems: { id: number; target_path: string; from: string; to: string }[] = []
+  let tagConverted = 0
+  let checked = 0
+
+  for (const song of locals) {
+    checked++
+    const filename = song.file_path.split('/').pop() ?? ''
+    const stem = filename.replace(/\.[^.]+$/, '')
+    const newName = convertZhText(stem, target)
+    const title = includeTags ? convertZhText(song.title, target) : song.title
+    const artist = includeTags ? convertZhText(song.artist, target) : song.artist
+    const album = includeTags ? convertZhText(song.album, target) : song.album
+
+    const tagsChanged = title !== song.title || artist !== song.artist || album !== song.album
+    if (tagsChanged) tagConverted++
+
+    if (newName !== stem) {
+      const dir = song.file_path.slice(0, song.file_path.length - filename.length)
+      const ext = filename.slice(stem.length)
+      const relTarget = `${dir}${newName}${ext}`.replace(/^music:\/\//, '')
+      renameItems.push({
+        id: song.id,
+        target_path: relTarget,
+        from: filename,
+        to: `${newName}${ext}`,
+      })
+    }
+
+    if (!ctx.demo && tagsChanged) {
+      try {
+        await songloft.songs.update(song.id, {
+          ...(title !== song.title ? { title } : {}),
+          ...(artist !== song.artist ? { artist } : {}),
+          ...(album !== song.album ? { album } : {}),
+        })
+      } catch (err) {
+        entries.push(
+          entry(
+            'warn',
+            'zh-convert',
+            `标签转换失败（${filename}）：${err instanceof Error ? err.message : String(err)}`,
+          ),
+        )
+      }
+    }
+    ctx.reportProgress({ processed: checked })
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  }
+
+  entries.push(
+    entry(
+      'info',
+      'zh-convert',
+      `检查 ${checked} 首（目标：${target}）：${renameItems.length} 个文件名需转换，${tagConverted} 处标签需转换`,
+    ),
+  )
+
+  if (renameItems.length > 0) {
+    if (ctx.demo) {
+      for (const item of renameItems.slice(0, 10)) {
+        entries.push(entry('info', 'zh-convert', `${item.from} → ${item.to}`))
+      }
+      if (renameItems.length > 10) {
+        entries.push(entry('info', 'zh-convert', `… 其余 ${renameItems.length - 10} 项省略`))
+      }
+      ctx.reportProgress({ processed: checked })
+      return { entries }
+    }
+    try {
+      const results = await songloft.songs.organize(
+        renameItems.map((r) => ({ id: r.id, target_path: r.target_path })),
+      )
+      let renamed = 0
+      let skipped = 0
+      for (const r of results) {
+        if (r.status === 'ok') renamed++
+        else skipped++
+      }
+      entries.push(entry('success', 'zh-convert', `文件名转换：${renamed} 成功，${skipped} 跳过`))
+    } catch (err) {
+      return {
+        entries: [
+          ...entries,
+          entry(
+            'error',
+            'zh-convert',
+            `文件名转换失败：${err instanceof Error ? err.message : String(err)}`,
+          ),
+        ],
+        failed: true,
+      }
+    }
+  }
+
+  entries.push(
+    entry(
+      'success',
+      'zh-convert',
+      ctx.demo ? '演练完成（标签未实际写入）' : `简繁转换完成（目标：${target}）`,
+    ),
+  )
+  return { entries }
+}
+
+/* ---------- 联网检索（P2：公开源 fetch + songs.update） ---------- */
+
+const scrapeAdapter: SubtaskAdapter = async (ctx) => {
+  const general = await getGeneralSettings()
+  const timeoutMs = Math.round(general.scrapeTimeout * 1000)
+  const sources = await getSources()
+  const enabledSourceNames = sources.filter((s) => s.enabled).map((s) => s.name)
+
+  const hostSongs = await songloft.songs.list({ limit: 10000 })
+  const locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
+  const pending: { id: number; title: string; artist: string; album: string; duration: number }[] =
+    locals.map((s) => ({
+      id: s.id,
+      title: s.title,
+      artist: s.artist ?? '',
+      album: s.album ?? '',
+      duration: s.duration ?? 0,
+    }))
+  if (pending.length === 0) {
+    return { entries: [entry('info', 'scrape', '曲库内无本地歌曲，跳过')] }
+  }
+  ctx.reportProgress({ subtask: 'scrape', processed: 0, total: pending.length })
+
+  const outcome = await runScrapeSubtask(
+    pending,
+    ctx.settings,
+    timeoutMs,
+    ctx.demo,
+    enabledSourceNames,
+  )
+  ctx.reportProgress({ processed: pending.length })
+  return { entries: outcome.entries, failed: outcome.failed }
+}
+
 export const SUBTASK_ADAPTERS: Record<SubtaskType, SubtaskAdapter> = {
   copy: copyAdapter,
   organize: organizeAdapter,
   'split-cue': placeholderAdapter('split-cue', '切割CUE音轨'),
   voiceprint: placeholderAdapter('voiceprint', '声纹识别'),
-  scrape: placeholderAdapter('scrape', '联网检索'),
-  garbled: placeholderAdapter('garbled', '乱码修复'),
-  'zh-convert': placeholderAdapter('zh-convert', '简繁转换'),
+  scrape: scrapeAdapter,
+  garbled: garbledAdapter,
+  'zh-convert': zhConvertAdapter,
 }

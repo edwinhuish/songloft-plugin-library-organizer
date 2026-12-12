@@ -30,7 +30,7 @@
 | 插件后端 | `src/main.ts` | QuickJS | 路由、`songloft.storage` / `songloft.songs` 等宿主能力 |
 | 插件前端 | `frontend/src/` | 浏览器 | React SPA，构建产物进入 `static/` |
 
-> **P0 起后端已实装**（此前是 demo 骨架）。后端改动约束见 §4.20；`plugin.json` 的版本/哈希字段仍只在发版时改。前端默认 mock 模式，接真实后端走 `frontend/src/lib/api.ts` 的三模式判定（见 §4.21）。
+> **P0 起后端已实装**（此前是 demo 骨架）；**P2 起检索类子任务已实装**（scrape/garbled/zh-convert，见 §4.20.1；split-cue/voiceprint 仍为 placeholder）。后端改动约束见 §4.20；`plugin.json` 的版本/哈希字段仍只在发版时改。前端默认 mock 模式，接真实后端走 `frontend/src/lib/api.ts` 的三模式判定（见 §4.21）。
 
 ---
 
@@ -465,21 +465,25 @@ QuickJS 沙箱内运行，SDK `@songloft/plugin-sdk`。**单 VM 单线程**：HT
 
 ```
 src/
-├── main.ts            # 入口：生命周期 + onHTTPRequest 分发；ffmpeg/服务端版本探测注入 routes
+├── main.ts            # 入口：生命周期 + onHTTPRequest 分发（含 /lyric-search、/cover-search provider 回调）；ffmpeg/服务端版本探测注入 routes；syncProviders 按设置开关注册歌词/封面 provider
 ├── lib/
 │   ├── types.ts       # 与前端共享类型（LibraryTrack/LibraryStats/GeneralSettings/ScrapeSource/ScheduleTask/ScheduleSpec/RunLogEntry…）
 │   ├── storage.ts     # songloft.storage 封装（settings/sources/tasks/runHistory 键控读写 + schema 回退默认值）
 │   ├── schedule-due.ts# 调度判定纯函数 isTaskDue/shouldAutoDisable（interval 槽位 + timed 窗口 + once）
-│   ├── subtasks.ts    # 子任务适配器：copyAdapter（fs base64 读写 music://）、organizeAdapter（songs.organizePreview/organize）、其余 placeholder
+│   ├── subtasks.ts    # 子任务适配器：copy / organize / garbled（双重编码还原）/ zh-convert（opencc-js）/ scrape（调 scrape-task）；split-cue、voiceprint 仍为 placeholder
+│   ├── scrape-task.ts # scrape 子任务主体：matchMode 三档评分匹配 + skipMatched 过滤 + songs.update 写入（演练模式零写入）
+│   ├── scrape-sources.ts # 检索源适配器：netease/kugou/itunes/musicbrainz 有 search；qq/kuwo/migu/spotify 需签名或 OAuth 无实现；fetchNeteaseLyric 供歌词 provider
+│   ├── garbled.ts     # 双重编码还原（UTF-8→Latin-1 误读）：手写 UTF-8 解码器（QuickJS 无 TextEncoder）；GBK/Big5 不支持
+│   ├── zh-convert.ts  # opencc-js 封装：cn↔tw 双向转换器惰性创建复用；字典内嵌 bundle（约 2.2MB）
 │   ├── executor.ts    # 串行执行队列：enqueueRun→drainQueue→executeTask（分片 await、CurrentRun 状态、run 日志落盘）
 │   ├── scheduler.ts   # 30s 心跳 tick：到期任务写 lastRunAt 防重复 → enqueueRun(id,'schedule')
 │   ├── logger.ts      # 双通道日志 JSONL（logs/activity.jsonl + logs/task-{id}.jsonl 多批次追加），按条数轮转
 │   ├── music-root.ts  # music_path 推导：songs.list 首个 local 歌曲路径前缀求公共目录（宿主无直接 API）
 │   └── scanner.ts     # 递归 readdir(music://)（MAX_DEPTH=6 防环）→ 文件树 + tracks（host/orphan 合并视图）
-└── routes/index.ts    # 薄路由层：参数解析 + 服务调用；registerRoutes(deps) 依赖注入探测函数
+└── routes/index.ts    # 薄路由层：参数解析 + 服务调用；registerRoutes(deps) 依赖注入探测函数与 syncProviders（设置 PUT 后重新对齐 provider 注册）
 ```
 
-路由清单（P0+P1）：`GET /api/bootstrap`（版本+统计+设置+检索源聚合）、`GET/PUT /api/settings`、`GET/PUT /api/sources`、`GET/DELETE /api/logs?type=activity|task`（level/q 过滤在服务端）、`GET /api/library/tree`、`GET /api/library/tracks`、`GET/POST /api/tasks`、`GET/PUT/DELETE /api/tasks/:id`、`POST /api/tasks/:id/run`（手动触发，body 可传 demo）、`GET /api/tasks/:id/runs`（运行批次倒序）、`GET /api/tasks/current`（执行器当前状态）。
+路由清单（P0+P1）：`GET /api/bootstrap`（版本+统计+设置+检索源聚合）、`GET/PUT /api/settings`、`GET/PUT /api/sources`、`GET/DELETE /api/logs?type=activity|task`（level/q 过滤在服务端）、`GET /api/library/tree`、`GET /api/library/tracks`、`GET/POST /api/tasks`、`GET/PUT/DELETE /api/tasks/:id`、`POST /api/tasks/:id/run`（手动触发，body 可传 demo）、`GET /api/tasks/:id/runs`（运行批次倒序）、`GET /api/tasks/current`（执行器当前状态）。另有宿主回调端点（不进 createRouter，main.ts onHTTPRequest 前置分发）：`POST /lyric-search`（body `{title, artist, album?}` → `{lyric} | {}`，网易搜索拿 id 再取 LRC）、`POST /cover-search`（→ `{cover_url} | {}`，iTunes 搜索按标题/艺术家/专辑打分）。
 
 关键约束：
 1. **fs 10MB 单文件上限**——日志/缓存一律 JSONL 追加 + 条数轮转（`readAndRotate`/`appendTaskRunLog`），不要整块 JSON 堆积。
@@ -489,6 +493,23 @@ src/
 5. **任务运行日志是多批次 JSONL**——每次运行追加一个 `run-header` 行 + N 条 `run-entry` 行到 `logs/task-{id}.jsonl`（`appendTaskRunLog`），读取端 `readTaskRuns` 按 header 分批；单任务文件 2000 行轮转，截断的孤儿条目由读取端跳过。
 6. **调度防重复**——scheduler tick 命中到期任务时**先写 lastRunAt 再入队**（QuickJS 只在 await 交错，30s tick 窗口内重复入队会双跑）；interval 按槽位对齐（分钟/小时对齐 N 倍数、天按 1970 锚点），timed 在心跳窗口命中时:分且 lastRunAt 早于槽位起点才触发，once 成功后自动 `enabled=false`。
 7. **执行器串行**——`drainQueue` 一次只跑一个任务，失败即停该任务后续子任务；`getCurrentRun()` 暴露进度（subtaskIndex/processed/total），子任务适配器通过 `reportProgress` 上报。
+
+### 4.20.1 P2 子任务实装约束（scrape / garbled / zh-convert）
+
+| 子任务 | 实现 | 关键决策 |
+| --- | --- | --- |
+| `scrape` | `scrape-task.ts` + `scrape-sources.ts` | 4 免签名源（网易老接口/酷狗 mobilecdn/iTunes/MusicBrainz）；QQ、酷我、咪咕、Spotify **无实现**（需签名/OAuth），运行日志标注「暂不支持」 |
+| `garbled` | `garbled.ts` 双重编码还原 | 只支持 UTF-8→Latin-1 误读还原（可逆）；GBK/Big5 需码表且宿主读盘后字节已不可逆，**不做**（日志说明）；手写 UTF-8 解码器因为 QuickJS 无 TextEncoder |
+| `zh-convert` | `zh-convert.ts`（opencc-js） | cn↔tw 双向；文件名经 `songs.organize` 重命名 + 标签经 `songs.update`；字典内嵌 bundle 约 2.2MB 是**可接受的**（纯 JS 无 Node builtin） |
+
+实装细节约束：
+1. **源以 name 关联**——任务设置 `sources` 与设置页 `ScrapeSource.name` 均存显示名（如「网易云音乐」），`findSourceDef(name)` 按 name 查，不要按 id。
+2. **fetch 必须带 `X-Fetch-Timeout-Ms` 头**（取自 `general.scrapeTimeout` 秒 × 1000，SDK 限制 ≤30s）——超时是宿主强制的，缺头不等于不限时。
+3. **匹配评分**：`matchLevel`（0=全等 1=包含 2=不匹配）× matchMode 阈值（宽松≤2 / 标准≤1 / 严格=0）；标题不匹配直接淘汰。命中取总分最小者。
+4. **写入走 `songs.update`**（title/artist/album/coverUrl）——年份/流派等宿主无 API 的字段**不写入**（前端 schema 里有也应保持跳过并在日志说明）；重命名走 `songs.organize`（复用 P1 的冲突/CUE 保护）。
+5. **演练模式零写入**——`ctx.demo` 时只记录「将做什么」，`songs.update`/`songs.organize` 都不调用。
+6. **每个文件之间 `await new Promise(r => setTimeout(r, 0))` 让出锁**——批处理不能同步循环（§4.20 总则）。
+7. **provider 注册时机**——`syncProviders()` 在 onInit 与设置 PUT 后调用；宿主回调端点路径固定 `/lyric-search`、`/cover-search`，响应形状 `{lyric}` / `{cover_url}`，无结果返回 `{}`（不是 404）。
 
 ### 4.21 前端 API 层（`frontend/src/lib/api.ts`，三模式）
 
