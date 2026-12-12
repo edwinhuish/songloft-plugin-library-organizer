@@ -5,6 +5,8 @@
 
 import { hasAcoustIdKey, lookupAcoustId } from './acoustid'
 import type { AcoustIdMatch } from './acoustid'
+import { copyMusicFiles, listMusicFilesRecursively, validateCopyPlan } from './copy-files'
+import type { CopyConflictPolicy } from './copy-files'
 import { splitCueFile } from './cue'
 import { repairGarbledText } from './garbled'
 import { listAllHostSongs } from './host-songs'
@@ -104,53 +106,82 @@ async function selectScopedLocalSongs(
   return { rootAbs, locals }
 }
 
-/** music:// 目录列举（适配器共用的文件枚举；失败返回空数组） */
-async function listFiles(dir: string): Promise<{ rel: string; name: string }[]> {
-  try {
-    const base = dir.startsWith('music://') ? dir.slice('music://'.length) : dir
-    const items = await songloft.fs.readdir(`music://${base}`)
-    return items
-      .filter((it) => !it.isDir)
-      .map((it) => ({ rel: base === '' ? it.name : `${base}/${it.name}`, name: it.name }))
-  } catch {
-    return []
-  }
-}
-
 /* ---------- 复制文件 ---------- */
 
 const copyAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
-  const files = await listFiles(ctx.task.directory)
-  if (files.length === 0) {
-    return { entries: [entry('info', 'copy', '目录内无可复制的文件，跳过')] }
-  }
-  entries.push(entry('info', 'copy', `待复制 ${files.length} 个文件`))
-  ctx.reportProgress({ subtask: 'copy', processed: 0, total: files.length })
-
-  if (ctx.demo) {
-    return {
-      entries: [
-        ...entries,
-        entry('info', 'copy', `演练模式：将复制 ${files.length} 个文件到目标目录`),
-      ],
+  try {
+    const rootAbs = await resolveMusicRoot()
+    if (!rootAbs) throw new Error('无法确认音乐根目录，不能执行系统文件复制')
+    const sourceRel = resolveTaskDirectory(ctx.task.directory, rootAbs)
+    if (sourceRel === null) {
+      throw new Error(`源目录「${ctx.task.directory}」不在音乐根内或路径不安全`)
     }
-  }
+    const rawTarget =
+      typeof ctx.settings.targetDir === 'string' ? ctx.settings.targetDir.trim() : ''
+    if (!rawTarget)
+      throw new Error('请填写独立的目标目录（可以是音乐库内目录或已授权的外部备份目录）')
+    const targetAbs = toAbsolutePath(rawTarget, rootAbs)
 
-  let done = 0
-  for (const file of files) {
-    try {
-      const buf = await songloft.fs.readFile(`music://${file.rel}`, { encoding: 'base64' })
-      const target = `music://${ctx.task.directory}/.organized/${file.name}`
-      await songloft.fs.writeFile(target, buf, { encoding: 'base64' })
-    } catch {
-      entries.push(entry('warn', 'copy', `复制失败：${file.name}（跳过）`))
+    const files = await listMusicFilesRecursively(sourceRel)
+    if (files.length === 0) {
+      return { entries: [entry('info', 'copy', '源目录内没有文件，跳过')] }
     }
-    done += 1
-    ctx.reportProgress({ processed: done })
+    const conflict: CopyConflictPolicy =
+      ctx.settings.onConflict === '覆盖' || ctx.settings.onConflict === '重命名追加序号'
+        ? ctx.settings.onConflict
+        : '跳过'
+    const preserveStructure = ctx.settings.preserveStructure !== false
+    const sourceAbs = toAbsolutePath(sourceRel, rootAbs)
+    entries.push(
+      entry(
+        'info',
+        'copy',
+        `待复制 ${files.length} 个文件到 ${targetAbs}；同名策略：${conflict}${preserveStructure ? '；保留目录结构' : '；不保留目录结构'}`,
+      ),
+    )
+    ctx.reportProgress({ subtask: 'copy', processed: 0, total: files.length })
+    validateCopyPlan({ sourceAbs, targetAbs, files, conflict, preserveStructure })
+
+    if (ctx.demo) {
+      for (const file of files.slice(0, 10)) {
+        entries.push(entry('info', 'copy', `演练：将复制 ${file.rel}`))
+      }
+      if (files.length > 10)
+        entries.push(entry('info', 'copy', `… 其余 ${files.length - 10} 个省略`))
+      entries.push(entry('info', 'copy', '演练未创建目录或复制文件'))
+      ctx.reportProgress({ processed: files.length })
+      return { entries }
+    }
+
+    const summary = await copyMusicFiles({
+      sourceRel,
+      sourceAbs,
+      targetAbs,
+      files,
+      conflict,
+      preserveStructure,
+      onProgress: (processed, total) => ctx.reportProgress({ processed, total }),
+    })
+    for (const failure of summary.failures) entries.push(entry('error', 'copy', failure))
+    if (summary.failed > summary.failures.length) {
+      entries.push(
+        entry('error', 'copy', `另有 ${summary.failed - summary.failures.length} 个失败未展开`),
+      )
+    }
+    entries.push(
+      entry(
+        summary.failed > 0 ? 'warn' : 'success',
+        'copy',
+        `复制结束：成功 ${summary.copied}，跳过 ${summary.skipped}，失败 ${summary.failed}；源文件未删除`,
+      ),
+    )
+    return { entries, failed: summary.failed > 0 }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    entries.push(entry('error', 'copy', message))
+    return { entries, failed: true }
   }
-  entries.push(entry('success', 'copy', `已复制 ${done}/${files.length} 个文件`))
-  return { entries }
 }
 
 /* ---------- 文件整理（宿主 organize 薄封装） ---------- */

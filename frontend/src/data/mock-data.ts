@@ -576,8 +576,15 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       key: 'onConflict',
       label: '同名文件',
       options: ['跳过', '覆盖', '重命名追加序号'],
+      defaultValue: '跳过',
     },
-    { kind: 'switch', key: 'preserveStructure', label: '保留目录结构', hint: '按源目录层级复制' },
+    {
+      kind: 'switch',
+      key: 'preserveStructure',
+      label: '保留目录结构',
+      hint: '按源目录层级复制；关闭后所有文件放在目标目录，同名覆盖会被阻止',
+      defaultValue: true,
+    },
   ],
   'split-cue': [
     {
