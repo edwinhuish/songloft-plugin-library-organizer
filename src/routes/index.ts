@@ -16,7 +16,7 @@ import {
   readTaskRuns,
 } from '../lib/logger'
 import { resolveMusicRoot } from '../lib/music-root'
-import { scanLibrary } from '../lib/scanner'
+import { getOrScanLibrary } from '../lib/scanner'
 import { startScheduler } from '../lib/scheduler'
 import { SCRAPE_SOURCE_DEFS, findSourceDefById } from '../lib/scrape-sources'
 import {
@@ -201,7 +201,7 @@ route('GET', '/api/bootstrap', async () => {
     getSourceOptionsMap(),
   ])
   const hostSongs = await fetchHostSongs()
-  const { tree, tracks } = await scanLibrary(hostSongs)
+  const { tree, tracks } = await getOrScanLibrary(hostSongs)
   const stats = buildLibraryStats(
     tracks,
     countFolders(tree),
@@ -229,13 +229,13 @@ route('GET', '/api/bootstrap', async () => {
 
 route('GET', '/api/library/tree', async () => {
   const hostSongs = await fetchHostSongs()
-  const { tree, tracks } = await scanLibrary(hostSongs)
+  const { tree, tracks } = await getOrScanLibrary(hostSongs)
   return jsonResponse({ tree, trackCount: tracks.length, musicPath: await resolveMusicRoot() })
 })
 
 route('GET', '/api/library/tracks', async () => {
   const hostSongs = await fetchHostSongs()
-  const { tracks } = await scanLibrary(hostSongs)
+  const { tracks } = await getOrScanLibrary(hostSongs)
   return jsonResponse({ tracks, total: tracks.length })
 })
 

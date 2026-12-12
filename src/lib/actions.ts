@@ -21,6 +21,7 @@ import {
   toLibraryRelative,
 } from './music-root'
 import { acquireRunLock, releaseRunLock } from './run-lock'
+import { invalidateScanCache } from './scanner'
 import { genId } from './storage'
 import { SUBTASK_ADAPTERS } from './subtasks'
 import type { CurrentRun, RunLogEntry, ScheduleTask } from './types'
@@ -227,6 +228,8 @@ async function executeAction(
   actionCurrent = null
   actionRunning = false
   releaseRunLock('action')
+  // 文件/标签可能已变化，下一次工作台请求重新扫描磁盘
+  invalidateScanCache()
 
   // 写入操作日志（日志页「操作日志」分区）
   try {

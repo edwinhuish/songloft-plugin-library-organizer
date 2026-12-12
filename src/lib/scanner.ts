@@ -10,6 +10,32 @@ import { formatFromFilename } from './types'
 /** 扫描深度上限：防环 / 防超深层级拖垮 VM */
 const MAX_DEPTH = 6
 
+/**
+ * 扫描结果短缓存：工作台会并发请求 tree + tracks，bootstrap 也可能紧接着扫描。
+ * 合并同一时刻的扫描 Promise，并在 5 秒内复用结果，避免重复递归整个音乐树。
+ * 文件操作/整理完成后调用 invalidateScanCache()。
+ */
+const SCAN_TTL_MS = 5_000
+let scanCache: { at: number; promise: Promise<ScanResult> } | null = null
+
+export function invalidateScanCache(): void {
+  scanCache = null
+}
+
+export function getOrScanLibrary(
+  hostSongs: Parameters<typeof scanLibrary>[0],
+): Promise<ScanResult> {
+  const now = Date.now()
+  if (scanCache && now - scanCache.at < SCAN_TTL_MS) return scanCache.promise
+  const promise = scanLibrary(hostSongs).catch((err) => {
+    // 失败不缓存，下一次请求可立即重试
+    if (scanCache?.promise === promise) scanCache = null
+    throw err
+  })
+  scanCache = { at: now, promise }
+  return promise
+}
+
 type ScanEntry = {
   relPath: string
   name: string
