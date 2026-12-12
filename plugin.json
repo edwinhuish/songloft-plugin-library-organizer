@@ -9,7 +9,15 @@
   "entryPath": "library-organizer",
   "main": "main.js",
   "minHostVersion": "1.3.0",
-  "permissions": ["storage","persistent-storage","songs.read","songs.write","command","fs:music"],
+  "permissions": [
+    "storage",
+    "persistent-storage",
+    "songs.read",
+    "songs.write",
+    "command",
+    "fs",
+    "fs:music"
+  ],
   "updateUrl": "",
   "download_url": "",
   "entryHash": "",
