@@ -240,18 +240,49 @@ export async function musicFileExists(absPath: string, rootAbs: string | null): 
   }
 }
 
+export type RemoveEmptyDirResult = {
+  status: 'removed' | 'not-empty' | 'unsupported' | 'failed' | 'outside-root'
+  message?: string
+}
+
+/** 判断命令启动失败（区别于命令存在但因目录非空返回非零） */
+function isCommandMissing(message: string): boolean {
+  return /not found|no such file|executable file|ENOENT|找不到|不是内部或外部命令/i.test(message)
+}
+
 /**
  * 删除空目录。宿主 fs 没有 rmdir，只能调用系统命令。
- * 仅允许音乐根之内的绝对路径；rmdir 本身保证非空目录不会被删除。
+ * 仅允许音乐根之内的绝对路径；不带 /s 等递归参数，非空目录不会被删除。
+ * Windows 的 rmdir 是 cmd 内建命令，直接启动失败时回退 `cmd /c rmdir`。
  */
 export async function removeEmptyMusicDir(
   absPath: string,
   rootAbs: string | null,
-): Promise<boolean> {
+): Promise<RemoveEmptyDirResult> {
   const rel = toLibraryRelative(absPath, rootAbs)
-  if (!isSafeLibraryRelative(rel)) return false
-  const run = await songloft.command.exec('rmdir', [toAbsolutePath(rel, rootAbs)], {
-    timeout: 10_000,
-  })
-  return run.exitCode === 0
+  if (!isSafeLibraryRelative(rel)) return { status: 'outside-root' }
+  const target = toAbsolutePath(rel, rootAbs)
+
+  let run: { exitCode: number; stdout: string; stderr: string }
+  try {
+    run = await songloft.command.exec('rmdir', [target], { timeout: 10_000 })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    if (!isCommandMissing(message)) return { status: 'failed', message }
+    try {
+      run = await songloft.command.exec('cmd', ['/c', 'rmdir', target], { timeout: 10_000 })
+    } catch (cmdErr) {
+      return {
+        status: 'unsupported',
+        message: cmdErr instanceof Error ? cmdErr.message : String(cmdErr),
+      }
+    }
+  }
+
+  if (run.exitCode === 0) return { status: 'removed' }
+  const detail = `${run.stderr || run.stdout}`.trim()
+  if (/not empty|directory not empty|目录不是空的|目录非空|非空/i.test(detail)) {
+    return { status: 'not-empty' }
+  }
+  return { status: 'failed', message: detail || `rmdir exit ${run.exitCode}` }
 }

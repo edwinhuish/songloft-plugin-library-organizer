@@ -207,6 +207,8 @@ async function executeAction(
         req.params ?? {},
       )
       entries.push(...result)
+      // 独立操作用日志表达逐曲失败；只要出现 error，整次运行就不能报「完成/成功」。
+      if (result.some((entry) => entry.level === 'error')) failed = true
     }
   } catch (err) {
     entries.push({
@@ -272,6 +274,55 @@ const extOf = (p: string): string => (p.includes('.') ? p.split('.').pop()!.toLo
 function dirOf(p: string): string {
   const idx = p.lastIndexOf('/')
   return idx > 0 ? p.slice(0, idx) : ''
+}
+
+function isMissingCommandError(message: string): boolean {
+  return /not found|no such file|executable file|ENOENT|找不到|不是内部或外部命令/i.test(message)
+}
+
+/** 从 sha256sum/shasum/certutil 输出中提取 64 位十六进制摘要 */
+function parseSha256Output(stdout: string): string | null {
+  const direct = /\b([a-f0-9]{64})\b/i.exec(stdout)
+  if (direct) return direct[1].toLowerCase()
+  // 某些 Windows 版本的 certutil 会把摘要按两个十六进制字符分组并用空格分隔。
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!/^[a-f0-9\s-]{32,}$/i.test(trimmed)) continue
+    const compact = trimmed.replace(/[^a-f0-9]/gi, '')
+    if (/^[a-f0-9]{64}$/i.test(compact)) return compact.toLowerCase()
+  }
+  return null
+}
+
+/** 计算文件 SHA-256；工具缺失或读取失败返回 null，不中断整批重复检查 */
+async function sha256File(absPath: string): Promise<string | null> {
+  const windows = /^[A-Za-z]:\//.test(absPath)
+  const attempts = windows
+    ? [
+        { program: 'certutil', args: ['-hashfile', absPath, 'SHA256'] },
+        { program: 'sha256sum', args: [absPath] },
+        { program: 'shasum', args: ['-a', '256', absPath] },
+      ]
+    : [
+        { program: 'sha256sum', args: [absPath] },
+        { program: 'shasum', args: ['-a', '256', absPath] },
+        { program: 'certutil', args: ['-hashfile', absPath, 'SHA256'] },
+      ]
+
+  for (const attempt of attempts) {
+    let run: { exitCode: number; stdout: string; stderr: string }
+    try {
+      run = await songloft.command.exec(attempt.program, attempt.args, { timeout: 300_000 })
+    } catch (err) {
+      if (isMissingCommandError(err instanceof Error ? err.message : String(err))) continue
+      return null
+    }
+    const digest = parseSha256Output(run.stdout)
+    if (run.exitCode === 0 && digest) return digest
+    // 命令存在但读取/权限失败时，换另一个实现通常也无济于事。
+    if (run.exitCode !== 127) return null
+  }
+  return null
 }
 
 async function runStandaloneAction(
@@ -383,15 +434,8 @@ async function runStandaloneAction(
           let hashFailed = 0
           for (const song of candidates) {
             const abs = toAbsolutePath(song.file_path, rootAbs)
-            // Linux 用 sha256sum，macOS 回退 shasum -a 256
-            let run = await songloft.command.exec('sha256sum', [abs], { timeout: 300_000 })
-            if (run.exitCode === 127) {
-              run = await songloft.command.exec('shasum', ['-a', '256', abs], {
-                timeout: 300_000,
-              })
-            }
-            const digest = run.exitCode === 0 ? run.stdout.trim().split(/\s+/)[0] : ''
-            if (digest && /^[a-f0-9]{32,128}$/i.test(digest)) {
+            const digest = await sha256File(abs)
+            if (digest) {
               const arr = byHash.get(digest) ?? []
               arr.push(song)
               byHash.set(digest, arr)
@@ -484,16 +528,24 @@ async function runStandaloneAction(
       ])
 
       type DirNode = { rel: string; files: string[]; dirs: DirNode[]; hasAudio: boolean }
+      const MAX_CLEAN_DEPTH = 32
       const scanDir = async (rel: string, depth: number): Promise<DirNode | null> => {
-        if (depth > 8) return null
+        if (depth > MAX_CLEAN_DEPTH) {
+          log('warn', `目录层级超过 ${MAX_CLEAN_DEPTH} 层，未继续扫描：${rel}`)
+          return null
+        }
         let items: { name: string; isDir: boolean }[] = []
         try {
           items = await songloft.fs.readdir(`music://${rel}`)
-        } catch {
+        } catch (err) {
+          log('warn', `无法读取目录：${rel}（${err instanceof Error ? err.message : String(err)}）`)
           return null
         }
         const node: DirNode = { rel, files: [], dirs: [], hasAudio: false }
         for (const item of items) {
+          if (!item.name || item.name === '.' || item.name === '..' || item.name.includes('/')) {
+            continue
+          }
           const childRel = joinPath(rel, item.name)
           if (item.isDir) {
             const child = await scanDir(childRel, depth + 1)
@@ -511,51 +563,81 @@ async function runStandaloneAction(
 
       let removedDirs = 0
       let removedFiles = 0
+      let skippedNotEmpty = 0
+      let failedDirs = 0
+      let failedFiles = 0
       let scanned = 0
-      const walk = async (node: DirNode): Promise<void> => {
-        for (const child of node.dirs) await walk(child)
+      let toolUnsupported = false
+
+      /** 返回该目录清理后是否仍应视为「有音乐」，供父目录决定能否继续清理 */
+      const walk = async (node: DirNode): Promise<boolean> => {
+        let descendantAudio = false
+        for (const child of node.dirs) {
+          if (await walk(child)) descendantAudio = true
+        }
         scanned++
         progress(Math.min(scanned, total || scanned))
 
         const abs = toAbsolutePath(node.rel, rootAbs)
-        if (removeNonMusic && !node.hasAudio) {
-          // 子树内没有任何音频：先逐个删除本目录文件（均为封面/歌词/日志等），再删空目录
+        const canRemoveNonMusic = removeNonMusic && !node.hasAudio && !descendantAudio
+        if (canRemoveNonMusic) {
+          // 子树内没有音频：先删本目录封面/歌词等文件，再删空目录。
+          // 删除失败的文件仍保留，因此最后 rmdir 会安全失败，不会递归删除。
           for (const file of node.files) {
-            if (demo) continue
+            if (demo) {
+              removedFiles++
+              continue
+            }
             try {
               await removeMusicFile(toAbsolutePath(file, rootAbs), rootAbs)
               removedFiles++
             } catch (err) {
+              failedFiles++
               log(
                 'warn',
                 `删除失败：${file}（${err instanceof Error ? err.message : String(err)}）`,
               )
             }
           }
-          if (!demo) {
-            if (await removeEmptyMusicDir(abs, rootAbs)) removedDirs++
-          } else {
-            removedDirs++
-          }
-          return
         }
-        // 仅删空目录：rmdir 本身保证非空目录不会被误删
+
+        // 「仅删空目录」不删文件；「无音乐」模式若仍有音频/删除失败，rmdir 会非空。
         if (demo) {
-          // 演练不递归判断是否为空，只列出将尝试的目录
-          return
+          if (canRemoveNonMusic || node.files.length === 0) removedDirs++
+          return node.hasAudio || descendantAudio || (!canRemoveNonMusic && node.files.length > 0)
         }
-        if (await removeEmptyMusicDir(abs, rootAbs)) removedDirs++
+
+        const result = await removeEmptyMusicDir(abs, rootAbs)
+        if (result.status === 'removed') {
+          removedDirs++
+          return false
+        }
+        if (result.status === 'not-empty') {
+          skippedNotEmpty++
+        } else if (result.status === 'unsupported') {
+          toolUnsupported = true
+          failedDirs++
+          log('error', `当前宿主无法执行删空目录命令：${result.message ?? 'rmdir 不可用'}`)
+        } else if (result.status === 'failed') {
+          failedDirs++
+          log('warn', `删除目录失败：${node.rel}${result.message ? `（${result.message}）` : ''}`)
+        }
+        return node.hasAudio || descendantAudio || node.files.length > 0
       }
 
       for (const rootRel of roots) {
         const root = await scanDir(rootRel, 0)
         if (root) await walk(root)
       }
+      const hasFailure = failedDirs > 0 || failedFiles > 0
+      if (toolUnsupported) {
+        log('error', '删空目录需要宿主机提供 rmdir（Windows 回退 cmd），本次未完整执行')
+      }
       log(
-        removedDirs > 0 ? 'success' : 'info',
+        hasFailure ? 'warn' : removedDirs > 0 ? 'success' : 'info',
         demo
-          ? `演练：将清理 ${roots.length} 个所选目录${removeNonMusic ? '（含无音乐目录内的非音频文件）' : '中的空目录'}`
-          : `清理完成：删除 ${removedDirs} 个目录${removeNonMusic ? `、${removedFiles} 个非音频文件` : ''}`,
+          ? `演练：将删除 ${removedFiles} 个非音频文件、尝试清理 ${removedDirs} 个空目录，未实际写入`
+          : `清理完成：删除 ${removedDirs} 个目录${removeNonMusic ? `、${removedFiles} 个非音频文件` : ''}，${skippedNotEmpty} 个非空目录跳过${hasFailure ? `，${failedDirs + failedFiles} 项失败` : ''}`,
       )
       break
     }
