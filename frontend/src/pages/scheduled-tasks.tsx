@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import {
   CalendarClock,
@@ -49,6 +49,7 @@ import {
 import type { CurrentRun } from '@/lib/api'
 import { computeNextRuns, describeSchedule, formatRunTime, scheduleToCron } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
+import { invalidateFolderPaths } from '@/lib/use-folder-paths'
 import { cn } from '@/lib/utils'
 
 const ROW_GRID =
@@ -67,6 +68,8 @@ export function ScheduledTasksPage() {
   const [remoteTasks, setRemoteTasks] = useState<ScheduleTask[] | null>(null)
   /** 执行器当前运行状态；null 表示当前没有任务在跑 */
   const [currentRun, setCurrentRun] = useState<CurrentRun | null>(null)
+  /** 轮询回调读取上一次运行态，判断「刚结束」而不是初次挂载时的空闲 */
+  const currentRunRef = useRef<CurrentRun | null>(null)
 
   // 挂载时拉取任务清单（await 之后的 setState，不在 effect 同步体内）
   useEffect(() => {
@@ -75,6 +78,7 @@ export function ScheduledTasksPage() {
       .then((data) => {
         if (!cancelled) {
           setRemoteTasks(data.tasks)
+          currentRunRef.current = data.current
           setCurrentRun(data.current)
         }
       })
@@ -95,7 +99,12 @@ export function ScheduledTasksPage() {
     const timer = window.setInterval(() => {
       fetchCurrentRun()
         .then((next) => {
-          if (!cancelled) setCurrentRun(next)
+          if (cancelled) return
+          const wasRunning = currentRunRef.current !== null
+          currentRunRef.current = next
+          setCurrentRun(next)
+          // 整理/转换/清理可能新增或移走目录，让任务弹窗的目录补全下次重新扫描
+          if (!next && wasRunning) invalidateFolderPaths()
         })
         .catch(() => {
           // 轮询失败静默处理：不打断用户，下次 tick 继续尝试
@@ -194,7 +203,10 @@ export function ScheduledTasksPage() {
     runTaskApi(task.id)
       .then((current) => {
         // 立刻填上运行态，让进度条马上出现（不必等下一次轮询）
-        if (current) setCurrentRun(current)
+        if (current) {
+          currentRunRef.current = current
+          setCurrentRun(current)
+        }
         toast.success(`已手动触发「${task.name}」`, {
           description: '可在「运行日志」查看执行过程',
         })

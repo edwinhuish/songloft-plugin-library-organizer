@@ -23,6 +23,7 @@ import {
   sumTrackSizeMb,
   tracksUnderFolders,
 } from '@/lib/library'
+import { invalidateFolderPaths } from '@/lib/use-folder-paths'
 import { cn } from '@/lib/utils'
 
 /** 曲库尚未加载时的空树，让渲染逻辑不必到处判空 */
@@ -82,6 +83,7 @@ export function LibraryWorkbenchPage() {
           setActionRun(run)
           if (!run && wasRunning) {
             toast.success('批量操作已完成')
+            invalidateFolderPaths()
             setReloadKey((key) => key + 1)
           }
         })

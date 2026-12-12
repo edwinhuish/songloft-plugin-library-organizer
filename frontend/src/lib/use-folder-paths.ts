@@ -9,6 +9,8 @@ import { listFolderPaths } from '@/lib/library'
  * `/api/library/tree`，后续挂载直接复用结果；失败时清空缓存，下次挂载可重试。
  */
 let cached: Promise<string[]> | null = null
+/** 已挂载的目录输入框：缓存失效后立即重新拉取，不必等待弹窗重新挂载 */
+const listeners = new Set<() => void>()
 
 function loadFolderPaths(): Promise<string[]> {
   if (!cached) {
@@ -22,8 +24,15 @@ function loadFolderPaths(): Promise<string[]> {
   return cached
 }
 
+/** 目录结构可能变化（整理/转换/清理）后清除模块级缓存 */
+export function invalidateFolderPaths(): void {
+  cached = null
+  for (const reload of listeners) reload()
+}
+
 export function useFolderPaths(): string[] {
   const [paths, setPaths] = useState<string[]>(() => [])
+  const [revision, setRevision] = useState(0)
 
   useEffect(() => {
     let alive = true
@@ -37,6 +46,14 @@ export function useFolderPaths(): string[] {
       })
     return () => {
       alive = false
+    }
+  }, [revision])
+
+  useEffect(() => {
+    const reload = () => setRevision((value) => value + 1)
+    listeners.add(reload)
+    return () => {
+      listeners.delete(reload)
     }
   }, [])
 
