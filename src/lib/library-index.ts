@@ -3,6 +3,7 @@
    子任务 index 与批量操作 /api/actions 共用本模块
    ============================================================ */
 
+import { toLibraryRelative } from './music-root'
 import type { LibraryTrack } from './types'
 
 /** 索引文件内容（songloft.fs 读写，位于插件数据目录） */
@@ -47,9 +48,8 @@ function toIndexTracks(tracks: LibraryTrack[], musicRoot: string): LibraryIndex[
     artist: t.artist,
     album: t.album,
     format: t.format,
-    path: t.path.startsWith('music://')
-      ? t.path.slice('music://'.length)
-      : t.path.slice(musicRoot.length + 1),
+    // 无法相对化时退回文件名，绝不把整段绝对路径写进「相对路径」字段
+    path: toLibraryRelative(t.path, musicRoot || null) ?? t.path.split(/[/\\]/).pop() ?? t.path,
     hostSongId: t.hostSongId,
     orphan: t.orphan ?? false,
     garbled: t.garbled ?? false,
@@ -72,12 +72,11 @@ export async function writeLibraryIndex(
   if (mode === '增量更新') {
     const existing = await readLibraryIndex()
     if (existing) {
-      // 以相对路径为键：现有索引里有、本次扫描没有的条目保留（如扫描期间被排除的目录）
+      // 以相对路径为键：与 toIndexTracks 输出同口径，避免绝对/ music:// 混用导致重复合并
       const nowKeys = new Set(
-        tracks.map((t) =>
-          t.path.startsWith('music://')
-            ? t.path.slice('music://'.length)
-            : t.path.slice(musicRoot.length + 1),
+        tracks.map(
+          (t) =>
+            toLibraryRelative(t.path, musicRoot || null) ?? t.path.split(/[/\\]/).pop() ?? t.path,
         ),
       )
       const kept = existing.tracks.filter((t) => !nowKeys.has(t.path))
