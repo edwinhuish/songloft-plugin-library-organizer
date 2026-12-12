@@ -12,7 +12,9 @@ import { writeCacheManifest, writeLibraryIndex } from './library-index'
 import { normalizeFileLoudness, parseLoudnessSettings } from './loudness'
 import {
   isSafeLibraryRelative,
+  isSongInTaskDirectory,
   resolveMusicRoot,
+  resolveTaskDirectory,
   normalizePath,
   toAbsolutePath,
   toLibraryRelative,
@@ -73,6 +75,35 @@ function entry(level: RunLogEntry['level'], subtask: SubtaskType, message: strin
   return { time: now(), level, subtask, message }
 }
 
+/**
+ * 选择本子任务可处理的本地歌曲。
+ * - 批量操作：只处理前端选中的曲目，不额外受 fakeTask.directory 限制；
+ * - 定时任务：只处理执行目录及其子目录，无法确认目录边界时直接失败，
+ *   防止一个限定目录的任务意外改写整个曲库。
+ */
+async function selectScopedLocalSongs(
+  ctx: SubtaskContext,
+  allSongs: Awaited<ReturnType<typeof listAllHostSongs>>,
+): Promise<{
+  rootAbs: string | null
+  locals: Awaited<ReturnType<typeof listAllHostSongs>>
+}> {
+  const rootAbs = await resolveMusicRoot()
+  let locals = allSongs.filter((s) => s.type === 'local' && s.file_path)
+  if (ctx.trackPaths) {
+    locals = locals.filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
+  } else {
+    const directoryRel = resolveTaskDirectory(ctx.task.directory, rootAbs)
+    if (directoryRel === null) {
+      throw new Error(
+        `执行目录「${ctx.task.directory}」不在音乐根内或无法解析；为避免误处理全库，本次未执行，请选择音乐目录内的文件夹`,
+      )
+    }
+    locals = locals.filter((s) => isSongInTaskDirectory(s.file_path, rootAbs, directoryRel))
+  }
+  return { rootAbs, locals }
+}
+
 /** music:// 目录列举（适配器共用的文件枚举；失败返回空数组） */
 async function listFiles(dir: string): Promise<{ rel: string; name: string }[]> {
   try {
@@ -129,16 +160,13 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
   // 宿主 organize 按「已入库歌曲」为单位操作（id + target_path 相对 music_path），
   // 磁盘孤儿文件不在此列——它们要等刮削入库后才可被整理。
   const hostSongs = await listAllHostSongs()
-  let locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
-  // 批量操作：只保留选中曲目
-  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
+  const { rootAbs, locals } = await selectScopedLocalSongs(ctx, hostSongs)
   if (locals.length === 0) {
-    return { entries: [entry('info', 'organize', '没有可整理的歌曲，跳过')] }
+    return { entries: [entry('info', 'organize', '执行目录内没有可整理的歌曲，跳过')] }
   }
   entries.push(entry('info', 'organize', `待整理 ${locals.length} 首已入库歌曲`))
   ctx.reportProgress({ subtask: 'organize', processed: 0, total: locals.length })
 
-  const rootAbs = await resolveMusicRoot()
   // P1 整理策略：专辑艺术家/专辑 两级目录（target_path 相对 music_path）
   const safeSeg = (value: string) => value.replace(/[/\\:*?"<>|]/g, '_').trim() || '未知'
   const items = locals
@@ -415,13 +443,10 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
   const options = parseLoudnessSettings(ctx.settings)
 
-  const rootAbs = await resolveMusicRoot()
-  // 响度均衡按曲目改写文件：任务运行覆盖全曲库，批量操作只处理选中曲目
   const hostSongsList = await listAllHostSongs()
-  let locals = hostSongsList.filter((s) => s.type === 'local' && s.file_path)
-  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
+  const { rootAbs, locals } = await selectScopedLocalSongs(ctx, hostSongsList)
   if (locals.length === 0) {
-    return { entries: [entry('info', 'loudness', '没有可处理的歌曲，跳过')] }
+    return { entries: [entry('info', 'loudness', '执行范围内没有可处理的歌曲，跳过')] }
   }
   ctx.reportProgress({ subtask: 'loudness', processed: 0, total: locals.length })
 
@@ -497,12 +522,9 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
   // 前端开关「同时修复标签」（renameFiles）：关闭时只还原文件名；内嵌标签始终检测
   const renameEnabled = ctx.settings.renameFiles !== false
   const hostSongs = await listAllHostSongs()
-  const rootAbs = await resolveMusicRoot()
-  let locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
-  // 批量操作：只保留选中曲目
-  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
+  const { rootAbs, locals } = await selectScopedLocalSongs(ctx, hostSongs)
   if (locals.length === 0) {
-    return { entries: [entry('info', 'garbled', '没有可检查的歌曲，跳过')] }
+    return { entries: [entry('info', 'garbled', '执行范围内没有可检查的歌曲，跳过')] }
   }
 
   // 逐首检查：文件名与标签双重编码还原
@@ -614,12 +636,9 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
   const target = ctx.settings.target === '繁体' ? '繁体' : '简体'
   const includeTags = ctx.settings.includeTags !== false
   const hostSongs = await listAllHostSongs()
-  const rootAbs = await resolveMusicRoot()
-  let locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
-  // 批量操作：只保留选中曲目
-  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
+  const { rootAbs, locals } = await selectScopedLocalSongs(ctx, hostSongs)
   if (locals.length === 0) {
-    return { entries: [entry('info', 'zh-convert', '没有可转换的歌曲，跳过')] }
+    return { entries: [entry('info', 'zh-convert', '执行范围内没有可转换的歌曲，跳过')] }
   }
   ctx.reportProgress({ subtask: 'zh-convert', processed: 0, total: locals.length })
 
@@ -771,27 +790,20 @@ const scrapeAdapter: SubtaskAdapter = async (ctx) => {
   }
 
   const hostSongs = await listAllHostSongs()
-  const locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
-  const pending: { id: number; title: string; artist: string; album: string; duration: number }[] =
-    locals.map((s) => ({
-      id: s.id,
-      title: s.title,
-      artist: s.artist ?? '',
-      album: s.album ?? '',
-      duration: s.duration ?? 0,
-    }))
-  // 批量操作：只保留选中曲目
-  const filteredPending = ctx.trackPaths
-    ? locals
-        .filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
-        .map((s) => ({
-          id: s.id,
-          title: s.title,
-          artist: s.artist ?? '',
-          album: s.album ?? '',
-          duration: s.duration ?? 0,
-        }))
-    : pending
+  const { locals } = await selectScopedLocalSongs(ctx, hostSongs)
+  const filteredPending: {
+    id: number
+    title: string
+    artist: string
+    album: string
+    duration: number
+  }[] = locals.map((s) => ({
+    id: s.id,
+    title: s.title,
+    artist: s.artist ?? '',
+    album: s.album ?? '',
+    duration: s.duration ?? 0,
+  }))
   if (filteredPending.length === 0) {
     return { entries: [entry('info', 'scrape', '没有可刮削的歌曲，跳过')] }
   }
@@ -913,30 +925,19 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
   }
 
   const hostSongsList = await listAllHostSongs()
-  const localRaw = hostSongsList.filter((s) => s.type === 'local' && s.file_path)
-  const locals = localRaw.map((s) => ({
+  const { locals: localRaw } = await selectScopedLocalSongs(ctx, hostSongsList)
+  if (localRaw.length === 0) {
+    return { entries: [entry('info', 'voiceprint', '执行范围内无本地歌曲，跳过')] }
+  }
+
+  // 批量操作在选中曲目内再按 scope 挑；定时任务先限定执行目录。
+  const candidates = localRaw.map((s) => ({
     id: s.id,
     title: s.title ?? '',
     artist: s.artist ?? '',
     album: s.album ?? '',
     duration: s.duration ?? 0,
   }))
-  if (locals.length === 0) {
-    return { entries: [entry('info', 'voiceprint', '曲库内无本地歌曲，跳过')] }
-  }
-
-  // 批量操作：声纹范围在选中曲目里再按 scope 挑；任务运行按全曲库挑
-  const candidates = ctx.trackPaths
-    ? localRaw
-        .filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
-        .map((s) => ({
-          id: s.id,
-          title: s.title ?? '',
-          artist: s.artist ?? '',
-          album: s.album ?? '',
-          duration: s.duration ?? 0,
-        }))
-    : locals
   const targets = pickVoiceprintTargets(candidates, scope)
   if (targets.length === 0) {
     return {
@@ -947,7 +948,7 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
     entry(
       'info',
       'voiceprint',
-      `按「${scope}」筛出 ${targets.length}/${locals.length} 首，开始补齐声纹指纹`,
+      `按「${scope}」筛出 ${targets.length}/${candidates.length} 首，开始补齐声纹指纹`,
     ),
   )
   ctx.reportProgress({ subtask: 'voiceprint', processed: 0, total: targets.length })

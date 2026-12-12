@@ -74,11 +74,44 @@ export function toLibraryRelative(filePath: string, rootAbs: string | null): str
   return cleanRelative(p)
 }
 
-/** organize 要求目标是不含 .. 的安全相对路径 */
+/** organize/文件操作要求目标是非空且不含 .. 的安全相对路径；音乐根空串不在此列 */
 export function isSafeLibraryRelative(rel: string | null): rel is string {
   if (!rel) return false
   if (rel.startsWith('../') || rel.includes('/../') || rel === '..') return false
   return true
+}
+
+/** 判断相对路径是否位于目录内（目录自身也算命中），避免 /music/A 误匹配 /music/AB */
+export function isRelativePathWithin(rel: string, dirRel: string): boolean {
+  const file = cleanRelative(rel)
+  const dir = cleanRelative(dirRel)
+  if (!dir) return Boolean(file) && !file.startsWith('../')
+  return file === dir || file.startsWith(`${dir}/`)
+}
+
+/**
+ * 解析定时任务的执行目录。返回 null 表示目录不在音乐根内或路径不安全；
+ * 空串表示音乐根。调用方不得把 null 当作「全库」继续处理。
+ */
+export function resolveTaskDirectory(directory: string, rootAbs: string | null): string | null {
+  if (typeof directory !== 'string' || !directory.trim()) return null
+  const rel = toLibraryRelative(directory.trim(), rootAbs)
+  if (rel === null) return null
+  const normalized = cleanRelative(rel)
+  // 空串只在「任务扫描范围」语境表示整个音乐根；文件删除/移动仍禁止空相对路径。
+  if (normalized === '') return ''
+  return isSafeLibraryRelative(normalized) ? normalized : null
+}
+
+/** 歌曲是否在任务目录范围内；file_path 无法映射到音乐根时不命中 */
+export function isSongInTaskDirectory(
+  filePath: string,
+  rootAbs: string | null,
+  directoryRel: string,
+): boolean {
+  const rel = toLibraryRelative(filePath, rootAbs)
+  if (rel === null || !rel || rel.startsWith('../') || rel.includes('/../')) return false
+  return isRelativePathWithin(rel, directoryRel)
 }
 
 /**

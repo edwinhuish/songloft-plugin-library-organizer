@@ -405,6 +405,9 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
               onChange={setDirectory}
               placeholder="/volume1/媒体库/音乐"
             />
+            <p className="text-[11px] text-muted-foreground">
+              刮削、声纹、整理、转换与修复仅处理此目录及其子目录；「文件索引」仍维护整个音乐库。
+            </p>
           </div>
 
           <div className="flex flex-col gap-1.5">
