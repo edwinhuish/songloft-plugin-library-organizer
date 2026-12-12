@@ -898,7 +898,13 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
       options: ['最高（320 kbps）', '较高（256 kbps）', '标准（192 kbps）', '较小（128 kbps）'],
       defaultValue: '最高（320 kbps）',
     },
-    { kind: 'switch', key: 'keepSource', label: '保留源文件', hint: '转换成功后不删除原文件' },
+    {
+      kind: 'switch',
+      key: 'keepSource',
+      label: '保留源文件',
+      hint: '转换成功后不删除原文件；关闭则会在转码成功后删除源文件',
+      defaultValue: true,
+    },
     {
       kind: 'switch',
       key: 'preserveTags',
