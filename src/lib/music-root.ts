@@ -14,10 +14,11 @@ let cachedRoot: string | null = null
 
 /** 统一为 / 分隔，避免 Windows 反斜杠影响前缀判断 */
 export function normalizePath(p: string): string {
-  let s = p.replace(/\\/g, '/')
-  // 合并重复斜杠（保留 Windows 盘符前的写法，如 C:/）
-  s = s.replace(/\/{2,}/g, '/')
-  return s
+  const s = p.replace(/\\/g, '/')
+  // 单独保护开头的 music:// 等 scheme，避免合并重复斜杠时变成 music:/
+  const scheme = /^[a-zA-Z][\w+.-]*:\/\//.exec(s)?.[0] ?? ''
+  const rest = scheme ? s.slice(scheme.length) : s
+  return scheme + rest.replace(/\/{2,}/g, '/')
 }
 
 export function isAbsolutePath(p: string): boolean {
