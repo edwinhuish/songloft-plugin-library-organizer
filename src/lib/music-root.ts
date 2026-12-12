@@ -1,21 +1,151 @@
 /* ============================================================
-   music_path 推导：宿主无直接 API，从已入库歌曲的 file_path 前缀推导
+   路径工具：音乐根目录推导 + 绝对路径 / music:// / 相对路径互转
+
+   宿主事实（见 internal/models/models.go 与 jsplugin 桥接）：
+   - songs.list 返回的 Song.file_path 是宿主机绝对路径（如 /music/Album/a.mp3）
+   - songs.organize / organizePreview 的 target_path 必须是相对 music_path 的路径
+   - songloft.fs 的 music:// 前缀由宿主解析为 music_path 下的相对路径
+   - songloft.command.exec 是裸进程执行，不解析 music://，文件操作必须传绝对路径
    ============================================================ */
 
 import type { Song } from '@songloft/plugin-sdk'
 
 let cachedRoot: string | null = null
 
+/** 统一为 / 分隔，避免 Windows 反斜杠影响前缀判断 */
+export function normalizePath(p: string): string {
+  let s = p.replace(/\\/g, '/')
+  // 合并重复斜杠（保留 Windows 盘符前的写法，如 C:/）
+  s = s.replace(/\/{2,}/g, '/')
+  return s
+}
+
+export function isAbsolutePath(p: string): boolean {
+  return p.startsWith('/') || /^[A-Za-z]:\//.test(p)
+}
+
+function stripMusicScheme(p: string): string {
+  return p.replace(/^music:\/\//, '')
+}
+
+function cleanRelative(rel: string): string {
+  let s = stripMusicScheme(normalizePath(rel))
+  s = s.replace(/^\.\//, '')
+  // 去掉首尾斜杠（music:///Album/x 这类写法）
+  s = s.replace(/^\/+/, '').replace(/\/+$/, '')
+  return s
+}
+
+/** 拼接目录与相对文件名（自动处理斜杠） */
+export function joinPath(dir: string, name: string): string {
+  if (!dir) return name
+  return `${dir.replace(/\/+$/, '')}/${name.replace(/^\/+/, '')}`
+}
+
 /**
- * 从 songs.list 抽样推导曲库根目录（music_path）。
- * 取多个 local 歌曲的目录前缀求最长公共目录，空曲库 / 全 remote 时返回 null。
+ * 转为可交给 ffmpeg / mv / rm 的绝对路径。
+ * - 绝对路径原样返回（仅统一分隔符）
+ * - music:// 或相对路径拼到音乐根；根未知时返回去掉 scheme 的相对路径
+ */
+export function toAbsolutePath(filePath: string, rootAbs: string | null): string {
+  const p = normalizePath(filePath)
+  if (isAbsolutePath(p)) return p
+  const rel = cleanRelative(p)
+  return rootAbs ? joinPath(normalizePath(rootAbs), rel) : rel
+}
+
+/**
+ * 转为相对 music_path 的路径（organize target_path / fs music:// 用）。
+ * - music:// 直接去掉 scheme
+ * - 绝对路径必须位于 rootAbs 之内，否则返回 null（不能把绝对路径当相对路径提交）
+ * - 根未知且输入是绝对路径时返回 null
+ */
+export function toLibraryRelative(filePath: string, rootAbs: string | null): string | null {
+  const p = normalizePath(filePath)
+  if (p.startsWith('music://')) return cleanRelative(p)
+  if (isAbsolutePath(p)) {
+    if (!rootAbs) return null
+    const root = normalizePath(rootAbs).replace(/\/+$/, '')
+    if (p === root) return ''
+    if (p.startsWith(`${root}/`)) return p.slice(root.length + 1)
+    return null
+  }
+  return cleanRelative(p)
+}
+
+/** organize 要求目标是不含 .. 的安全相对路径 */
+export function isSafeLibraryRelative(rel: string | null): rel is string {
+  if (!rel) return false
+  if (rel.startsWith('../') || rel.includes('/../') || rel === '..') return false
+  return true
+}
+
+/**
+ * 选中路径 → 匹配集合。
+ * 前端可能传绝对路径（扫描成功解析出 root），也可能传 music:// 相对路径；
+ * 宿主 songs.list 的 file_path 是绝对路径。把每种写法的变体都放进集合，
+ * 适配器仍可用 `trackPaths.has(song.file_path)` 直接命中。
+ */
+export function buildTrackPathVariants(paths: string[], rootAbs: string | null): Set<string> {
+  const variants = new Set<string>()
+  for (const raw of paths) {
+    if (typeof raw !== 'string' || !raw) continue
+    const p = normalizePath(raw)
+    variants.add(raw)
+    variants.add(p)
+    const rel = toLibraryRelative(p, rootAbs)
+    if (rel !== null) {
+      variants.add(rel)
+      if (rel) variants.add(`music://${rel}`)
+      if (rootAbs) variants.add(joinPath(normalizePath(rootAbs), rel))
+    } else {
+      variants.add(stripMusicScheme(p))
+    }
+  }
+  return variants
+}
+
+/** 去重并统一路径写法（保留原始顺序） */
+export function dedupeTrackPaths(paths: string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of paths) {
+    if (typeof raw !== 'string' || !raw) continue
+    const key = normalizePath(raw)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(raw)
+  }
+  return out
+}
+
+/**
+ * 优先走宿主 localLibrary 拿真实 music_path（SDK 类型声明暂未包含该方法）；
+ * 老版本宿主不支持时回退到「已入库歌曲公共目录前缀」启发式。
  */
 export async function resolveMusicRoot(): Promise<string | null> {
   if (cachedRoot) return cachedRoot
+
+  try {
+    const songsApi = songloft.songs as typeof songloft.songs & {
+      localLibrary?: (params?: { includeTracks?: boolean }) => Promise<{ root?: string }>
+    }
+    if (typeof songsApi.localLibrary === 'function') {
+      const result = await songsApi.localLibrary({ includeTracks: false })
+      const root = result?.root ? normalizePath(result.root) : ''
+      if (root && isAbsolutePath(root)) {
+        cachedRoot = root.replace(/\/+$/, '')
+        return cachedRoot
+      }
+    }
+  } catch {
+    // 老版本宿主无此桥接或未配置音乐目录，走下面的启发式
+  }
+
   const songs = await songloft.songs.list({ limit: 100 })
   const localPaths = songs
     .filter((s: Song) => s.type === 'local' && s.file_path && s.file_path.includes('/'))
-    .map((s: Song) => s.file_path)
+    .map((s: Song) => normalizePath(s.file_path))
   if (localPaths.length === 0) return null
 
   // 按目录部分分组，取歌曲数最多的目录链
@@ -41,7 +171,6 @@ function commonPrefixDir(a: string, b: string): string {
   const bs = b.split('/')
   let i = 0
   while (i < as.length && i < bs.length && as[i] === bs[i]) i++
-  // 至少保留根段；若第一段就不一致则无公共根
   if (i === 0) return ''
   return as.slice(0, i).join('/') || '/'
 }

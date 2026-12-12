@@ -9,7 +9,13 @@ import { splitCueFile } from './cue'
 import { repairGarbledText } from './garbled'
 import { writeCacheManifest, writeLibraryIndex } from './library-index'
 import { normalizeFileLoudness, parseLoudnessSettings } from './loudness'
-import { resolveMusicRoot } from './music-root'
+import {
+  isSafeLibraryRelative,
+  resolveMusicRoot,
+  normalizePath,
+  toAbsolutePath,
+  toLibraryRelative,
+} from './music-root'
 import { scanLibrary } from './scanner'
 import { runScrapeSubtask } from './scrape-task'
 import type { PerSourceOptionsMap } from './scrape-task'
@@ -21,8 +27,15 @@ import {
   getSourceOptionsMap,
   getSources,
 } from './storage'
-import { DEFAULT_SOURCE_OPTIONS } from './types'
-import type { CurrentRun, RunLogEntry, ScheduleTask, SubtaskType, VoiceprintScope } from './types'
+import { DEFAULT_SOURCE_OPTIONS, formatFromFilename } from './types'
+import type {
+  CurrentRun,
+  LibraryTrack,
+  RunLogEntry,
+  ScheduleTask,
+  SubtaskType,
+  VoiceprintScope,
+} from './types'
 import { convertZhText } from './zh-convert'
 
 /** 子任务执行上下文（executor 构造，适配器只读） */
@@ -117,19 +130,35 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
   const hostSongs = await songloft.songs.list({ limit: 10000 })
   let locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
   // 批量操作：只保留选中曲目
-  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(s.file_path))
+  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
   if (locals.length === 0) {
     return { entries: [entry('info', 'organize', '没有可整理的歌曲，跳过')] }
   }
   entries.push(entry('info', 'organize', `待整理 ${locals.length} 首已入库歌曲`))
   ctx.reportProgress({ subtask: 'organize', processed: 0, total: locals.length })
 
+  const rootAbs = await resolveMusicRoot()
   // P1 整理策略：专辑艺术家/专辑 两级目录（target_path 相对 music_path）
   const safeSeg = (value: string) => value.replace(/[/\\:*?"<>|]/g, '_').trim() || '未知'
-  const items = locals.map((song) => ({
-    id: song.id,
-    target_path: `${safeSeg(song.artist || '未知艺术家')}/${safeSeg(song.album || '未知专辑')}/${song.file_path.split('/').pop() ?? 'unknown'}`,
-  }))
+  const items = locals
+    .map((song) => {
+      const filename = song.file_path.split('/').pop() ?? 'unknown'
+      // 先确认该歌曲位于音乐根之内（target_path 必须相对 music_path）
+      const relPath = toLibraryRelative(song.file_path, rootAbs)
+      if (!isSafeLibraryRelative(relPath)) return null
+      return {
+        id: song.id,
+        target_path: `${safeSeg(song.artist || '未知艺术家')}/${safeSeg(song.album || '未知专辑')}/${filename}`,
+      }
+    })
+    .filter((item): item is { id: number; target_path: string } => item !== null)
+  if (items.length === 0) {
+    return {
+      entries: [
+        entry('warn', 'organize', '无法将歌曲路径解析为音乐根相对路径（宿主未配置音乐目录），跳过'),
+      ],
+    }
+  }
 
   try {
     if (ctx.demo) {
@@ -190,21 +219,43 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
 
 const splitCueAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
-  // 只扫任务目录一层（CUE 与整轨同目录，不递归）
-  const base = ctx.task.directory.startsWith('music://')
-    ? ctx.task.directory.slice('music://'.length)
-    : ctx.task.directory
-  let files: { name: string; isDir: boolean }[] = []
-  try {
-    files = await songloft.fs.readdir(`music://${base}`)
-  } catch {
-    return { entries: [entry('info', 'split-cue', `目录不存在或不可读：${base || '/'}，跳过`)] }
+  const rootAbs = await resolveMusicRoot()
+
+  let cues: { rel: string; name: string }[] = []
+  if (ctx.trackPaths) {
+    // 批量操作：直接处理选中的 .cue（前端只会对 CUE 文件放行该操作）
+    for (const variant of ctx.trackPaths) {
+      if (!variant.toLowerCase().endsWith('.cue')) continue
+      const rel = toLibraryRelative(variant, rootAbs)
+      if (isSafeLibraryRelative(rel)) {
+        cues.push({ rel, name: rel.split('/').pop() ?? rel })
+      }
+    }
+    // 变体集合包含同一路径的绝对/相对/music:// 多种写法，按 rel 去重
+    cues = [...new Map(cues.map((c) => [c.rel, c])).values()]
+  } else {
+    // 定时任务：只扫任务目录一层（CUE 与整轨同目录，不递归）
+    const base = ctx.task.directory.startsWith('music://')
+      ? ctx.task.directory.slice('music://'.length)
+      : toLibraryRelative(ctx.task.directory, rootAbs)
+    if (base === null) {
+      return { entries: [entry('info', 'split-cue', '任务目录不在音乐根内，跳过')] }
+    }
+    let files: { name: string; isDir: boolean }[] = []
+    try {
+      files = await songloft.fs.readdir(`music://${base}`)
+    } catch {
+      return {
+        entries: [entry('info', 'split-cue', `目录不存在或不可读：${base || '/'}，跳过`)],
+      }
+    }
+    cues = files
+      .filter((f) => !f.isDir && f.name.toLowerCase().endsWith('.cue'))
+      .map((f) => ({ rel: base === '' ? f.name : `${base}/${f.name}`, name: f.name }))
   }
-  const cues = files
-    .filter((f) => !f.isDir && f.name.toLowerCase().endsWith('.cue'))
-    .map((f) => ({ rel: base === '' ? f.name : `${base}/${f.name}`, name: f.name }))
+
   if (cues.length === 0) {
-    return { entries: [entry('info', 'split-cue', '目录内没有 CUE 文件，跳过')] }
+    return { entries: [entry('info', 'split-cue', '没有选中可处理的 CUE 文件，跳过')] }
   }
 
   const options = {
@@ -235,7 +286,7 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
   let okCount = 0
   let totalTracks = 0
   for (let i = 0; i < cues.length; i++) {
-    const outcome = await splitCueFile(cues[i].rel, options)
+    const outcome = await splitCueFile(toAbsolutePath(cues[i].rel, rootAbs), options)
     if (outcome.ok) {
       okCount += 1
       totalTracks += outcome.count
@@ -270,16 +321,19 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
 
   const rootAbs = await resolveMusicRoot()
   const hostSongsList = await songloft.songs.list({ limit: 10000 })
-  const scanTargets = hostSongsList
-    .filter((s) => s.type === 'local' && s.file_path)
-    .map((s) => ({
-      id: s.id,
-      title: s.title ?? '',
-      artist: s.artist ?? '',
-      album: s.album ?? '',
-      duration: s.duration ?? 0,
-      filePath: s.file_path,
-    }))
+  let indexSongs = hostSongsList.filter((s) => s.type === 'local' && s.file_path)
+  // 批量操作：只索引选中曲目；定时任务仍扫描全曲库（索引应覆盖整个音乐根）
+  if (ctx.trackPaths) {
+    indexSongs = indexSongs.filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
+  }
+  const scanTargets = indexSongs.map((s) => ({
+    id: s.id,
+    title: s.title ?? '',
+    artist: s.artist ?? '',
+    album: s.album ?? '',
+    duration: s.duration ?? 0,
+    filePath: s.file_path,
+  }))
   ctx.reportProgress({ subtask: 'index', processed: 0, total: scanTargets.length + 1 })
 
   if (ctx.demo) {
@@ -294,7 +348,29 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
   if (!rootAbs) {
     return { entries: [entry('error', 'index', '宿主未配置音乐根目录，无法建立索引')] }
   }
-  const { tracks } = await scanLibrary(scanTargets)
+  let tracks: LibraryTrack[]
+  if (ctx.trackPaths) {
+    // 批量：只为选中曲目建条目，不扫描整棵目录树
+    tracks = indexSongs.map((s) => {
+      const abs = toAbsolutePath(s.file_path, rootAbs)
+      const filename = abs.split('/').pop() ?? abs
+      return {
+        id: `t-${s.id}`,
+        title: s.title || filename.replace(/\.[^.]+$/, ''),
+        artist: s.artist || '未知艺术家',
+        album: s.album || '未知专辑',
+        format: formatFromFilename(filename) ?? 'MP3',
+        duration: '--:--',
+        size: '--',
+        bitrate: '--',
+        folderId: 'root',
+        path: abs,
+        hostSongId: s.id,
+      }
+    })
+  } else {
+    tracks = (await scanLibrary(scanTargets)).tracks
+  }
   const { written, merged } = await writeLibraryIndex(rootAbs, tracks, mode)
   entries.push(
     entry(
@@ -336,7 +412,7 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
   // 响度均衡按曲目改写文件：任务运行覆盖全曲库，批量操作只处理选中曲目
   const hostSongsList = await songloft.songs.list({ limit: 10000 })
   let locals = hostSongsList.filter((s) => s.type === 'local' && s.file_path)
-  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(s.file_path))
+  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
   if (locals.length === 0) {
     return { entries: [entry('info', 'loudness', '没有可处理的歌曲，跳过')] }
   }
@@ -360,10 +436,10 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
   let failed = 0
   for (let i = 0; i < locals.length; i++) {
     const song = locals[i]
-    // file_path 是 music:// 相对路径；rootAbs 存在时拼绝对路径交给 ffmpeg
-    const rel = song.file_path.replace(/^music:\/\//, '')
-    const abs = rootAbs ? `${rootAbs}/${rel}` : rel
+    // file_path 为宿主绝对路径；相对形式则拼到音乐根后交给 ffmpeg
+    const abs = toAbsolutePath(song.file_path, rootAbs)
     const format = (song.file_path.split('.').pop() ?? '').toUpperCase()
+    const displayName = abs.split('/').pop() || song.file_path
     const outcome = await normalizeFileLoudness(abs, format, options)
     if (outcome.status === 'ok') {
       normalized += 1
@@ -372,7 +448,7 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
           entry(
             'info',
             'loudness',
-            `${rel.split('/').pop()}：${outcome.fromLufs.toFixed(1)} → ${outcome.toLufs} LUFS`,
+            `${displayName}：${outcome.fromLufs.toFixed(1)} → ${outcome.toLufs} LUFS`,
           ),
         )
       }
@@ -380,7 +456,7 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
       skipped += 1
     } else {
       failed += 1
-      entries.push(entry('error', 'loudness', `${rel.split('/').pop()}：${outcome.message}`))
+      entries.push(entry('error', 'loudness', `${displayName}：${outcome.message}`))
     }
     ctx.reportProgress({ processed: i + 1 })
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -414,9 +490,10 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
   // 前端开关「同时修复标签」（renameFiles）：关闭时只还原文件名；内嵌标签始终检测
   const renameEnabled = ctx.settings.renameFiles !== false
   const hostSongs = await songloft.songs.list({ limit: 10000 })
+  const rootAbs = await resolveMusicRoot()
   let locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
   // 批量操作：只保留选中曲目
-  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(s.file_path))
+  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
   if (locals.length === 0) {
     return { entries: [entry('info', 'garbled', '没有可检查的歌曲，跳过')] }
   }
@@ -440,8 +517,13 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
     if (repairedName) {
       const dir = song.file_path.slice(0, song.file_path.length - filename.length)
       const ext = filename.slice(stem.length)
-      const relTarget = `${dir}${repairedName}${ext}`.replace(/^music:\/\//, '')
-      renameItems.push({ id: song.id, target_path: relTarget, from: filename })
+      // organize 的 target_path 必须相对 music_path；无法定位根目录时跳过改名
+      const relTarget = toLibraryRelative(`${dir}${repairedName}${ext}`, rootAbs)
+      if (isSafeLibraryRelative(relTarget)) {
+        renameItems.push({ id: song.id, target_path: relTarget, from: filename })
+      } else {
+        entries.push(entry('warn', 'garbled', `无法定位音乐根目录，跳过重命名：${filename}`))
+      }
     }
 
     // 标签还原跟随「同时修复标签」开关（renameFiles 开关控制标签是否写入）
@@ -525,9 +607,10 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
   const target = ctx.settings.target === '繁体' ? '繁体' : '简体'
   const includeTags = ctx.settings.includeTags !== false
   const hostSongs = await songloft.songs.list({ limit: 10000 })
+  const rootAbs = await resolveMusicRoot()
   let locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
   // 批量操作：只保留选中曲目
-  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(s.file_path))
+  if (ctx.trackPaths) locals = locals.filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
   if (locals.length === 0) {
     return { entries: [entry('info', 'zh-convert', '没有可转换的歌曲，跳过')] }
   }
@@ -552,13 +635,17 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
     if (newName !== stem) {
       const dir = song.file_path.slice(0, song.file_path.length - filename.length)
       const ext = filename.slice(stem.length)
-      const relTarget = `${dir}${newName}${ext}`.replace(/^music:\/\//, '')
-      renameItems.push({
-        id: song.id,
-        target_path: relTarget,
-        from: filename,
-        to: `${newName}${ext}`,
-      })
+      const relTarget = toLibraryRelative(`${dir}${newName}${ext}`, rootAbs)
+      if (isSafeLibraryRelative(relTarget)) {
+        renameItems.push({
+          id: song.id,
+          target_path: relTarget,
+          from: filename,
+          to: `${newName}${ext}`,
+        })
+      } else {
+        entries.push(entry('warn', 'zh-convert', `无法定位音乐根目录，跳过重命名：${filename}`))
+      }
     }
 
     if (!ctx.demo && tagsChanged) {
@@ -689,7 +776,7 @@ const scrapeAdapter: SubtaskAdapter = async (ctx) => {
   // 批量操作：只保留选中曲目
   const filteredPending = ctx.trackPaths
     ? locals
-        .filter((s) => ctx.trackPaths!.has(s.file_path))
+        .filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
         .map((s) => ({
           id: s.id,
           title: s.title,
@@ -834,7 +921,7 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
   // 批量操作：声纹范围在选中曲目里再按 scope 挑；任务运行按全曲库挑
   const candidates = ctx.trackPaths
     ? localRaw
-        .filter((s) => ctx.trackPaths!.has(s.file_path))
+        .filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
         .map((s) => ({
           id: s.id,
           title: s.title ?? '',

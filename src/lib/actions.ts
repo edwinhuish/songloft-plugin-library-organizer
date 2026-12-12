@@ -4,8 +4,18 @@
    批量操作走自己的队列，current 状态用 action- 前缀区分。
    ============================================================ */
 
+import type { Song } from '@songloft/plugin-sdk'
 import { logActivity } from './logger'
-import { resolveMusicRoot } from './music-root'
+import {
+  buildTrackPathVariants,
+  dedupeTrackPaths,
+  isSafeLibraryRelative,
+  joinPath,
+  normalizePath,
+  resolveMusicRoot,
+  toAbsolutePath,
+  toLibraryRelative,
+} from './music-root'
 import { genId } from './storage'
 import { SUBTASK_ADAPTERS } from './subtasks'
 import type { CurrentRun, RunLogEntry, ScheduleTask } from './types'
@@ -56,7 +66,7 @@ const ACTION_LABELS: Record<BatchActionKey, string> = {
 /** /api/actions POST 请求体 */
 export type RunActionRequest = {
   action: BatchActionKey
-  /** 选中曲目的 music:// 相对路径清单 */
+  /** 选中曲目的路径清单（绝对路径或 music:// 相对路径均可，后端统一归一化） */
   trackPaths: string[]
   /** 演练模式（只记录将要做什么，不实际改文件） */
   demo?: boolean
@@ -95,9 +105,12 @@ export async function runBatchAction(req: RunActionRequest): Promise<RunActionRe
 
   const runId = genId('act')
   const startedAt = new Date()
-  const trackPaths = new Set(req.trackPaths)
+  const uniquePaths = dedupeTrackPaths(req.trackPaths)
+  // 路径归一化需要音乐根；解析失败不阻塞提交（后续文件操作会给出明确错误）
+  const rootAbs = await resolveMusicRoot().catch(() => null)
+  const trackPaths = buildTrackPathVariants(uniquePaths, rootAbs)
   const demo = req.demo ?? false
-  const label = `${ACTION_LABELS[req.action]} · ${trackPaths.size} 首`
+  const label = `${ACTION_LABELS[req.action]} · ${uniquePaths.length} 首`
 
   actionCurrent = {
     taskId: `action-${req.action}`,
@@ -114,24 +127,26 @@ export async function runBatchAction(req: RunActionRequest): Promise<RunActionRe
   }
 
   // 异步执行：路由立即返回 runId，前端轮询 /api/actions/current
-  void executeAction(req, trackPaths, demo, runId, startedAt)
+  void executeAction(req, uniquePaths, trackPaths, demo, runId, startedAt)
   return { ok: true, started: true, runId }
 }
 
 /** 逐曲目执行；结束时写操作日志。结构对齐 executor.executeTask 的日志形态 */
 async function executeAction(
   req: RunActionRequest,
+  selectedPaths: string[],
   trackPaths: Set<string>,
   demo: boolean,
   runId: string,
   startedAt: Date,
 ): Promise<void> {
+  const trackCount = selectedPaths.length
   actionRunning = true
   const entries: RunLogEntry[] = []
   entries.push({
     time: startedAt.toISOString().slice(11, 19),
     level: 'info',
-    message: `批量操作「${ACTION_LABELS[req.action]}」开始（${trackPaths.size} 首${demo ? '，演练' : ''}）`,
+    message: `批量操作「${ACTION_LABELS[req.action]}」开始（${trackCount} 首${demo ? '，演练' : ''}）`,
   })
 
   let failed = false
@@ -142,7 +157,7 @@ async function executeAction(
       const adapter = SUBTASK_ADAPTERS[subtask]
       const fakeTask: ScheduleTask = {
         id: `action-${req.action}`,
-        name: label(req.action, trackPaths.size),
+        name: label(req.action, trackCount),
         enabled: true,
         directory: '',
         schedule: { kind: 'once', datetime: new Date().toISOString() },
@@ -167,7 +182,7 @@ async function executeAction(
       // 四个独立操作（无子任务对应）
       const result = await runStandaloneAction(
         req.action,
-        trackPaths,
+        selectedPaths,
         demo,
         runId,
         req.params ?? {},
@@ -201,8 +216,8 @@ async function executeAction(
       level: failed ? 'error' : 'success',
       source: '曲库工作台',
       message: failed
-        ? `批量操作失败：${ACTION_LABELS[req.action]}（${trackPaths.size} 首）`
-        : `批量操作完成：${ACTION_LABELS[req.action]}（${trackPaths.size} 首）`,
+        ? `批量操作失败：${ACTION_LABELS[req.action]}（${trackCount} 首）`
+        : `批量操作完成：${ACTION_LABELS[req.action]}（${trackCount} 首）`,
       detail: entries.map((e) => `${e.time} ${e.message}`).join('\n'),
     })
   } catch {
@@ -218,26 +233,26 @@ function label(action: BatchActionKey, count: number): string {
    四个独立操作（无子任务对应，直接按曲目清单实现）
    ============================================================ */
 
-/** 将 music:// 相对路径转为绝对路径（rootAbs 缺失时抛错） */
-async function toAbs(rel: string): Promise<string> {
-  const rootAbs = await resolveMusicRoot()
-  if (!rootAbs) throw new Error('宿主未配置音乐根目录')
-  return `${rootAbs}/${rel.replace(/^music:\/\//, '')}`
-}
-
 /** 文件扩展名（小写） */
 const extOf = (p: string): string => (p.includes('.') ? p.split('.').pop()!.toLowerCase() : '')
 
+/** 取路径的目录部分（统一 / 分隔） */
+function dirOf(p: string): string {
+  const idx = p.lastIndexOf('/')
+  return idx > 0 ? p.slice(0, idx) : ''
+}
+
 async function runStandaloneAction(
   action: BatchActionKey,
-  trackPaths: Set<string>,
+  selectedPaths: string[],
   demo: boolean,
   runId: string,
   params: Record<string, unknown>,
 ): Promise<RunLogEntry[]> {
   const entries: RunLogEntry[] = []
-  const list = [...trackPaths]
+  const list = selectedPaths.map(normalizePath)
   const total = list.length
+  const rootAbs = await resolveMusicRoot().catch(() => null)
 
   const progress = (processed: number) => {
     if (actionCurrent && actionCurrent.runId === runId) {
@@ -246,8 +261,15 @@ async function runStandaloneAction(
     }
   }
 
+  const log = (level: RunLogEntry['level'], message: string) => {
+    entries.push({ time: new Date().toISOString().slice(11, 19), level, message })
+  }
+
+  // 选中路径的匹配变体（绝对/相对/music://），用于过滤宿主歌曲
+  const selectedVariants = buildTrackPathVariants(list, rootAbs)
+
   switch (action) {
-    /* 重复检查：按文件名去重 + 同名不同目录（不删除，只报告） */
+    /* 重复检查：文件名 + 元数据（只报告，不删除） */
     case 'duplicate': {
       progress(0)
       const byName = new Map<string, string[]>()
@@ -258,236 +280,407 @@ async function runStandaloneAction(
         byName.set(name, arr)
       }
       let dupGroups = 0
+      let checked = 0
       for (const [name, paths] of byName) {
         if (paths.length > 1) {
           dupGroups++
-          entries.push({
-            time: new Date().toISOString().slice(11, 19),
-            level: 'warn',
-            message: `重复文件名：${name}（${paths.length} 处：${paths.join('、')}）`,
-          })
+          log('warn', `重复文件名：${name}（${paths.length} 处：${paths.join('、')}）`)
         }
-        progress(list.indexOf(paths[paths.length - 1]) + 1)
+        checked += paths.length
+        progress(checked)
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
       }
-      entries.push({
-        time: new Date().toISOString().slice(11, 19),
-        level: dupGroups > 0 ? 'warn' : 'success',
-        message:
-          dupGroups > 0 ? `发现 ${dupGroups} 组同名文件，请人工确认后处理` : '未发现同名重复',
-      })
-      break
-    }
 
-    /* 清理文件夹：删除空目录（选中曲目所在目录，从浅到深） */
-    case 'clean': {
-      const dirs = new Set(
-        list.map((p) =>
-          p
-            .replace(/^music:\/\//, '')
-            .split('/')
-            .slice(0, -1)
-            .join('/'),
-        ),
+      // 元数据比对：标题 + 艺术家 + 专辑相同即视为疑似重复
+      const hostSongs = await songloft.songs.list({ limit: 10000 })
+      const byMeta = new Map<string, Song[]>()
+      for (const song of hostSongs.filter((s) => s.type === 'local' && s.file_path)) {
+        if (!selectedVariants.has(normalizePath(song.file_path))) continue
+        const key = [song.title, song.artist, song.album]
+          .map((v) => (v ?? '').trim().toLowerCase())
+          .join('|')
+        if (key === '||') continue
+        const arr = byMeta.get(key) ?? []
+        arr.push(song)
+        byMeta.set(key, arr)
+      }
+      let metaGroups = 0
+      for (const songs of byMeta.values()) {
+        if (songs.length < 2) continue
+        metaGroups++
+        log(
+          'warn',
+          `元数据重复：${songs[0].title || '未知标题'} — ${songs[0].artist || '未知艺术家'}（${songs.length} 首）`,
+        )
+      }
+      log(
+        dupGroups > 0 || metaGroups > 0 ? 'warn' : 'success',
+        dupGroups > 0 || metaGroups > 0
+          ? `发现 ${dupGroups} 组同名、${metaGroups} 组同元数据，请人工确认后处理`
+          : '未发现同名或同元数据重复',
       )
-      const sortedDirs = [...dirs].sort((a, b) => b.length - a.length) // 深目录先删
-      progress(0)
-      let removed = 0
-      for (const dir of sortedDirs) {
-        if (!dir) continue
-        if (demo) {
-          entries.push({
-            time: new Date().toISOString().slice(11, 19),
-            level: 'info',
-            message: `演练：将检查并清理空目录 ${dir}`,
-          })
-          continue
-        }
-        // rmdir 只能删空目录，非空时自然失败——正好是想要的语义
-        const rm = await songloft.command.exec('rmdir', [`music://${dir}`], { timeout: 10_000 })
-        if (rm.exitCode === 0) {
-          removed++
-          entries.push({
-            time: new Date().toISOString().slice(11, 19),
-            level: 'info',
-            message: `已删除空目录：${dir}`,
-          })
-        }
-        progress(list.length - sortedDirs.indexOf(dir))
-      }
-      entries.push({
-        time: new Date().toISOString().slice(11, 19),
-        level: removed > 0 ? 'success' : 'info',
-        message: removed > 0 ? `清理完成：删除 ${removed} 个空目录` : '没有可清理的空目录',
-      })
       break
     }
 
-    /* 格式转换：ffmpeg 转码（保持元数据），输出到同目录 */
+    /* 清理文件夹：自底向上删除空目录；「无音乐文件」模式会先删目录内非音频文件 */
+    case 'clean': {
+      const requestedDirs = Array.isArray(params.folderPaths)
+        ? params.folderPaths.filter((p): p is string => typeof p === 'string')
+        : []
+      const roots = [
+        ...new Set(
+          (requestedDirs.length > 0 ? requestedDirs : list.map(dirOf))
+            .map((p) => toLibraryRelative(p, rootAbs))
+            .filter(isSafeLibraryRelative),
+        ),
+      ]
+      if (roots.length === 0) {
+        log('warn', '无法定位所选目录（宿主未配置音乐根目录或路径不在曲库内），未执行清理')
+        break
+      }
+
+      const removeNonMusic = params.target === '无音乐文件的文件夹'
+      const audioExts = new Set([
+        'mp3',
+        'flac',
+        'wav',
+        'ape',
+        'm4a',
+        'aac',
+        'ogg',
+        'wma',
+        'aiff',
+        'alac',
+        'opus',
+        'dsf',
+        'dff',
+      ])
+
+      type DirNode = { rel: string; files: string[]; dirs: DirNode[]; hasAudio: boolean }
+      const scanDir = async (rel: string, depth: number): Promise<DirNode | null> => {
+        if (depth > 8) return null
+        let items: { name: string; isDir: boolean }[] = []
+        try {
+          items = await songloft.fs.readdir(`music://${rel}`)
+        } catch {
+          return null
+        }
+        const node: DirNode = { rel, files: [], dirs: [], hasAudio: false }
+        for (const item of items) {
+          const childRel = joinPath(rel, item.name)
+          if (item.isDir) {
+            const child = await scanDir(childRel, depth + 1)
+            if (child) {
+              node.dirs.push(child)
+              if (child.hasAudio) node.hasAudio = true
+            }
+          } else {
+            node.files.push(childRel)
+            if (audioExts.has(extOf(item.name))) node.hasAudio = true
+          }
+        }
+        return node
+      }
+
+      let removedDirs = 0
+      let removedFiles = 0
+      let scanned = 0
+      const walk = async (node: DirNode): Promise<void> => {
+        for (const child of node.dirs) await walk(child)
+        scanned++
+        progress(Math.min(scanned, total || scanned))
+
+        const abs = toAbsolutePath(node.rel, rootAbs)
+        if (removeNonMusic && !node.hasAudio) {
+          // 子树内没有任何音频：先逐个删除本目录文件（均为封面/歌词/日志等），再删空目录
+          for (const file of node.files) {
+            if (demo) continue
+            const rm = await songloft.command.exec('rm', ['-f', toAbsolutePath(file, rootAbs)], {
+              timeout: 10_000,
+            })
+            if (rm.exitCode === 0) removedFiles++
+          }
+          if (!demo) {
+            const rmdir = await songloft.command.exec('rmdir', [abs], { timeout: 10_000 })
+            if (rmdir.exitCode === 0) removedDirs++
+          } else {
+            removedDirs++
+          }
+          return
+        }
+        // 仅删空目录：rmdir 本身保证非空目录不会被误删
+        if (demo) {
+          // 演练不递归判断是否为空，只列出将尝试的目录
+          return
+        }
+        const rmdir = await songloft.command.exec('rmdir', [abs], { timeout: 10_000 })
+        if (rmdir.exitCode === 0) removedDirs++
+      }
+
+      for (const rootRel of roots) {
+        const root = await scanDir(rootRel, 0)
+        if (root) await walk(root)
+      }
+      log(
+        removedDirs > 0 ? 'success' : 'info',
+        demo
+          ? `演练：将清理 ${roots.length} 个所选目录${removeNonMusic ? '（含无音乐目录内的非音频文件）' : '中的空目录'}`
+          : `清理完成：删除 ${removedDirs} 个目录${removeNonMusic ? `、${removedFiles} 个非音频文件` : ''}`,
+      )
+      break
+    }
+
+    /* 格式转换：ffmpeg 转码（默认保留源文件与标签），输出到同目录 */
     case 'convert': {
-      const targetFormat = typeof params.format === 'string' ? params.format.toUpperCase() : 'MP3'
-      const bitrate = typeof params.bitrate === 'number' ? params.bitrate : 320
-      const deleteSource = params.deleteSource === true
+      const targetFormat = typeof params.format === 'string' ? params.format.toUpperCase() : 'FLAC'
+      // 质量字段是前端下拉文案（如「较高（256 kbps）」），也兼容直接传数字码率
+      const qualityText = typeof params.quality === 'string' ? params.quality : ''
+      const qualityMatch = /(\d{3})\s*kbps/i.exec(qualityText)
+      const bitrate =
+        typeof params.bitrate === 'number'
+          ? params.bitrate
+          : qualityMatch
+            ? Number(qualityMatch[1])
+            : 320
+      // 默认保留源文件：只有显式关闭「保留源文件」才删除
+      const deleteSource = params.keepSource === false || params.deleteSource === true
+      const preserveTags = params.preserveTags !== false
+      const formatSpec: Record<string, { ext: string; codec: string[] }> = {
+        MP3: { ext: 'mp3', codec: ['-c:a', 'libmp3lame', '-b:a', `${bitrate}k`] },
+        AAC: { ext: 'm4a', codec: ['-c:a', 'aac', '-b:a', `${bitrate}k`] },
+        OGG: { ext: 'ogg', codec: ['-c:a', 'libvorbis', '-q:a', '5'] },
+        FLAC: { ext: 'flac', codec: ['-c:a', 'flac'] },
+        ALAC: { ext: 'm4a', codec: ['-c:a', 'alac'] },
+        WAV: { ext: 'wav', codec: ['-c:a', 'pcm_s16le'] },
+        AIFF: { ext: 'aiff', codec: ['-c:a', 'pcm_s16be'] },
+        WMA: { ext: 'wma', codec: ['-c:a', 'wmav2', '-b:a', `${bitrate}k`] },
+      }
+      const spec = formatSpec[targetFormat] ?? formatSpec.FLAC
       progress(0)
       let converted = 0
+      let failed = 0
       let skipped = 0
       for (let i = 0; i < list.length; i++) {
-        const rel = list[i].replace(/^music:\/\//, '')
-        const src = extOf(rel)
-        if (src === targetFormat.toLowerCase()) {
+        const absIn = toAbsolutePath(list[i], rootAbs)
+        const src = extOf(absIn)
+        if (src === spec.ext || (targetFormat === 'AAC' && src === 'm4a')) {
           skipped++
           progress(i + 1)
           continue
         }
-        const absIn = await toAbs(rel)
-        const absOut = absIn.replace(/\.[^.]+$/, `.${targetFormat.toLowerCase()}`)
-        const codec =
-          targetFormat === 'MP3'
-            ? ['-c:a', 'libmp3lame', '-b:a', `${bitrate}k`]
-            : targetFormat === 'FLAC'
-              ? ['-c:a', 'flac']
-              : targetFormat === 'OGG'
-                ? ['-c:a', 'libvorbis', '-q:a', '5']
-                : ['-c:a', 'pcm_s16le']
+        const absOut = absIn.replace(/\.[^.]+$/, `.${spec.ext}`)
+        const name = absIn.split('/').pop() ?? absIn
         if (demo) {
-          entries.push({
-            time: new Date().toISOString().slice(11, 19),
-            level: 'info',
-            message: `演练：将转换 ${rel.split('/').pop()} → ${targetFormat}`,
-          })
+          log('info', `演练：将转换 ${name} → ${targetFormat}`)
         } else {
           const run = await songloft.command.exec(
             'ffmpeg',
-            ['-hide_banner', '-nostats', '-y', '-i', absIn, ...codec, '-map_metadata', '0', absOut],
+            [
+              '-hide_banner',
+              '-nostats',
+              '-y',
+              '-i',
+              absIn,
+              ...spec.codec,
+              ...(preserveTags ? ['-map_metadata', '0'] : []),
+              absOut,
+            ],
             { timeout: 300_000 },
           )
           if (run.exitCode === 0) {
             converted++
-            if (deleteSource) await songloft.command.exec('rm', ['-f', absIn], { timeout: 10_000 })
+            if (deleteSource) {
+              await songloft.command.exec('rm', ['-f', absIn], { timeout: 10_000 })
+            }
           } else {
-            entries.push({
-              time: new Date().toISOString().slice(11, 19),
-              level: 'error',
-              message: `转换失败：${rel.split('/').pop()}（${run.stderr.trim().split('\n').slice(-1)[0]?.slice(0, 160)}）`,
-            })
+            failed++
+            const hint = run.stderr.trim().split('\n').slice(-1)[0]?.slice(0, 160)
+            log('error', `转换失败：${name}${hint ? `（${hint}）` : ''}`)
           }
         }
         progress(i + 1)
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
       }
-      entries.push({
-        time: new Date().toISOString().slice(11, 19),
-        level: 'success',
-        message: demo
+      log(
+        failed > 0 ? 'warn' : 'success',
+        demo
           ? `演练完成：${total} 首中 ${total - skipped} 首可转换`
-          : `转换完成：${converted} 已转，${skipped} 已是目标格式跳过`,
-      })
+          : `转换完成：${converted} 已转，${skipped} 已是目标格式跳过${failed > 0 ? `，${failed} 失败` : ''}`,
+      )
       break
     }
 
-    /* 替换文本：文件名/标签查找替换（正则可选） */
+    /* 替换文本：多规则、正则可选，范围为文件名与标签字段 */
     case 'replace': {
-      const find = typeof params.find === 'string' ? params.find : ''
-      const replaceWith = typeof params.replace === 'string' ? params.replace : ''
-      const useRegex = params.useRegex === true
-      const scope =
-        params.scope === 'tags' ? 'tags' : params.scope === 'filename' ? 'filename' : 'all'
-      if (!find) {
-        entries.push({
-          time: new Date().toISOString().slice(11, 19),
-          level: 'error',
-          message: '替换文本为空，未执行',
+      type ReplaceRule = { from: string; to: string }
+      const rules: ReplaceRule[] = Array.isArray(params.rules)
+        ? (params.rules as unknown[]).filter(
+            (r): r is ReplaceRule =>
+              !!r &&
+              typeof r === 'object' &&
+              typeof (r as ReplaceRule).from === 'string' &&
+              typeof (r as ReplaceRule).to === 'string' &&
+              (r as ReplaceRule).from.length > 0,
+          )
+        : []
+      // 兼容旧的单组 find/replace 参数
+      if (rules.length === 0 && typeof params.find === 'string' && params.find) {
+        rules.push({
+          from: params.find,
+          to: typeof params.replace === 'string' ? params.replace : '',
         })
+      }
+      if (rules.length === 0) {
+        log('error', '替换规则为空，未执行')
         break
       }
+
+      const useRegex = params.mode === '正则替换' || params.useRegex === true
+      const caseSensitive = params.caseSensitive !== false
+      const rawScopes = Array.isArray(params.scope)
+        ? params.scope.filter((s): s is string => typeof s === 'string')
+        : []
+      // 未提供范围时默认「文件名 + 标题」（与表单 schema 默认值一致）
+      const scopes = new Set(rawScopes.length > 0 ? rawScopes : ['文件名', '标题'])
+      const doFilename =
+        scopes.has('文件名') || params.scope === 'filename' || params.scope === 'all'
+      const fieldMap: { key: 'title' | 'artist' | 'album'; label: string; enabled: boolean }[] = [
+        { key: 'title', label: '标题', enabled: scopes.has('标题') || params.scope === 'tags' },
+        {
+          key: 'artist',
+          label: '艺术家',
+          enabled: scopes.has('艺术家') || params.scope === 'tags',
+        },
+        { key: 'album', label: '专辑', enabled: scopes.has('专辑') || params.scope === 'tags' },
+      ]
+
+      const compiled = rules.map((rule) => {
+        if (!useRegex) {
+          return {
+            from: rule.from,
+            to: rule.to,
+            re: null as RegExp | null,
+          }
+        }
+        try {
+          return { from: rule.from, to: rule.to, re: new RegExp(rule.from, 'g') }
+        } catch {
+          return { from: rule.from, to: rule.to, re: null as RegExp | null }
+        }
+      })
+      if (useRegex && compiled.some((r) => r.re === null)) {
+        log('error', '替换规则中存在无效正则，未执行')
+        break
+      }
+
+      const applyRules = (input: string): string => {
+        let out = input
+        for (const rule of compiled) {
+          if (useRegex && rule.re) {
+            out = out.replace(rule.re, rule.to)
+          } else if (caseSensitive) {
+            out = out.split(rule.from).join(rule.to)
+          } else {
+            // 忽略大小写：用转义后的全局正则，替换文本按字面处理（避免 $1 语义）
+            const escaped = rule.from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+            out = out.replace(new RegExp(escaped, 'gi'), () => rule.to)
+          }
+        }
+        return out
+      }
+
       progress(0)
       let renamed = 0
       let tagUpdated = 0
-      const regex = useRegex ? new RegExp(find, 'g') : null
-      const applyReplace = (s: string): string =>
-        regex ? s.replace(regex, replaceWith) : s.split(find).join(replaceWith)
-
       const hostSongs = await songloft.songs.list({ limit: 10000 })
-      const byPath = new Map(
-        hostSongs.filter((s) => s.type === 'local').map((s) => [s.file_path, s]),
-      )
+      // 绝对路径为键，同时保留 music:// 形式的键以兼容相对路径选择
+      const byPath = new Map<string, Song>()
+      for (const song of hostSongs.filter((s) => s.type === 'local' && s.file_path)) {
+        byPath.set(normalizePath(song.file_path), song)
+        const rel = toLibraryRelative(song.file_path, rootAbs)
+        if (rel) byPath.set(`music://${rel}`, song)
+      }
+
       for (let i = 0; i < list.length; i++) {
-        const rel = list[i]
-        const song = byPath.get(rel)
-        if (!song) {
-          progress(i + 1)
-          continue
-        }
-        // 文件名替换
-        if (scope !== 'tags') {
-          const filename = rel.split('/').pop() ?? ''
+        const selected = list[i]
+        const absIn = toAbsolutePath(selected, rootAbs)
+        const song = byPath.get(absIn) ?? byPath.get(selected)
+        const filename = absIn.split('/').pop() ?? ''
+
+        // 文件名替换：优先走宿主 organize（会同步数据库路径），需能得到相对根的目标路径
+        if (doFilename) {
           const stem = filename.replace(/\.[^.]+$/, '')
-          const newStem = applyReplace(stem)
-          if (newStem !== stem) {
-            const ext = filename.slice(stem.length)
-            const dir = rel.slice(0, rel.length - filename.length)
-            const newRel = `${dir}${newStem}${ext}`
+          const ext = filename.slice(stem.length)
+          const newStem = applyRules(stem)
+          if (newStem !== stem && !/[/\\]/.test(newStem)) {
+            const absOut = joinPath(dirOf(absIn), `${newStem}${ext}`)
+            const relTarget = toLibraryRelative(absOut, rootAbs)
             if (demo) {
-              entries.push({
-                time: new Date().toISOString().slice(11, 19),
-                level: 'info',
-                message: `演练：重命名 ${filename} → ${newStem}${ext}`,
-              })
+              log('info', `演练：重命名 ${filename} → ${newStem}${ext}`)
               renamed++
-            } else {
-              const mv = await songloft.command.exec(
-                'mv',
-                [await toAbs(rel), await toAbs(newRel)],
-                { timeout: 10_000 },
-              )
+            } else if (song && isSafeLibraryRelative(relTarget)) {
+              try {
+                const results = await songloft.songs.organize([
+                  { id: song.id, target_path: relTarget },
+                ])
+                if (results[0]?.status === 'ok') renamed++
+                else {
+                  log(
+                    'warn',
+                    `重命名失败：${filename}（${results[0]?.error ?? results[0]?.status ?? '未知原因'}）`,
+                  )
+                }
+              } catch (err) {
+                log(
+                  'error',
+                  `重命名失败：${filename}（${err instanceof Error ? err.message : String(err)}）`,
+                )
+              }
+            } else if (!song) {
+              // 未入库文件：宿主 organize 无对应 id，只能直接 mv（数据库路径待下次扫描同步）
+              const mv = await songloft.command.exec('mv', ['-n', absIn, absOut], {
+                timeout: 10_000,
+              })
               if (mv.exitCode === 0) {
                 renamed++
-                // SDK 的 songs.update 不支持改 file_path；宿主下次目录同步/重新扫描时会跟上新路径
-                entries.push({
-                  time: new Date().toISOString().slice(11, 19),
-                  level: 'info',
-                  message: `已重命名（宿主路径需下次扫描同步）：${filename} → ${newStem}${ext}`,
-                })
+                log('info', `已重命名（未入库文件）：${filename} → ${newStem}${ext}`)
               }
+            } else {
+              log('warn', `无法计算目标相对路径，跳过重命名：${filename}`)
             }
           }
         }
+
         // 标签替换
-        if (scope !== 'filename') {
+        if (song) {
           const patch: Record<string, string> = {}
-          const t = applyReplace(song.title)
-          const a = applyReplace(song.artist)
-          const al = applyReplace(song.album)
-          if (t !== song.title) patch.title = t
-          if (a !== song.artist) patch.artist = a
-          if (al !== song.album) patch.album = al
+          for (const field of fieldMap) {
+            if (!field.enabled) continue
+            const before = song[field.key] ?? ''
+            const after = applyRules(before)
+            if (after !== before) patch[field.key] = after
+          }
           if (Object.keys(patch).length > 0) {
             if (demo) {
-              entries.push({
-                time: new Date().toISOString().slice(11, 19),
-                level: 'info',
-                message: `演练：更新标签 ${JSON.stringify(patch)}`,
-              })
+              log('info', `演练：更新标签 ${filename} ${JSON.stringify(patch)}`)
               tagUpdated++
             } else {
               try {
                 await songloft.songs.update(song.id, patch)
                 tagUpdated++
               } catch (err) {
-                entries.push({
-                  time: new Date().toISOString().slice(11, 19),
-                  level: 'error',
-                  message: `标签更新失败：${err instanceof Error ? err.message : String(err)}`,
-                })
+                log('error', `标签更新失败：${err instanceof Error ? err.message : String(err)}`)
               }
             }
           }
         }
         progress(i + 1)
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
       }
-      entries.push({
-        time: new Date().toISOString().slice(11, 19),
-        level: 'success',
-        message: `替换完成：${renamed} 处文件名，${tagUpdated} 处标签`,
-      })
+      log(
+        'success',
+        `替换完成：${renamed} 处文件名，${tagUpdated} 处标签${demo ? '（演练，未写入）' : ''}`,
+      )
       break
     }
 
