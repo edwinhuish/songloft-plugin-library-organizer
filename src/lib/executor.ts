@@ -66,6 +66,25 @@ function humanDuration(ms: number): string {
   return `${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, '0')} 秒`
 }
 
+/** 限制单批次日志量；错误/警告始终保留，并插入省略说明 */
+function capRunLogEntries(entries: RunLogEntry[], max: number): RunLogEntry[] {
+  if (entries.length <= max) return entries
+  const head = entries.slice(0, 100)
+  const tail = entries.slice(-200)
+  const allIssues = entries.filter(
+    (e, i) => (e.level === 'warn' || e.level === 'error') && i >= 100 && i < entries.length - 200,
+  )
+  // 警告/错误本身也可能成千上万（如逐曲失败）；保留最后 500 条，避免再次超限
+  const issues = allIssues.slice(-500)
+  const omitted = entries.length - head.length - tail.length - issues.length
+  const marker: RunLogEntry = {
+    time: new Date().toISOString().slice(11, 19),
+    level: 'warn',
+    message: `日志过多，省略 ${Math.max(omitted, 0)} 条信息（保留首尾及最后 500 条警告/错误）`,
+  }
+  return [...head, marker, ...issues, ...tail].slice(-max)
+}
+
 /** 执行单个任务：逐子任务推进 → 收集日志 → 写批次 → 更新 lastRunAt */
 async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolean): Promise<void> {
   const runId = genId('run')
@@ -158,8 +177,11 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
 
   // 写批次日志 + 摘要 + 更新 lastRunAt
   const duration = humanDuration(finishedAt.getTime() - startedAt.getTime())
+  // 单次运行条目过多会触发日志轮转并裁掉本批次 header，导致整批不可读。
+  // 保留首 100 行、全部 warn/error，再补尾 200 行（总量封顶 1200）。
+  const cappedEntries = capRunLogEntries(entries, 1200)
   try {
-    await appendTaskRunLog(task.id, entries, {
+    await appendTaskRunLog(task.id, cappedEntries, {
       id: runId,
       taskId: task.id,
       startedAt: startedAt.toISOString(),
