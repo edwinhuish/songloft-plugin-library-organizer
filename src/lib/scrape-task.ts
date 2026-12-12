@@ -5,8 +5,11 @@
    ============================================================ */
 
 import { findSourceDef } from './scrape-sources'
-import type { ScrapeSearchHit } from './scrape-sources'
+import type { ScrapeSearchHit, SourceCredentials } from './scrape-sources'
 import type { RunLogEntry, SubtaskType } from './types'
+
+/** 源 id → 凭据（与 types.ts SourceCredentialsMap 同形，这里本地别名避免循环导入） */
+type CredentialsMap = Record<string, SourceCredentials>
 
 export type ScrapeSettings = {
   matchMode: '宽松模式' | '标准模式' | '严格模式'
@@ -88,18 +91,39 @@ function isMatch(
   return title + artist + album
 }
 
+/** 凭据字段的中文说明（缺凭据日志用） */
+const CRED_FIELD_LABEL: Record<string, string> = {
+  cookie: 'Cookie',
+  token: 'Token',
+  clientId: 'Client ID',
+  clientSecret: 'Client Secret',
+}
+
+/** 缺凭据的源及其缺失字段名列表 */
+function missingCredentialFields(
+  def: NonNullable<ReturnType<typeof findSourceDef>>,
+  credentials: CredentialsMap,
+): string[] {
+  const cred = credentials[def.id] ?? {}
+  return (def.requires ?? []).filter((field) => {
+    const value = cred[field as keyof typeof cred]
+    return typeof value !== 'string' || value.trim() === ''
+  })
+}
+
 /** 一首歌的检索与写入；返回写入的日志条目 */
 async function scrapeOne(
   song: PendingSong,
   settings: ScrapeSettings,
   timeoutMs: number,
   demo: boolean,
+  credentials: CredentialsMap,
 ): Promise<{ ok: boolean; message: string; applied: string[] }> {
   const keyword = `${song.artist} ${song.title}`.trim()
   for (const sourceName of settings.sources) {
     const def = findSourceDef(sourceName)
-    if (!def?.search) continue // 需签名/OAuth 的源不支持（运行日志统一说明）
-    const hits = await def.search(keyword, timeoutMs).catch(() => [])
+    if (!def?.search) continue // 宿主无可用接口的源（运行日志统一说明）
+    const hits = await def.search(keyword, timeoutMs, credentials[def.id]).catch(() => [])
     let best: { hit: ScrapeSearchHit; score: number } | null = null
     for (const hit of hits) {
       const score = isMatch(hit, song, settings.matchMode)
@@ -154,6 +178,7 @@ export async function runScrapeSubtask(
   timeoutMs: number,
   demo: boolean,
   enabledSourceNames: string[],
+  credentials: CredentialsMap = {},
 ): Promise<ScrapeOutcome> {
   const entries: RunLogEntry[] = []
   const settings = parseSettings(rawSettings, enabledSourceNames)
@@ -162,7 +187,27 @@ export async function runScrapeSubtask(
     .filter((d) => d && !d.search)
     .map((d) => d!.name)
   if (unsupported.length > 0) {
-    entries.push(entry('warn', `以下源需要签名或登录，暂不支持，已跳过：${unsupported.join('、')}`))
+    entries.push(entry('warn', `以下源暂无可用检索接口，已跳过：${unsupported.join('、')}`))
+  }
+  // 缺凭据的源：跳过并提示去设置页配置（咪咕无 Token 必 403、Spotify 无凭据无法认证）
+  const missingCreds: string[] = []
+  for (const name of settings.sources) {
+    const def = findSourceDef(name)
+    if (!def?.requires?.length) continue
+    const missing = missingCredentialFields(def, credentials)
+    if (missing.length === def.requires.length) {
+      missingCreds.push(
+        `${def.name}（缺 ${missing.map((f) => CRED_FIELD_LABEL[f] ?? f).join('、')}）`,
+      )
+    }
+  }
+  if (missingCreds.length > 0) {
+    entries.push(
+      entry(
+        'warn',
+        `以下源未配置凭据，已跳过（在设置页 → 网络检索源里配置）：${missingCreds.join('、')}`,
+      ),
+    )
   }
   // sameDirAsAlbum：按文件夹整批匹配需要宿主按目录分组查询接口，本版逐首匹配
   if (settings.sameDirAsAlbum) {
@@ -200,7 +245,7 @@ export async function runScrapeSubtask(
   let missed = 0
   let writeFailed = 0
   for (const song of pendingList) {
-    const outcome = await scrapeOne(song, settings, timeoutMs, demo)
+    const outcome = await scrapeOne(song, settings, timeoutMs, demo, credentials)
     if (outcome.ok) matched++
     else if (outcome.message.includes('写入失败')) writeFailed++
     else missed++

@@ -19,10 +19,12 @@ import {
   genId,
   getGeneralSettings,
   getRunHistory,
+  getSourceCredentials,
   getSources,
   getTasks,
   setGeneralSettings,
   setRunHistory,
+  setSourceCredentials,
   setSources,
   setTasks,
 } from '../lib/storage'
@@ -32,6 +34,8 @@ import type {
   ScheduleSpec,
   ScheduleTask,
   ScrapeSource,
+  SourceCredentials,
+  SourceCredentialsMap,
 } from '../lib/types'
 
 /** 路由依赖（main.ts 注入探测函数与 provider 同步，避免循环依赖） */
@@ -153,7 +157,11 @@ function route(
 }
 
 route('GET', '/api/bootstrap', async () => {
-  const [settings, sources] = await Promise.all([getGeneralSettings(), getSources()])
+  const [settings, sources, credentials] = await Promise.all([
+    getGeneralSettings(),
+    getSources(),
+    getSourceCredentials(),
+  ])
   const hostSongs = await fetchHostSongs()
   const { tree, tracks } = await scanLibrary(hostSongs)
   const stats = buildLibraryStats(
@@ -172,6 +180,7 @@ route('GET', '/api/bootstrap', async () => {
     stats,
     settings,
     sources,
+    credentials,
   })
 })
 
@@ -245,6 +254,50 @@ route('PUT', '/api/sources', async (req) => {
         .join('、') || '全部停用',
   })
   return jsonResponse({ sources: body.sources })
+})
+
+/* ---------- 检索源凭据（QQ Cookie/咪咕 Token/Spotify OAuth） ---------- */
+
+/** 白名单：只允许已知源的已知凭据字段，杜绝任意键写入 */
+const CREDENTIAL_FIELDS: Record<string, readonly string[]> = {
+  qq: ['cookie'],
+  migu: ['token'],
+  spotify: ['clientId', 'clientSecret'],
+}
+
+function sanitizeCredentials(body: Record<string, unknown>): SourceCredentialsMap {
+  const out: SourceCredentialsMap = {}
+  if (typeof body !== 'object' || body === null) return out
+  for (const [sourceId, fields] of Object.entries(CREDENTIAL_FIELDS)) {
+    const raw = body[sourceId]
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const cred: SourceCredentials = {}
+    let hasAny = false
+    for (const field of fields) {
+      const value = (raw as Record<string, unknown>)[field]
+      if (typeof value === 'string' && value.trim() !== '') {
+        cred[field as keyof SourceCredentials] = value.trim()
+        hasAny = true
+      }
+    }
+    if (hasAny) out[sourceId] = cred
+  }
+  return out
+}
+
+route('GET', '/api/credentials', async () => {
+  return jsonResponse({ credentials: await getSourceCredentials() })
+})
+
+route('PUT', '/api/credentials', async (req) => {
+  const body = parseBody(req) as { credentials?: Record<string, unknown> }
+  if (!body.credentials || typeof body.credentials !== 'object') {
+    return jsonResponse({ error: 'credentials 对象缺失' }, 400)
+  }
+  const next = sanitizeCredentials(body.credentials)
+  await setSourceCredentials(next)
+  await logActivity({ level: 'info', source: '系统', message: '检索源凭据已更新' })
+  return jsonResponse({ credentials: next })
 })
 
 /* ---------- 任务 CRUD（P1） ---------- */

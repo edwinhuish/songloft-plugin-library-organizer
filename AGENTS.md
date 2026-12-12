@@ -498,7 +498,7 @@ src/
 
 | 子任务 | 实现 | 关键决策 |
 | --- | --- | --- |
-| `scrape` | `scrape-task.ts` + `scrape-sources.ts` | 4 免签名源（网易老接口/酷狗 mobilecdn/iTunes/MusicBrainz）；QQ、酷我、咪咕、Spotify **无实现**（需签名/OAuth），运行日志标注「暂不支持」 |
+| `scrape` | `scrape-task.ts` + `scrape-sources.ts` | 5 源可用：网易老接口/酷狗 mobilecdn/iTunes/MusicBrainz + **酷我老接口**（免签名）；QQ（Cookie）/咪咕（Token）/Spotify（OAuth）已实装但**需设置页配凭据**，缺凭据跳过并日志提示；酷我响应是单引号伪 JSON（`parseKuwoPseudoJson` 剥壳后替换） |
 | `garbled` | `garbled.ts` 双重编码还原 | 只支持 UTF-8→Latin-1 误读还原（可逆）；GBK/Big5 需码表且宿主读盘后字节已不可逆，**不做**（日志说明）；手写 UTF-8 解码器因为 QuickJS 无 TextEncoder |
 | `zh-convert` | `zh-convert.ts`（opencc-js） | cn↔tw 双向；文件名经 `songs.organize` 重命名 + 标签经 `songs.update`；字典内嵌 bundle 约 2.2MB 是**可接受的**（纯 JS 无 Node builtin） |
 
@@ -510,6 +510,7 @@ src/
 5. **演练模式零写入**——`ctx.demo` 时只记录「将做什么」，`songs.update`/`songs.organize` 都不调用。
 6. **每个文件之间 `await new Promise(r => setTimeout(r, 0))` 让出锁**——批处理不能同步循环（§4.20 总则）。
 7. **provider 注册时机**——`syncProviders()` 在 onInit 与设置 PUT 后调用；宿主回调端点路径固定 `/lyric-search`、`/cover-search`，响应形状 `{lyric}` / `{cover_url}`，无结果返回 `{}`（不是 404）。
+8. **检索源凭据（P3）**——存独立 storage 键 `settings/credentials`（key=源 id，`getSourceCredentials/setSourceCredentials`），不并入 general settings；路由 `GET/PUT /api/credentials` 白名单校验（`CREDENTIAL_FIELDS`：qq.cookie / migu.token / spotify.clientId+clientSecret），其余键一律丢弃；`ScrapeSourceDef.requires` 描述所需凭据字段，`runScrapeSubtask` 启动时按 `requires` 全缺即跳过并 warn「在设置页 → 网络检索源里配置」；部分缺失仍会尝试。QQ Cookie 格式 `qm_keyst=...; uin=...`（浏览器 DevTools 复制整段）；咪咕 Token 从网页版请求头复制；Spotify 走 Client Credentials（POST /api/token，Basic 头**手写 UTF-8→base64**，QuickJS 无 btoa/Buffer），token 内存缓存按 expires_in 过期。设置页凭据输入按 `SOURCE_CRED_FIELDS` 渲染（password 型），前端 800ms 防抖整体 PUT。
 
 ### 4.21 前端 API 层（`frontend/src/lib/api.ts`，三模式）
 

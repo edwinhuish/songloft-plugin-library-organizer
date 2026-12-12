@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType } from 'react'
 import {
   Clapperboard,
@@ -14,6 +14,7 @@ import {
 import { toast } from 'sonner'
 import { SettingsFields } from '@/components/settings-fields'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
@@ -27,13 +28,51 @@ import {
   tracks,
 } from '@/data/mock-data'
 import type { ScrapeSource, SettingValue, SubtaskSettings } from '@/data/mock-data'
-import { apiMode, fetchBootstrap, saveSettingsApi, saveSourcesApi } from '@/lib/api'
-import type { BootstrapResponse } from '@/lib/api'
+import {
+  apiMode,
+  fetchBootstrap,
+  saveCredentialsApi,
+  saveSettingsApi,
+  saveSourcesApi,
+} from '@/lib/api'
+import type { BootstrapResponse, SourceCredentials } from '@/lib/api'
 import { countTracks, flattenFolders } from '@/lib/library'
 import { cn } from '@/lib/utils'
 
 const VOICEPRINT_FIELDS = SUBTASK_SETTINGS.voiceprint
 const STORAGE_KEY = 'media-library-settings'
+
+/** 需要凭据的检索源及其输入框（key 与后端 CREDENTIAL_FIELDS 白名单一致） */
+const SOURCE_CRED_FIELDS: Record<
+  string,
+  { key: keyof SourceCredentials; label: string; placeholder: string; type: 'text' | 'password' }[]
+> = {
+  qq: [
+    {
+      key: 'cookie',
+      label: 'Cookie（含 qm_keyst）',
+      placeholder: 'qm_keyst=...; uin=...',
+      type: 'password',
+    },
+  ],
+  migu: [
+    {
+      key: 'token',
+      label: 'Token',
+      placeholder: '网页版请求头里的 token 值',
+      type: 'password',
+    },
+  ],
+  spotify: [
+    { key: 'clientId', label: 'Client ID', placeholder: 'Spotify 应用 Client ID', type: 'text' },
+    {
+      key: 'clientSecret',
+      label: 'Client Secret',
+      placeholder: 'Spotify 应用 Client Secret',
+      type: 'password',
+    },
+  ],
+}
 
 type GeneralSettings = BootstrapResponse['settings']
 
@@ -59,6 +98,7 @@ const GENERAL_FALLBACK: GeneralSettings = {
 
 export function SettingsPage() {
   const [sources, setSources] = useState<ScrapeSource[]>(SCRAPE_SOURCES)
+  const [credentials, setCredentials] = useState<Record<string, SourceCredentials>>({})
   const [voiceprint, setVoiceprint] = useState<SubtaskSettings['voiceprint']>({})
   const [general, setGeneral] = useState<GeneralSettings>(loadGeneral)
   /** 宿主模式下 bootstrap 返回的真实数据（版本号/曲库统计）；mock 模式为 null 走本地汇总 */
@@ -76,6 +116,7 @@ export function SettingsPage() {
         setRemote(data)
         setSources(data.sources)
         setGeneral(data.settings)
+        setCredentials(data.credentials ?? {})
       })
       .catch(() => {
         if (!cancelled) toast.error('无法连接插件后端，显示本地演示数据')
@@ -108,6 +149,22 @@ export function SettingsPage() {
       const next: GeneralSettings = { ...prev, [key]: value }
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
       void saveSettingsApi(next)
+      return next
+    })
+  }
+
+  /** 凭据输入变更：防抖 800ms 后整体保存（QQ Cookie/咪咕 Token/Spotify OAuth） */
+  const credTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const updateCredential = (sourceId: string, field: keyof SourceCredentials, value: string) => {
+    setCredentials((prev) => {
+      const next = {
+        ...prev,
+        [sourceId]: { ...prev[sourceId], [field]: value },
+      }
+      if (credTimerRef.current) clearTimeout(credTimerRef.current)
+      credTimerRef.current = setTimeout(() => {
+        void saveCredentialsApi(next)
+      }, 800)
       return next
     })
   }
@@ -179,27 +236,58 @@ export function SettingsPage() {
             hint={`已启用 ${enabledCount} / ${sources.length} 个；顺序即「联网检索」的查询顺序`}
           />
           <div className="overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1">
-            {sources.map((source, index) => (
-              <div
-                key={source.id}
-                className={cn(
-                  'flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-state-hover',
-                  index !== sources.length - 1 && 'border-b border-outline-variant/35',
-                )}
-              >
-                <div className="min-w-0">
-                  <p className="text-[13.5px] font-medium">{source.name}</p>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    {SOURCE_HINTS[source.id] ?? '公开的音乐元数据数据库'}
-                  </p>
+            {sources.map((source, index) => {
+              const credFields = SOURCE_CRED_FIELDS[source.id]
+              return (
+                <div
+                  key={source.id}
+                  className={cn(
+                    'px-4 py-3 transition-colors hover:bg-state-hover',
+                    index !== sources.length - 1 && 'border-b border-outline-variant/35',
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[13.5px] font-medium">{source.name}</p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        {SOURCE_HINTS[source.id] ?? '公开的音乐元数据数据库'}
+                      </p>
+                    </div>
+                    <Switch
+                      checked={source.enabled}
+                      onCheckedChange={(checked) => toggleSource(source.id, checked)}
+                      aria-label={`${source.enabled ? '停用' : '启用'} ${source.name}`}
+                    />
+                  </div>
+                  {/* 需要凭据的源：行下展开输入（未配置时检索会跳过并在日志提示） */}
+                  {credFields && (
+                    <div className="mt-2.5 grid gap-2 border-t border-outline-variant/30 pt-2.5 sm:grid-cols-2">
+                      {credFields.map((field) => (
+                        <label key={field.key} className="flex flex-col gap-1">
+                          <span className="text-[11px] text-muted-foreground">
+                            {field.label}
+                            {field.type === 'password' && '（建议从浏览器开发者工具复制）'}
+                          </span>
+                          <Input
+                            type={field.type}
+                            value={
+                              (credentials[source.id]?.[field.key] as string | undefined) ?? ''
+                            }
+                            onChange={(event) =>
+                              updateCredential(source.id, field.key, event.target.value)
+                            }
+                            placeholder={field.placeholder}
+                            aria-label={`${source.name} ${field.label}`}
+                            autoComplete="off"
+                            className="h-8 rounded-lg bg-surface-lowest font-mono text-[12px]"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <Switch
-                  checked={source.enabled}
-                  onCheckedChange={(checked) => toggleSource(source.id, checked)}
-                  aria-label={`${source.enabled ? '停用' : '启用'} ${source.name}`}
-                />
-              </div>
-            ))}
+              )
+            })}
           </div>
         </section>
 
@@ -320,13 +408,13 @@ export function SettingsPage() {
 }
 
 const SOURCE_HINTS: Record<string, string> = {
-  qq: '曲名、歌手、专辑与封面，中文曲目覆盖广',
+  qq: '曲名、歌手、专辑与封面，中文曲目覆盖广；建议配置 Cookie 以稳定检索',
   netease: '元数据与歌词齐全，支持按专辑整体匹配',
   kugou: 'KRC 歌词与封面资源丰富',
-  kuwo: '华语老歌与影视原声补充源',
-  migu: '中国移动曲库，港澳台曲目较全',
+  kuwo: '华语老歌与影视原声补充源，免配置直接可用',
+  migu: '中国移动曲库，港澳台曲目较全；需配置 Token',
   itunes: 'Apple 音乐库，欧美与日韩曲目标签规范',
-  spotify: '国际曲库，艺人与专辑结构最规范',
+  spotify: '国际曲库，艺人与专辑结构最规范；需配置 OAuth 应用凭据',
   musicbrainz: '开源音乐百科，适合古典与小众发行版',
 }
 

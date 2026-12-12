@@ -81,7 +81,6 @@ export type GeneralSettings = {
   logRetention: number
   scrapeTimeout: number
 }
-
 export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   writeBackToLibrary: true,
   registerLyricsProvider: true,
@@ -96,6 +95,15 @@ export type ScrapeSource = {
   name: string
   enabled: boolean
 }
+
+/** 检索源凭据（key 为源 id；与前端设置页凭据输入对齐） */
+export type SourceCredentials = {
+  cookie?: string
+  token?: string
+  clientId?: string
+  clientSecret?: string
+}
+export type SourceCredentialsMap = Record<string, SourceCredentials>
 
 /** 子任务类型（与前端 SUBTASK_CATALOG 对齐） */
 export type SubtaskType =

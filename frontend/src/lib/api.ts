@@ -101,6 +101,15 @@ export type BootstrapResponse = {
     scrapeTimeout: number
   }
   sources: { id: string; name: string; enabled: boolean }[]
+  /** 检索源凭据（key=源 id；仅配置过的源有键） */
+  credentials: Record<string, SourceCredentials>
+}
+
+export type SourceCredentials = {
+  cookie?: string
+  token?: string
+  clientId?: string
+  clientSecret?: string
 }
 
 export type LogsResponse = {
@@ -160,6 +169,13 @@ export async function saveSettingsApi(settings: BootstrapResponse['settings']): 
 export async function saveSourcesApi(sources: BootstrapResponse['sources']): Promise<void> {
   if (apiMode === 'mock') return
   await request<unknown>('PUT', '/api/sources', { sources })
+}
+
+export async function saveCredentialsApi(
+  credentials: Record<string, SourceCredentials>,
+): Promise<void> {
+  if (apiMode === 'mock') return
+  await request<unknown>('PUT', '/api/credentials', { credentials })
 }
 
 /* ============================================================

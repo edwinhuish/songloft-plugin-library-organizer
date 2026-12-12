@@ -5,7 +5,7 @@
 
 import { repairGarbledText } from './garbled'
 import { runScrapeSubtask } from './scrape-task'
-import { getGeneralSettings, getSources } from './storage'
+import { getGeneralSettings, getSourceCredentials, getSources } from './storage'
 import type { CurrentRun, RunLogEntry, ScheduleTask, SubtaskType } from './types'
 import { convertZhText } from './zh-convert'
 
@@ -412,7 +412,7 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
 const scrapeAdapter: SubtaskAdapter = async (ctx) => {
   const general = await getGeneralSettings()
   const timeoutMs = Math.round(general.scrapeTimeout * 1000)
-  const sources = await getSources()
+  const [sources, credentials] = await Promise.all([getSources(), getSourceCredentials()])
   const enabledSourceNames = sources.filter((s) => s.enabled).map((s) => s.name)
 
   const hostSongs = await songloft.songs.list({ limit: 10000 })
@@ -436,6 +436,7 @@ const scrapeAdapter: SubtaskAdapter = async (ctx) => {
     timeoutMs,
     ctx.demo,
     enabledSourceNames,
+    credentials,
   )
   ctx.reportProgress({ processed: pending.length })
   return { entries: outcome.entries, failed: outcome.failed }

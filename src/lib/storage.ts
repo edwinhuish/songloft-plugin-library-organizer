@@ -3,12 +3,13 @@
    ============================================================ */
 
 import { DEFAULT_GENERAL_SETTINGS } from './types'
-import type { GeneralSettings, ScheduleTask, ScrapeSource } from './types'
+import type { GeneralSettings, ScheduleTask, ScrapeSource, SourceCredentialsMap } from './types'
 
 /** storage 键名常量（集中管理，避免散落字符串） */
 export const STORAGE_KEYS = {
   general: 'settings/general',
   sources: 'settings/sources',
+  credentials: 'settings/credentials',
   tasks: 'tasks/definitions',
   runHistory: 'tasks/run-history',
 } as const
@@ -78,6 +79,17 @@ export async function getSources(): Promise<ScrapeSource[]> {
 
 export async function setSources(value: ScrapeSource[]): Promise<void> {
   await writeJson(STORAGE_KEYS.sources, value)
+}
+
+/** 读检索源凭据（key=源 id；空 map 表示全部未配置） */
+export async function getSourceCredentials(): Promise<SourceCredentialsMap> {
+  const stored = await readJson<SourceCredentialsMap | null>(STORAGE_KEYS.credentials, null)
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {}
+  return stored
+}
+
+export async function setSourceCredentials(value: SourceCredentialsMap): Promise<void> {
+  await writeJson(STORAGE_KEYS.credentials, value)
 }
 
 export async function getTasks(): Promise<ScheduleTask[]> {
