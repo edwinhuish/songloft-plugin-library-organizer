@@ -36,8 +36,17 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { subtaskLabel } from '@/data/mock-data'
-import type { ScheduleTask } from '@/data/mock-data'
-import { createTask, deleteTask, fetchTasks, patchTask, runTaskApi, updateTask } from '@/lib/api'
+import type { ScheduleTask, SubtaskType } from '@/data/mock-data'
+import {
+  createTask,
+  deleteTask,
+  fetchCurrentRun,
+  fetchTasks,
+  patchTask,
+  runTaskApi,
+  updateTask,
+} from '@/lib/api'
+import type { CurrentRun } from '@/lib/api'
 import { computeNextRuns, describeSchedule, formatRunTime, scheduleToCron } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
 import { cn } from '@/lib/utils'
@@ -56,13 +65,18 @@ export function ScheduledTasksPage() {
   const [logTask, setLogTask] = useState<ScheduleTask | null>(null)
   /** 从后端拉取的任务清单；null 表示尚未返回 */
   const [remoteTasks, setRemoteTasks] = useState<ScheduleTask[] | null>(null)
+  /** 执行器当前运行状态；null 表示当前没有任务在跑 */
+  const [currentRun, setCurrentRun] = useState<CurrentRun | null>(null)
 
   // 挂载时拉取任务清单（await 之后的 setState，不在 effect 同步体内）
   useEffect(() => {
     let cancelled = false
     fetchTasks()
       .then((data) => {
-        if (!cancelled) setRemoteTasks(data.tasks)
+        if (!cancelled) {
+          setRemoteTasks(data.tasks)
+          setCurrentRun(data.current)
+        }
       })
       .catch(() => {
         if (!cancelled) toast.error('无法连接插件后端，任务清单暂不可用')
@@ -71,6 +85,27 @@ export function ScheduledTasksPage() {
       cancelled = true
     }
   }, [])
+
+  // 有任务在跑时每 2 秒轮询进度；跑完自动停下，避免空转
+  // 依赖用布尔值而非 currentRun 本身：进度每次都在变，用对象会让定时器反复重建
+  const running = currentRun !== null
+  useEffect(() => {
+    if (!running) return
+    let cancelled = false
+    const timer = window.setInterval(() => {
+      fetchCurrentRun()
+        .then((next) => {
+          if (!cancelled) setCurrentRun(next)
+        })
+        .catch(() => {
+          // 轮询失败静默处理：不打断用户，下次 tick 继续尝试
+        })
+    }, 2000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [running])
 
   /** 展示清单：以后端为准，未返回时按空清单渲染加载态 */
   const displayTasks = useMemo(() => remoteTasks ?? NO_TASKS, [remoteTasks])
@@ -157,7 +192,9 @@ export function ScheduledTasksPage() {
 
   const runTask = (task: ScheduleTask) => {
     runTaskApi(task.id)
-      .then(() => {
+      .then((current) => {
+        // 立刻填上运行态，让进度条马上出现（不必等下一次轮询）
+        if (current) setCurrentRun(current)
         toast.success(`已手动触发「${task.name}」`, {
           description: '可在「运行日志」查看执行过程',
         })
@@ -195,6 +232,14 @@ export function ScheduledTasksPage() {
             label={nextRun ? `下一次触发 · ${formatRunTime(nextRun)}` : '暂无即将触发的任务'}
           />
         </div>
+
+        {/* 运行进度：仅在执行器有任务在跑时出现 */}
+        {currentRun && (
+          <RunningTaskCard
+            run={currentRun}
+            task={displayTasks.find((task) => task.id === currentRun.taskId) ?? null}
+          />
+        )}
 
         {/* 任务表 */}
         <div className="overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1">
@@ -430,6 +475,73 @@ function IconAction({
       </TooltipTrigger>
       <TooltipContent side="top">{label}</TooltipContent>
     </Tooltip>
+  )
+}
+
+/** 执行器当前运行的进度卡：展示任务名、当前子任务与已处理/总数 */
+function RunningTaskCard({ run, task }: { run: CurrentRun; task: ScheduleTask | null }) {
+  const subtasks = task?.subtasks ?? []
+  const [elapsed, setElapsed] = useState(() => Date.now() - new Date(run.startedAt).getTime())
+
+  // 每秒刷新已用时（本地计时，不依赖轮询）
+  useEffect(() => {
+    const startedAt = new Date(run.startedAt).getTime()
+    const timer = window.setInterval(() => setElapsed(Date.now() - startedAt), 1000)
+    return () => window.clearInterval(timer)
+  }, [run.startedAt])
+
+  const total = run.total
+  const done = Math.min(run.processed, total)
+  // total 未知（适配器尚未上报）时用不确定态进度条
+  const percent = total > 0 ? Math.round((done / total) * 100) : 0
+  const step = run.subtaskIndex >= 0 ? run.subtaskIndex + 1 : 0
+  const label = run.subtask ? subtaskLabel(run.subtask as SubtaskType) : '准备中'
+  const seconds = Math.max(Math.floor(elapsed / 1000), 0)
+  const elapsedText =
+    seconds < 60
+      ? `${seconds} 秒`
+      : `${Math.floor(seconds / 60)} 分 ${String(seconds % 60).padStart(2, '0')} 秒`
+
+  return (
+    <div className="rounded-2xl border border-primary/25 bg-primary/[0.04] px-4 py-3.5 elevation-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <RefreshCw className="size-4 shrink-0 animate-spin text-primary" strokeWidth={2} />
+          <span className="truncate text-[13px] font-medium">
+            {task?.name ?? '未知任务'}
+            {run.demo && (
+              <span className="ml-2 rounded-full bg-surface-container px-1.5 py-px text-[10px] font-normal text-muted-foreground">
+                演练
+              </span>
+            )}
+          </span>
+        </div>
+        <div className="flex items-center gap-3 text-[11.5px] text-muted-foreground tabular-nums">
+          {subtasks.length > 0 && step > 0 && (
+            <span>
+              第 {step}/{subtasks.length} 步
+            </span>
+          )}
+          <span>已用时 {elapsedText}</span>
+        </div>
+      </div>
+
+      <div className="mt-2.5 flex items-center gap-2">
+        <span className="shrink-0 text-[12px] text-muted-foreground">{label}</span>
+        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-container">
+          <div
+            className={cn(
+              'h-full rounded-full bg-primary transition-[width] duration-500',
+              total === 0 && 'w-1/3 animate-pulse',
+            )}
+            style={total > 0 ? { width: `${percent}%` } : undefined}
+          />
+        </div>
+        <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">
+          {total > 0 ? `${done}/${total} · ${percent}%` : '处理中…'}
+        </span>
+      </div>
+    </div>
   )
 }
 

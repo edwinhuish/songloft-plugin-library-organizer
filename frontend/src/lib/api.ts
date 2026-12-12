@@ -532,6 +532,13 @@ export async function fetchTasks(): Promise<TasksResponse> {
   return { ...data, tasks: data.tasks.map(remoteTaskToLocal) }
 }
 
+/** 当前运行状态（供进度条轮询；无任务运行时返回 null） */
+export async function fetchCurrentRun(): Promise<CurrentRun | null> {
+  if (apiMode === 'mock') return mockCurrentRun
+  const data = await request<{ current: CurrentRun | null }>('GET', '/api/tasks/current')
+  return data.current
+}
+
 export async function createTask(
   value: Omit<ScheduleTask, 'id' | 'lastRun'>,
 ): Promise<ScheduleTask> {
