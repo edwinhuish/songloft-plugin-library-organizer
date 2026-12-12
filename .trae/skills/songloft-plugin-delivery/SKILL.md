@@ -29,6 +29,7 @@ description: 以真实 Songloft 宿主契约为准开发、审计并发布本插
 - 路径转换统一使用 `src/lib/music-root.ts`，不要在各适配器里重复 `replace(/^music:\/\//)` 或字符串拼接。
 - 选中曲目可能来自绝对路径、相对路径或 `music://` 路径。过滤宿主歌曲时使用 `buildTrackPathVariants()` 生成所有等价形式，并对 `file_path` 做 `normalizePath()`。
 - `normalizePath()` 必须保留开头的 `scheme://`，不能把 `music://` 合并成 `music:/`。
+- `HTTPRequest.body` 是 `Uint8Array`，QuickJS 没有 `TextDecoder`。必须用 `utf8BytesToString()` 解码，禁止 `String(req.body)`（会变成 `"123,34,..."`，导致所有 POST/PUT 静默解析为空对象）。
 
 ## 路由与 HTTP 契约
 
@@ -64,7 +65,10 @@ description: 以真实 Songloft 宿主契约为准开发、审计并发布本插
 npm run verify
 npm run build
 cd dist/_build && ../../node_modules/.bin/songloft-plugin validate
+node .trae/skills/songloft-plugin-delivery/scripts/smoke-host.cjs
 ```
+
+- 冒烟脚本在 Node `vm` 中加载真实构建产物并模拟宿主桥接，覆盖请求体 UTF-8 解码、静态路由顺序、任务 CRUD、设置/凭据保存、批量操作启动与歌词回调；它不执行真实 ffmpeg，也不写真实曲库。修改路由或请求解析后必须运行。
 
 - 根目录 `npm run validate` 只检查根 `plugin.json`；构建工具把 `entryHash` / `zipHash` 写入 `dist/_build/plugin.json`，因此以实际打包目录的校验结果为准，除非工具链以后修复该行为。
 - 检查 zip 内包含最新 hash 的前端资源、`main.js` 和非空 `entryHash` / `zipHash`，且不含 `.env`。
