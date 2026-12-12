@@ -11,11 +11,16 @@ import {
   dedupeTrackPaths,
   isSafeLibraryRelative,
   joinPath,
+  musicFileExists,
   normalizePath,
+  removeEmptyMusicDir,
+  removeMusicFile,
+  renameMusicFile,
   resolveMusicRoot,
   toAbsolutePath,
   toLibraryRelative,
 } from './music-root'
+import { acquireRunLock, releaseRunLock } from './run-lock'
 import { genId } from './storage'
 import { SUBTASK_ADAPTERS } from './subtasks'
 import type { CurrentRun, RunLogEntry, ScheduleTask } from './types'
@@ -107,12 +112,16 @@ export async function runBatchAction(req: RunActionRequest): Promise<RunActionRe
   if (req.trackPaths.length === 0 && folderPaths.length === 0) {
     return { ok: true, started: false, message: '未选择任何曲目或文件夹' }
   }
+  // 路径归一化需要音乐根；解析失败不阻塞提交（后续文件操作会给出明确错误）
+  const rootAbs = await resolveMusicRoot().catch(() => null)
+  // 定时/手动任务正在写库时同样拒绝，避免并发修改同一批文件
+  if (!acquireRunLock('action')) {
+    return { ok: false, started: false, message: '有刮削任务正在执行，请等待完成后再试' }
+  }
 
   const runId = genId('act')
   const startedAt = new Date()
   const uniquePaths = dedupeTrackPaths(req.trackPaths)
-  // 路径归一化需要音乐根；解析失败不阻塞提交（后续文件操作会给出明确错误）
-  const rootAbs = await resolveMusicRoot().catch(() => null)
   const trackPaths = buildTrackPathVariants(uniquePaths, rootAbs)
   const demo = req.demo ?? false
   const label =
@@ -217,6 +226,7 @@ async function executeAction(
 
   actionCurrent = null
   actionRunning = false
+  releaseRunLock('action')
 
   // 写入操作日志（日志页「操作日志」分区）
   try {
@@ -498,14 +508,18 @@ async function runStandaloneAction(
           // 子树内没有任何音频：先逐个删除本目录文件（均为封面/歌词/日志等），再删空目录
           for (const file of node.files) {
             if (demo) continue
-            const rm = await songloft.command.exec('rm', ['-f', toAbsolutePath(file, rootAbs)], {
-              timeout: 10_000,
-            })
-            if (rm.exitCode === 0) removedFiles++
+            try {
+              await removeMusicFile(toAbsolutePath(file, rootAbs), rootAbs)
+              removedFiles++
+            } catch (err) {
+              log(
+                'warn',
+                `删除失败：${file}（${err instanceof Error ? err.message : String(err)}）`,
+              )
+            }
           }
           if (!demo) {
-            const rmdir = await songloft.command.exec('rmdir', [abs], { timeout: 10_000 })
-            if (rmdir.exitCode === 0) removedDirs++
+            if (await removeEmptyMusicDir(abs, rootAbs)) removedDirs++
           } else {
             removedDirs++
           }
@@ -516,8 +530,7 @@ async function runStandaloneAction(
           // 演练不递归判断是否为空，只列出将尝试的目录
           return
         }
-        const rmdir = await songloft.command.exec('rmdir', [abs], { timeout: 10_000 })
-        if (rmdir.exitCode === 0) removedDirs++
+        if (await removeEmptyMusicDir(abs, rootAbs)) removedDirs++
       }
 
       for (const rootRel of roots) {
@@ -573,6 +586,13 @@ async function runStandaloneAction(
         }
         const absOut = absIn.replace(/\.[^.]+$/, `.${spec.ext}`)
         const name = absIn.split('/').pop() ?? absIn
+        // 输出已存在时不能直接 -y 覆盖：可能是用户已有的同曲文件
+        if (!demo && (await musicFileExists(absOut, rootAbs)) && absOut !== absIn) {
+          failed++
+          log('warn', `跳过转换：目标文件已存在 ${absOut.split('/').pop()}`)
+          progress(i + 1)
+          continue
+        }
         if (demo) {
           log('info', `演练：将转换 ${name} → ${targetFormat}`)
         } else {
@@ -581,7 +601,7 @@ async function runStandaloneAction(
             [
               '-hide_banner',
               '-nostats',
-              '-y',
+              '-n',
               '-i',
               absIn,
               ...spec.codec,
@@ -590,10 +610,17 @@ async function runStandaloneAction(
             ],
             { timeout: 300_000 },
           )
-          if (run.exitCode === 0) {
+          if (run.exitCode === 0 && (await musicFileExists(absOut, rootAbs))) {
             converted++
             if (deleteSource) {
-              await songloft.command.exec('rm', ['-f', absIn], { timeout: 10_000 })
+              try {
+                await removeMusicFile(absIn, rootAbs)
+              } catch (err) {
+                log(
+                  'warn',
+                  `已转换但源文件删除失败：${name}（${err instanceof Error ? err.message : String(err)}）`,
+                )
+              }
             }
           } else {
             failed++
@@ -740,13 +767,20 @@ async function runStandaloneAction(
                 )
               }
             } else if (!song) {
-              // 未入库文件：宿主 organize 无对应 id，只能直接 mv（数据库路径待下次扫描同步）
-              const mv = await songloft.command.exec('mv', ['-n', absIn, absOut], {
-                timeout: 10_000,
-              })
-              if (mv.exitCode === 0) {
-                renamed++
-                log('info', `已重命名（未入库文件）：${filename} → ${newStem}${ext}`)
+              // 未入库文件：宿主 organize 无对应 id，只能直接重命名（数据库路径待下次扫描同步）
+              try {
+                if (await musicFileExists(absOut, rootAbs)) {
+                  log('warn', `重命名跳过：目标已存在 ${newStem}${ext}`)
+                } else {
+                  await renameMusicFile(absIn, absOut, rootAbs)
+                  renamed++
+                  log('info', `已重命名（未入库文件）：${filename} → ${newStem}${ext}`)
+                }
+              } catch (err) {
+                log(
+                  'error',
+                  `重命名失败：${filename}（${err instanceof Error ? err.message : String(err)}）`,
+                )
               }
             } else {
               log('warn', `无法计算目标相对路径，跳过重命名：${filename}`)
