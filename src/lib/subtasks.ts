@@ -315,7 +315,13 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
 
 const indexAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
-  const mode = ctx.settings.scope === '全量重建' ? '全量重建' : '增量更新'
+  // 批量只覆盖选中曲目；即使用户选了「全量重建」也不能用少量条目清空整库索引
+  const mode =
+    ctx.trackPaths && ctx.settings.scope === '全量重建'
+      ? '增量更新'
+      : ctx.settings.scope === '全量重建'
+        ? '全量重建'
+        : '增量更新'
   const wantWaveform = ctx.settings.waveform === true
   const wantCover = ctx.settings.coverCache === true
 

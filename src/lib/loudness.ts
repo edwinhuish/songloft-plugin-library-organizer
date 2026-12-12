@@ -12,7 +12,31 @@ const TARGET_LUFS: Record<string, number> = {
   '-23 LUFS（广播）': -23,
 }
 
-/** 高压缩格式：二次增益会放大底噪，默认跳过 */
+/** 各格式的显式编码器；不依赖 ffmpeg 按扩展名猜测默认编码器 */
+function encoderForFormat(format: string): string[] | null {
+  switch (format.toUpperCase()) {
+    case 'FLAC':
+      return ['-c:a', 'flac']
+    case 'MP3':
+      return ['-c:a', 'libmp3lame', '-q:a', '2']
+    case 'OGG':
+      return ['-c:a', 'libvorbis', '-q:a', '5']
+    case 'M4A':
+    case 'AAC':
+      return ['-c:a', 'aac', '-b:a', '256k']
+    case 'WMA':
+      return ['-c:a', 'wmav2', '-b:a', '192k']
+    case 'WAV':
+      return ['-c:a', 'pcm_s16le']
+    case 'AIFF':
+      return ['-c:a', 'pcm_s16be']
+    case 'OPUS':
+      return ['-c:a', 'libopus', '-b:a', '192k']
+    default:
+      // APE/DSF 等格式没有可靠的无损写入编码器，不能在原容器上直接归一化
+      return null
+  }
+}
 const LOSSY_FORMATS = new Set(['MP3', 'OGG', 'AAC', 'WMA', 'M4A'])
 
 export type LoudnessOptions = {
@@ -93,6 +117,10 @@ export async function normalizeFileLoudness(
   if (options.skipLossy && LOSSY_FORMATS.has(format.toUpperCase())) {
     return { status: 'skipped', reason: `${format} 为有损格式，按设置跳过` }
   }
+  const codec = encoderForFormat(format)
+  if (!codec) {
+    return { status: 'skipped', reason: `${format} 不支持原地响度写入，已跳过` }
+  }
 
   const lufs = TARGET_LUFS[options.target] ?? -14
   // 与设置控件默认值一致（min=-6）；未显式配置时使用 -1 会造成界面与实际不符
@@ -134,8 +162,9 @@ export async function normalizeFileLoudness(
       `loudnorm=I=${lufs}:TP=${peak}:LRA=11:measured_I=${measured.input_i}:measured_TP=${measured.input_tp}:measured_LRA=${measured.input_lra}:measured_thresh=${measured.input_thresh}:offset=${measured.target_offset}:linear=true`,
       '-map_metadata',
       '0',
-      '-c:v',
-      'copy',
+      ...codec,
+      // 不附带视频/封面流，避免把专辑封面当视频编码导致失败
+      '-vn',
       tmpPath,
     ],
     { timeout: 300_000 },
