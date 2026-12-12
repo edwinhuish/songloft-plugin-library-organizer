@@ -459,6 +459,8 @@ export type CurrentRun = {
   taskId: string
   runId: string
   demo: boolean
+  /** 当前子任务是否演练（任务运行时可能逐子任务不同） */
+  subtaskDemo?: boolean
   trigger: 'schedule' | 'manual'
   subtaskIndex: number
   subtask: string | null

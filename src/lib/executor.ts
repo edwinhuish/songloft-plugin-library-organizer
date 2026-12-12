@@ -96,15 +96,20 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
     if (!task.subtasks.includes(type)) continue // 未启用项跳过（占位）
     current.subtaskIndex = i
     current.subtask = type
+    current.subtaskDemo = task.subtaskFlags?.[type]?.demo ?? demo
     current.processed = 0
     current.total = 0
 
     const adapter = SUBTASK_ADAPTERS[type]
     const settings = task.subtaskSettings?.[type] ?? {}
+    // 演练与「出错停止」是每个子任务独立的开关；任务级 demo 仅用于旧数据兼容
+    const flags = task.subtaskFlags?.[type]
+    const subtaskDemo = flags?.demo ?? demo
+    const stopOnError = flags?.stopOnError ?? true
     try {
       const result = await adapter({
         task,
-        demo,
+        demo: subtaskDemo,
         settings,
         reportProgress: (patch) => {
           if (current && current.runId === runId) Object.assign(current, patch)
@@ -113,13 +118,19 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
       entries.push(...result.entries)
       if (result.failed) {
         failed = true
-        // 失败即停止后续子任务（与前端「出错停止」开关语义一致；P1 固定停止）
+        if (stopOnError) {
+          entries.push({
+            time: new Date().toISOString().slice(11, 19),
+            level: 'error',
+            message: `子任务「${type}」失败，按「出错停止」设置停止后续子任务`,
+          })
+          break
+        }
         entries.push({
           time: new Date().toISOString().slice(11, 19),
-          level: 'error',
-          message: `子任务「${type}」失败，停止后续子任务`,
+          level: 'warn',
+          message: `子任务「${type}」失败，已关闭「出错停止」，继续执行后续子任务`,
         })
-        break
       }
     } catch (err) {
       entries.push({
@@ -129,7 +140,7 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
         message: `子任务异常：${err instanceof Error ? err.message : String(err)}`,
       })
       failed = true
-      break
+      if (stopOnError) break
     }
   }
 

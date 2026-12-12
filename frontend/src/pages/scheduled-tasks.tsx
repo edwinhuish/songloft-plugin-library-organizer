@@ -509,7 +509,7 @@ function RunningTaskCard({ run, task }: { run: CurrentRun; task: ScheduleTask | 
           <RefreshCw className="size-4 shrink-0 animate-spin text-primary" strokeWidth={2} />
           <span className="truncate text-[13px] font-medium">
             {task?.name ?? '未知任务'}
-            {run.demo && (
+            {(run.subtaskDemo ?? run.demo) && (
               <span className="ml-2 rounded-full bg-surface-container px-1.5 py-px text-[10px] font-normal text-muted-foreground">
                 演练
               </span>

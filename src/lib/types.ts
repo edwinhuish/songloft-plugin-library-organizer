@@ -366,6 +366,8 @@ export type CurrentRun = {
   taskId: string
   runId: string
   demo: boolean
+  /** 当前子任务是否演练（任务运行时可逐子任务不同） */
+  subtaskDemo?: boolean
   trigger: RunTrigger
   /** 当前执行的子任务在 subtasks 中的下标 */
   subtaskIndex: number
