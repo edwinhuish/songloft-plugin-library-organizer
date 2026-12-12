@@ -97,9 +97,14 @@ export function buildTrackPathVariants(paths: string[], rootAbs: string | null):
     if (rel !== null) {
       variants.add(rel)
       if (rel) variants.add(`music://${rel}`)
+      // 关键：无论输入是哪种形式，都补上绝对路径，
+      // 因为 songs.list 的 file_path 恒为宿主机绝对路径
       if (rootAbs) variants.add(joinPath(normalizePath(rootAbs), rel))
     } else {
       variants.add(stripMusicScheme(p))
+    }
+    if (rootAbs && !isAbsolutePath(p)) {
+      variants.add(joinPath(normalizePath(rootAbs), cleanRelative(p)))
     }
   }
   return variants
