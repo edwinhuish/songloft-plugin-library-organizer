@@ -6,13 +6,16 @@ import { resolve } from 'node:path'
 
 export default defineConfig({
   base: './',
+  // 环境变量统一放仓库根目录的 .env，前后端共用一份配置入口
+  envDir: resolve(__dirname, '..'),
+  envPrefix: 'VITE_',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
-  build:{
+  build: {
     outDir: resolve(__dirname, '..', 'static'),
     emptyOutDir: true,
     rollupOptions: {
@@ -20,5 +23,5 @@ export default defineConfig({
         inlineDynamicImports: true,
       },
     },
-  }
+  },
 })

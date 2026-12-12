@@ -515,20 +515,25 @@ src/
 8. **检索源凭据**——存独立 storage 键 `settings/credentials`（key=源 id，`getSourceCredentials/setSourceCredentials`），不并入 general settings；路由 `GET/PUT /api/credentials` 白名单校验（`CREDENTIAL_FIELDS` 仅 qq.cookie / spotify.clientId+clientSecret），其余键一律丢弃；`ScrapeSourceDef.requires` 描述所需凭据字段，`runScrapeSubtask` 启动时按 `requires` 全缺即跳过并 warn「在设置页 → 网络检索源里配置」；部分缺失仍会尝试。QQ Cookie 格式 `qm_keyst=...; uin=...`（浏览器 DevTools 复制整段）；Spotify 走 Client Credentials（POST /api/token，Basic 头**手写 UTF-8→base64**，QuickJS 无 btoa/Buffer），token 内存缓存按 expires_in 过期。设置页凭据输入按 `SOURCE_CRED_FIELDS` 渲染（password 型），前端 800ms 防抖整体 PUT。
 9. **免凭据源的实测坑**——酷狗 `mobilecdn.kugou.com` HTTPS 证书 altname 不匹配，必须用 `songsearch.kugou.com/song_search_v2`，且标题/歌手带 `<em>` 高亮需剥离；酷我 `search.kuwo.cn/r.s` 缺 `ft=music&client=kt&strategy=2012` 等参数会命中电台库，封面是相对路径需拼 `img1.kuwo.cn/wmvpic/`；咪咕免 Token 靠 `ua: Ios_migu` + `appid: ce` 等头，响应需 `data.code === '000000'` 判成功；QQ `musicu.fcg` 免 Cookie 命中率极低（风控 code 2001），**不要**再尝试去掉 Cookie 的免凭据方案；MusicBrainz 关键词写成 `recording:"曲名" AND artist:"歌手"` 避免命中同名专辑/艺人，服务端偶发 503 需退避重试一次。
 
-### 4.21 前端 API 层（`frontend/src/lib/api.ts`，三模式）
+### 4.21 前端 API 层（`frontend/src/lib/api.ts`）
+
+**生产构建只有真实 API 一条路**，开发构建可按根目录 `.env` 切到 mock。
 
 | 模式 | 判定 | 数据来源 |
 | --- | --- | --- |
-| `host` | 显式 `VITE_API_MODE=host` 或 `window.SongloftPlugin` 存在 | `apiGet/apiPost` 桥接（宿主 WebView 注入，自动鉴权） |
-| `local` | 显式 `VITE_API_MODE=local` | fetch `VITE_API_BASE`（联调后端） |
-| `mock` | 兜底默认 | `data/mock-data.ts`，不发请求 |
+| `host` | **生产构建恒为此模式**；开发构建下未开 mock/local 也是它 | `apiGet/apiPost` 桥接（宿主 WebView 注入，自动鉴权） |
+| `local` | 仅开发构建：`VITE_API_MODE=local` | fetch `VITE_API_BASE`（联调后端） |
+| `mock` | 仅开发构建：`VITE_USE_MOCK=true` | `data/mock-data.ts`，不发请求 |
+
+环境变量统一放**仓库根目录 `.env`**（`frontend/vite.config.ts` 的 `envDir` 指向仓库根），模板见 `.env.example`，`.env` 本身不入库。生产构建时 `import.meta.env.DEV` 为 `false`，mock 判定分支被 tree-shaking 剔除，产物里不存在 mock 出口。
 
 约定：
-1. mock 模式下页面行为与历史版本完全一致（localStorage 设置、mock 统计汇总）——**不要**让页面直接 import mock 绕过 api.ts，新增端点先在 api.ts 加封装 + mock 分支。
-2. 页面用 `apiMode === 'mock'` 判断是否发起请求；bootstrap 拉取失败 toast 降级为本地演示数据，不白屏。
-3. 设置页/日志页的远端状态是**覆盖式**（`setRemote(data)` 整体替换），本地编辑仍即时写 localStorage——两层存储并存，宿主模式以后端为准。
-4. **字段映射收口在 api.ts**——后端 `ScheduleTask.lastRunAt` ↔ 前端 `lastRun` 展示文案（`describeLastRun`）、运行批次的 `trigger/demo` 元数据并入批次时间文案（`remoteRunToLocal`），页面层不感知后端原始形状。
-5. 任务页启停走 `patchTask` 乐观更新（失败回滚 + toast）；运行日志弹窗与日志页 schedule 分区分别走 `fetchTaskRuns(taskId)` 与 `fetchTaskLogs()`（`/api/logs?type=task` 摊平行，含后端拼好的 taskName）。
+1. 页面**不得**直接 import `mock-data.ts` 的假数据（`folderTree` / `tracks` / `initialTasks` / `taskRunLogs` / `activityLogs` / 版本号常量）；mock 只允许出现在 api.ts 的 `apiMode === 'mock'` 分支里。类型与设置项 schema 常量（`FolderNode` / `SUBTASK_CATALOG` / `GENERAL_SETTINGS` 等）不是假数据，正常引用。
+2. 新增端点先在 api.ts 加封装 + 类型 + mock 分支，页面只调封装。
+3. 数据拉取失败时展示错误空态 + toast，**不得**静默回落本地假数据；页面用 `apiMode === 'mock'` 判断是否需要发请求。
+4. 设置页/日志页的远端状态是**覆盖式**（`setRemote(data)` 整体替换），本地编辑仍即时写 localStorage——两层存储并存，宿主模式以后端为准。
+5. **字段映射收口在 api.ts**——后端 `ScheduleTask.lastRunAt` ↔ 前端 `lastRun` 展示文案（`describeLastRun`）、运行批次的 `trigger/demo` 元数据并入批次时间文案（`remoteRunToLocal`），页面层不感知后端原始形状。
+6. 任务页启停走 `patchTask` 乐观更新（失败回滚 + toast）；运行日志弹窗与日志页 schedule 分区分别走 `fetchTaskRuns(taskId)` 与 `fetchTaskLogs()`（`/api/logs?type=task` 摊平行，含后端拼好的 taskName）。
 
 ---
 
@@ -539,7 +544,18 @@ src/
 ```bash
 npm install                      # 根依赖（plugin-builder / plugin-sdk）
 cd frontend && npm install       # 前端依赖（或根目录 pnpm install）
+
+cp .env.example .env             # 开发期环境变量（.env 不入库）
 ```
+
+`.env` 只有两个开关：
+
+| 变量 | 作用 |
+| --- | --- |
+| `VITE_USE_MOCK=true` | 开发期用 mock 数据，改界面不用起插件后端 |
+| `VITE_API_MODE=local` + `VITE_API_BASE=...` | 开发期让 Vite dev server 直连插件后端联调 |
+
+生产构建忽略这两项，始终走宿主注入的真实 API。
 
 ### 5.2 常用命令
 

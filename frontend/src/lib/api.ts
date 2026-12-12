@@ -1,13 +1,16 @@
 /* ============================================================
-   前端 API 层：三模式数据源（宿主 WebView / 本地后端联调 / mock）
+   前端 API 层：宿主 WebView 桥接 / 本地后端联调 / 开发期 mock
 
    - 宿主环境（插件页面在 WebView 内运行）：window.SongloftPlugin.apiGet/apiPost
      由宿主注入 common.js 提供，路径相对插件根（/api/...），自动带鉴权。
    - local 模式（浏览器直接打开 Vite dev server 联调后端）：
      VITE_API_BASE 指向插件后端（如 http://127.0.0.1:8080/api/v1/jsplugin/library-organizer），
      直连 fetch；鉴权由联调者自行处理（宿主 token 或后端白名单）。
-   - mock 模式（默认）：全部数据来自 data/mock-data.ts，无网络请求。
-     判定顺序：显式 VITE_API_MODE > window.SongloftPlugin 存在与否 > mock。
+   - mock 模式：**仅开发构建可用**，数据来自 data/mock-data.ts，无网络请求。
+     生产构建里 `import.meta.env.DEV` 为 false，该分支被静态剔除，一定走真实 API。
+
+   判定顺序：生产构建直接按宿主桥接判定（无 mock 出口）；开发构建下
+   VITE_USE_MOCK=true 优先，其次显式 VITE_API_MODE，最后按宿主桥接存在与否。
    ============================================================ */
 
 import {
@@ -26,18 +29,28 @@ type HostBridge = {
   apiDelete: (path: string) => Promise<unknown>
 }
 
+/**
+ * 开发构建标记。生产构建里 `import.meta.env.DEV` 被替换为字面量 false，
+ * 下面的 mock 分支随之被 tree-shaking 剔除，产物中不存在 mock 出口。
+ */
+const DEV_BUILD = import.meta.env.DEV
+
 function detectMode(): ApiMode {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-  const mode = env?.VITE_API_MODE as ApiMode | undefined
-  if (mode === 'host' || mode === 'local' || mode === 'mock') return mode
-  if (typeof window !== 'undefined' && 'SongloftPlugin' in window) return 'host'
-  return 'mock'
+  if (DEV_BUILD) {
+    // 开发期开关：.env 里 VITE_USE_MOCK=true 时用 mock 数据，无需后端即可预览界面
+    if (import.meta.env.VITE_USE_MOCK === 'true') return 'mock'
+    // 联调模式也是开发期专属：生产构建不允许把请求指向任意外部地址
+    if (import.meta.env.VITE_API_MODE === 'local') return 'local'
+  }
+
+  // 生产环境只有宿主桥接一条路：桥接缺失时仍按 host 处理，请求会明确报错
+  // （不再静默降级到假数据，避免把 mock 曲库当成用户真实曲库展示）
+  return 'host'
 }
 
 export const apiMode: ApiMode = detectMode()
 
-const API_BASE: string =
-  (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE ?? ''
+const API_BASE: string = import.meta.env.VITE_API_BASE ?? ''
 
 function bridge(): HostBridge | null {
   if (typeof window === 'undefined') return null
