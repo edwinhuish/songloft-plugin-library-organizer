@@ -13,6 +13,7 @@
    VITE_USE_MOCK=true 优先，其次显式 VITE_API_MODE，最后按宿主桥接存在与否。
    ============================================================ */
 
+import type { FolderNode, Track } from '@/data/library'
 import {
   activityLogs as mockActivityLogs,
   initialTasks,
@@ -239,16 +240,48 @@ export type LogsResponse = {
   total: number
 }
 
+/** GET /api/library/tree 响应 */
+export type LibraryTreeResponse = {
+  tree: FolderNode
+  trackCount: number
+  /** 曲库根目录绝对路径；宿主未配置时为 null */
+  musicPath: string | null
+}
+
+/** GET /api/library/tracks 响应 */
+export type LibraryTracksResponse = {
+  tracks: Track[]
+  total: number
+}
+
 /* ============================================================
    各端点封装（mock 模式直接回本地假数据）
    ============================================================ */
 
 export async function fetchBootstrap(): Promise<BootstrapResponse> {
   if (apiMode === 'mock') {
-    // mock 模式下设置页已直接读 mock-data，这里只为类型占位
+    // mock 模式下设置页读 data/mock-data.ts 的本地表，这里只为类型占位
     throw new Error('mock 模式无 bootstrap')
   }
   return request<BootstrapResponse>('GET', '/api/bootstrap')
+}
+
+/** 曲库文件夹树 + 曲目总数 + 根目录绝对路径 */
+export async function fetchLibraryTree(): Promise<LibraryTreeResponse> {
+  if (apiMode === 'mock') {
+    const { folderTree, tracks } = await import('@/data/mock-data')
+    return { tree: folderTree, trackCount: tracks.length, musicPath: folderTree.path }
+  }
+  return request<LibraryTreeResponse>('GET', '/api/library/tree')
+}
+
+/** 曲库全部曲目（扁平清单，含未入库文件） */
+export async function fetchLibraryTracks(): Promise<LibraryTracksResponse> {
+  if (apiMode === 'mock') {
+    const { tracks } = await import('@/data/mock-data')
+    return { tracks, total: tracks.length }
+  }
+  return request<LibraryTracksResponse>('GET', '/api/library/tracks')
 }
 
 export async function fetchActivityLogs(params?: {
