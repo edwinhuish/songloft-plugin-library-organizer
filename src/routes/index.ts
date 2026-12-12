@@ -639,6 +639,11 @@ route('POST', '/api/tasks', async (req) => {
   return jsonResponse({ task }, 201)
 })
 
+// 必须注册在 /api/tasks/:id 之前：:id 的正则 [^/]+ 会把 "current" 当任务 id 截获
+route('GET', '/api/tasks/current', async () => {
+  return jsonResponse({ current: getCurrentRun() })
+})
+
 route('GET', '/api/tasks/:id', async (req) => {
   const id = taskIdFromPath(req.path)
   if (!id) return jsonResponse({ error: 'bad id' }, 400)
@@ -695,10 +700,6 @@ route('GET', '/api/tasks/:id/runs', async (req) => {
   const summaries = history[id] ?? []
   // 倒序返回（最新在前，与前端弹窗列表一致）
   return jsonResponse({ runs: [...summaries].reverse() })
-})
-
-route('GET', '/api/tasks/current', async () => {
-  return jsonResponse({ current: getCurrentRun() })
 })
 
 route('GET', '/api/logs', async (req) => {
