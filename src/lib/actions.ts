@@ -277,55 +277,150 @@ async function runStandaloneAction(
   const selectedVariants = buildTrackPathVariants(list, rootAbs)
 
   switch (action) {
-    /* 重复检查：文件名 + 元数据（只报告，不删除） */
+    /* 重复检查：按勾选的比对方式检测（只报告，不删除） */
     case 'duplicate': {
       progress(0)
-      const byName = new Map<string, string[]>()
-      for (const p of list) {
-        const name = p.split('/').pop() ?? p
-        const arr = byName.get(name) ?? []
-        arr.push(p)
-        byName.set(name, arr)
-      }
+      const modes = new Set(
+        Array.isArray(params.mode)
+          ? params.mode.filter((m): m is string => typeof m === 'string')
+          : [],
+      )
+      // 未传（如旧版前端）时保持与 schema 默认一致：全部方式
+      const useName = modes.size === 0 || modes.has('文件名校验')
+      const useMeta = modes.size === 0 || modes.has('元数据对比')
+      const useHash = modes.has('Hash校验')
+      const useFingerprint = modes.has('声纹检查')
+      const similarity = typeof params.similarity === 'number' ? params.similarity / 100 : 0.8
+
       let dupGroups = 0
-      let checked = 0
-      for (const [name, paths] of byName) {
-        if (paths.length > 1) {
-          dupGroups++
-          log('warn', `重复文件名：${name}（${paths.length} 处：${paths.join('、')}）`)
+      if (useName) {
+        const byName = new Map<string, string[]>()
+        for (const p of list) {
+          const name = (p.split('/').pop() ?? p).toLowerCase()
+          const arr = byName.get(name) ?? []
+          arr.push(p)
+          byName.set(name, arr)
         }
-        checked += paths.length
-        progress(checked)
-        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        let checked = 0
+        for (const [name, paths] of byName) {
+          if (paths.length > 1) {
+            dupGroups++
+            log('warn', `重复文件名：${name}（${paths.length} 处：${paths.join('、')}）`)
+          }
+          checked += paths.length
+          progress(checked)
+          await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        }
       }
 
       // 元数据比对：标题 + 艺术家 + 专辑相同即视为疑似重复
-      const hostSongs = await songloft.songs.list({ limit: 10000 })
-      const byMeta = new Map<string, Song[]>()
-      for (const song of hostSongs.filter((s) => s.type === 'local' && s.file_path)) {
-        if (!selectedVariants.has(normalizePath(song.file_path))) continue
-        const key = [song.title, song.artist, song.album]
-          .map((v) => (v ?? '').trim().toLowerCase())
-          .join('|')
-        if (key === '||') continue
-        const arr = byMeta.get(key) ?? []
-        arr.push(song)
-        byMeta.set(key, arr)
-      }
       let metaGroups = 0
-      for (const songs of byMeta.values()) {
-        if (songs.length < 2) continue
-        metaGroups++
-        log(
-          'warn',
-          `元数据重复：${songs[0].title || '未知标题'} — ${songs[0].artist || '未知艺术家'}（${songs.length} 首）`,
-        )
+      const hostSongs = await songloft.songs.list({ limit: 10000 })
+      const selectedSongs = hostSongs.filter(
+        (s) =>
+          s.type === 'local' && s.file_path && selectedVariants.has(normalizePath(s.file_path)),
+      )
+      if (useMeta) {
+        const byMeta = new Map<string, Song[]>()
+        for (const song of selectedSongs) {
+          const key = [song.title, song.artist, song.album]
+            .map((v) => (v ?? '').trim().toLowerCase())
+            .join('|')
+          if (key === '||') continue
+          const arr = byMeta.get(key) ?? []
+          arr.push(song)
+          byMeta.set(key, arr)
+        }
+        for (const songs of byMeta.values()) {
+          if (songs.length < 2) continue
+          metaGroups++
+          log(
+            'warn',
+            `元数据重复：${songs[0].title || '未知标题'} — ${songs[0].artist || '未知艺术家'}（${songs.length} 首）`,
+          )
+        }
       }
+
+      let hashGroups = 0
+      if (useHash) {
+        // 只对「大小相同」的候选文件算哈希：大小不同不可能是同一内容，避免全盘 IO
+        const bySize = new Map<number, Song[]>()
+        for (const song of selectedSongs) {
+          if (!song.file_size || song.file_size <= 0) continue
+          const arr = bySize.get(song.file_size) ?? []
+          arr.push(song)
+          bySize.set(song.file_size, arr)
+        }
+        const candidates = [...bySize.values()].filter((songs) => songs.length > 1).flat()
+        if (candidates.length === 0) {
+          log('info', 'Hash 比对：没有大小相同的候选文件，跳过计算')
+        } else {
+          const byHash = new Map<string, Song[]>()
+          let hashFailed = 0
+          for (const song of candidates) {
+            const abs = toAbsolutePath(song.file_path, rootAbs)
+            // Linux 用 sha256sum，macOS 回退 shasum -a 256
+            let run = await songloft.command.exec('sha256sum', [abs], { timeout: 300_000 })
+            if (run.exitCode === 127) {
+              run = await songloft.command.exec('shasum', ['-a', '256', abs], {
+                timeout: 300_000,
+              })
+            }
+            const digest = run.exitCode === 0 ? run.stdout.trim().split(/\s+/)[0] : ''
+            if (digest && /^[a-f0-9]{32,128}$/i.test(digest)) {
+              const arr = byHash.get(digest) ?? []
+              arr.push(song)
+              byHash.set(digest, arr)
+            } else {
+              hashFailed++
+            }
+          }
+          for (const songs of byHash.values()) {
+            if (songs.length < 2) continue
+            hashGroups++
+            log(
+              'warn',
+              `内容哈希重复：${songs[0].title || songs[0].file_path}（${songs.length} 首）`,
+            )
+          }
+          if (hashFailed > 0) {
+            log('warn', `${hashFailed} 个文件无法计算哈希（缺少 sha256 工具或读取失败）`)
+          }
+        }
+      }
+
+      let fpGroups = 0
+      if (useFingerprint) {
+        // 指纹由宿主扫描/声纹任务写入；只比对有时长的有效指纹，阈值用时长近似校验
+        const byFp = new Map<string, Song[]>()
+        for (const song of selectedSongs) {
+          if (!song.fingerprint || (song.fingerprint_duration ?? 0) <= 0) continue
+          const arr = byFp.get(song.fingerprint) ?? []
+          arr.push(song)
+          byFp.set(song.fingerprint, arr)
+        }
+        for (const songs of byFp.values()) {
+          if (songs.length < 2) continue
+          // 时长差异过大的不算同一录音（阈值仅用于提示，指纹相同本身已强相关）
+          const base = songs[0].duration || 0
+          const close = songs.filter(
+            (s) => !base || !s.duration || Math.abs(s.duration - base) / base <= 1 - similarity,
+          )
+          if (close.length < 2) continue
+          fpGroups++
+          log('warn', `声纹重复：${close[0].title || close[0].file_path}（${close.length} 首）`)
+        }
+        if (selectedSongs.some((s) => !s.fingerprint)) {
+          log('info', '部分歌曲尚无声纹指纹，可先运行「声纹识别」子任务后再比对')
+        }
+      }
+
+      const totalGroups = dupGroups + metaGroups + hashGroups + fpGroups
       log(
-        dupGroups > 0 || metaGroups > 0 ? 'warn' : 'success',
-        dupGroups > 0 || metaGroups > 0
-          ? `发现 ${dupGroups} 组同名、${metaGroups} 组同元数据，请人工确认后处理`
-          : '未发现同名或同元数据重复',
+        totalGroups > 0 ? 'warn' : 'success',
+        totalGroups > 0
+          ? `发现 ${dupGroups} 组同名、${metaGroups} 组同元数据、${hashGroups} 组同哈希、${fpGroups} 组同声纹，请人工确认后处理`
+          : '按所选方式未发现重复',
       )
       break
     }
