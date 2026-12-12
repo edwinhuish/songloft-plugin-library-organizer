@@ -5,7 +5,12 @@
 
 import { hasAcoustIdKey, lookupAcoustId } from './acoustid'
 import type { AcoustIdMatch } from './acoustid'
+import { splitCueFile } from './cue'
 import { repairGarbledText } from './garbled'
+import { writeCacheManifest, writeLibraryIndex } from './library-index'
+import { normalizeFileLoudness, parseLoudnessSettings } from './loudness'
+import { resolveMusicRoot } from './music-root'
+import { scanLibrary } from './scanner'
 import { runScrapeSubtask } from './scrape-task'
 import type { PerSourceOptionsMap } from './scrape-task'
 import {
@@ -173,12 +178,213 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
   }
 }
 
-/* ---------- 其余子任务（P3 实装：split-cue 记录跳过日志） ---------- */
+/* ---------- 切割 CUE 音轨（ffmpeg 按 INDEX 01 逐轨拆分） ---------- */
 
-function placeholderAdapter(type: SubtaskType, label: string): SubtaskAdapter {
-  return async () => ({
-    entries: [entry('info', type, `${label}将在后续版本实装，本次运行跳过`)],
-  })
+const splitCueAdapter: SubtaskAdapter = async (ctx) => {
+  const entries: RunLogEntry[] = []
+  // 只扫任务目录一层（CUE 与整轨同目录，不递归）
+  const base = ctx.task.directory.startsWith('music://')
+    ? ctx.task.directory.slice('music://'.length)
+    : ctx.task.directory
+  let files: { name: string; isDir: boolean }[] = []
+  try {
+    files = await songloft.fs.readdir(`music://${base}`)
+  } catch {
+    return { entries: [entry('info', 'split-cue', `目录不存在或不可读：${base || '/'}，跳过`)] }
+  }
+  const cues = files
+    .filter((f) => !f.isDir && f.name.toLowerCase().endsWith('.cue'))
+    .map((f) => ({ rel: base === '' ? f.name : `${base}/${f.name}`, name: f.name }))
+  if (cues.length === 0) {
+    return { entries: [entry('info', 'split-cue', '目录内没有 CUE 文件，跳过')] }
+  }
+
+  const options = {
+    outputFormat:
+      typeof ctx.settings.outputFormat === 'string' ? ctx.settings.outputFormat : '维持源格式',
+    fadeMs: typeof ctx.settings.fadeMs === 'number' ? ctx.settings.fadeMs : 0,
+    deleteSource: ctx.settings.deleteSource === true,
+  }
+  entries.push(
+    entry(
+      'info',
+      'split-cue',
+      `发现 ${cues.length} 个 CUE 文件（输出 ${options.outputFormat}，轨间淡入淡出 ${options.fadeMs}ms）`,
+    ),
+  )
+  ctx.reportProgress({ subtask: 'split-cue', processed: 0, total: cues.length })
+
+  if (ctx.demo) {
+    for (const cue of cues.slice(0, 10)) {
+      entries.push(entry('info', 'split-cue', `演练：将切割 ${cue.name}`))
+    }
+    if (cues.length > 10)
+      entries.push(entry('info', 'split-cue', `… 其余 ${cues.length - 10} 个省略`))
+    ctx.reportProgress({ processed: cues.length })
+    return { entries }
+  }
+
+  let okCount = 0
+  let totalTracks = 0
+  for (let i = 0; i < cues.length; i++) {
+    const outcome = await splitCueFile(cues[i].rel, options)
+    if (outcome.ok) {
+      okCount += 1
+      totalTracks += outcome.count
+      entries.push(entry('success', 'split-cue', `${cues[i].name}：切出 ${outcome.count} 轨`))
+    } else {
+      entries.push(entry('error', 'split-cue', `${cues[i].name}：${outcome.message ?? '切割失败'}`))
+    }
+    ctx.reportProgress({ processed: i + 1 })
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  }
+
+  return {
+    entries: [
+      ...entries,
+      entry(
+        okCount === cues.length ? 'success' : 'warn',
+        'split-cue',
+        `切割完成：${okCount}/${cues.length} 个 CUE 成功，共 ${totalTracks} 轨${options.deleteSource ? '（成功项的整轨与 CUE 已删除）' : ''}`,
+      ),
+    ],
+    failed: okCount === 0 && cues.length > 0,
+  }
+}
+
+/* ---------- 文件索引（扫描曲库写 JSON 索引，含波形/封面缓存清单） ---------- */
+
+const indexAdapter: SubtaskAdapter = async (ctx) => {
+  const entries: RunLogEntry[] = []
+  const mode = ctx.settings.scope === '全量重建' ? '全量重建' : '增量更新'
+  const wantWaveform = ctx.settings.waveform === true
+  const wantCover = ctx.settings.coverCache === true
+
+  const rootAbs = await resolveMusicRoot()
+  const hostSongsList = await songloft.songs.list({ limit: 10000 })
+  const scanTargets = hostSongsList
+    .filter((s) => s.type === 'local' && s.file_path)
+    .map((s) => ({
+      id: s.id,
+      title: s.title ?? '',
+      artist: s.artist ?? '',
+      album: s.album ?? '',
+      duration: s.duration ?? 0,
+      filePath: s.file_path,
+    }))
+  ctx.reportProgress({ subtask: 'index', processed: 0, total: scanTargets.length + 1 })
+
+  if (ctx.demo) {
+    entries.push(entry('info', 'index', `演练：将按「${mode}」索引 ${scanTargets.length} 首曲目`))
+    if (wantWaveform) entries.push(entry('info', 'index', '演练：将生成波形缓存清单'))
+    if (wantCover) entries.push(entry('info', 'index', '演练：将生成封面缓存清单'))
+    ctx.reportProgress({ processed: scanTargets.length + 1 })
+    return { entries }
+  }
+
+  // 完整扫描（index 用全曲库，不受任务目录限制——索引应覆盖整个音乐根）
+  if (!rootAbs) {
+    return { entries: [entry('error', 'index', '宿主未配置音乐根目录，无法建立索引')] }
+  }
+  const { tracks } = await scanLibrary(scanTargets)
+  const { written, merged } = await writeLibraryIndex(rootAbs, tracks, mode)
+  entries.push(
+    entry(
+      'success',
+      'index',
+      mode === '全量重建'
+        ? `全量索引完成：${written} 首（覆盖旧索引）`
+        : `增量索引完成：本次 ${tracks.length - merged} 首，合并保留 ${merged} 首，共 ${written} 首`,
+    ),
+  )
+
+  const cacheJobs: Promise<unknown>[] = []
+  if (wantWaveform) {
+    cacheJobs.push(
+      writeCacheManifest(tracks, 'waveform').then((n) =>
+        entries.push(entry('info', 'index', `波形缓存清单已更新（${n} 首待生成）`)),
+      ),
+    )
+  }
+  if (wantCover) {
+    cacheJobs.push(
+      writeCacheManifest(tracks, 'cover').then((n) =>
+        entries.push(entry('info', 'index', `封面缓存清单已更新（${n} 首待生成）`)),
+      ),
+    )
+  }
+  await Promise.all(cacheJobs)
+  ctx.reportProgress({ processed: scanTargets.length + 1 })
+  return { entries }
+}
+
+/* ---------- 音量均衡（ffmpeg 两遍 loudnorm，默认跳过有损格式） ---------- */
+
+const loudnessAdapter: SubtaskAdapter = async (ctx) => {
+  const entries: RunLogEntry[] = []
+  const options = parseLoudnessSettings(ctx.settings)
+
+  const rootAbs = await resolveMusicRoot()
+  // 与 index 一致：响度均衡面向全曲库（改写文件按绝对路径操作）
+  const hostSongsList = await songloft.songs.list({ limit: 10000 })
+  const locals = hostSongsList.filter((s) => s.type === 'local' && s.file_path)
+  if (locals.length === 0) {
+    return { entries: [entry('info', 'loudness', '曲库内无本地歌曲，跳过')] }
+  }
+  ctx.reportProgress({ subtask: 'loudness', processed: 0, total: locals.length })
+
+  if (ctx.demo) {
+    entries.push(
+      entry(
+        'info',
+        'loudness',
+        `演练：将对 ${locals.length} 首歌曲做两遍 loudnorm（目标 ${options.target}）`,
+      ),
+    )
+    if (options.skipLossy) entries.push(entry('info', 'loudness', '演练：有损格式将按设置跳过'))
+    ctx.reportProgress({ processed: locals.length })
+    return { entries }
+  }
+
+  let normalized = 0
+  let skipped = 0
+  let failed = 0
+  for (let i = 0; i < locals.length; i++) {
+    const song = locals[i]
+    // file_path 是 music:// 相对路径；rootAbs 存在时拼绝对路径交给 ffmpeg
+    const rel = song.file_path.replace(/^music:\/\//, '')
+    const abs = rootAbs ? `${rootAbs}/${rel}` : rel
+    const format = (song.file_path.split('.').pop() ?? '').toUpperCase()
+    const outcome = await normalizeFileLoudness(abs, format, options)
+    if (outcome.status === 'ok') {
+      normalized += 1
+      if (outcome.fromLufs !== null) {
+        entries.push(
+          entry(
+            'info',
+            'loudness',
+            `${rel.split('/').pop()}：${outcome.fromLufs.toFixed(1)} → ${outcome.toLufs} LUFS`,
+          ),
+        )
+      }
+    } else if (outcome.status === 'skipped') {
+      skipped += 1
+    } else {
+      failed += 1
+      entries.push(entry('error', 'loudness', `${rel.split('/').pop()}：${outcome.message}`))
+    }
+    ctx.reportProgress({ processed: i + 1 })
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  }
+
+  entries.push(
+    entry(
+      failed === 0 ? 'success' : 'warn',
+      'loudness',
+      `响度归一化完成：${normalized} 已处理，${skipped} 跳过，${failed} 失败（目标 ${options.target}）`,
+    ),
+  )
+  return { entries, failed: failed > 0 && normalized === 0 }
 }
 
 /* ---------- 乱码修复（P2：双重编码还原 + organize 重命名） ---------- */
@@ -765,11 +971,11 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
 export const SUBTASK_ADAPTERS: Record<SubtaskType, SubtaskAdapter> = {
   copy: copyAdapter,
   organize: organizeAdapter,
-  'split-cue': placeholderAdapter('split-cue', '切割CUE音轨'),
+  'split-cue': splitCueAdapter,
   voiceprint: voiceprintAdapter,
   scrape: scrapeAdapter,
   garbled: garbledAdapter,
   'zh-convert': zhConvertAdapter,
-  index: placeholderAdapter('index', '文件索引'),
-  loudness: placeholderAdapter('loudness', '音量均衡'),
+  index: indexAdapter,
+  loudness: loudnessAdapter,
 }
