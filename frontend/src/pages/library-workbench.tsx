@@ -453,6 +453,14 @@ export function LibraryWorkbenchPage() {
   )
 }
 
+/** 批量操作进度副标题：独立操作名与后端子任务 key 不完全一致 */
+const ACTION_SHORT_LABELS: Record<string, string> = {
+  duplicate: '重复检查',
+  clean: '清理目录',
+  convert: '格式转换',
+  replace: '文本替换',
+}
+
 /** 批量操作进度卡：与任务页进度条同一视觉语言，数据来自 /api/actions/current */
 function ActionRunCard({ run }: { run: CurrentRun }) {
   const [elapsed, setElapsed] = useState(() => Date.now() - new Date(run.startedAt).getTime())
@@ -466,7 +474,9 @@ function ActionRunCard({ run }: { run: CurrentRun }) {
   const total = run.total
   const done = Math.min(run.processed, total)
   const percent = total > 0 ? Math.round((done / total) * 100) : 0
-  const fallbackLabel = run.subtask ? subtaskLabel(run.subtask as SubtaskType) : '准备中'
+  const fallbackLabel = run.subtask
+    ? (ACTION_SHORT_LABELS[run.subtask] ?? subtaskLabel(run.subtask as SubtaskType))
+    : '准备中'
   const label = run.label ?? fallbackLabel
   const seconds = Math.max(Math.floor(elapsed / 1000), 0)
   const elapsedText =

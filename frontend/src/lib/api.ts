@@ -756,6 +756,20 @@ export async function runBatchActionApi(input: {
     if (input.trackPaths.length === 0) {
       return { ok: true, started: false, message: '未选择任何曲目' }
     }
+    const ACTION_LABELS: Record<BatchActionRequestKey, string> = {
+      garbled: '乱码修复',
+      'split-cue': '切割 CUE 音轨',
+      'zh-convert': '简繁转换',
+      voiceprint: '声纹识别',
+      scrape: '联网检索',
+      organize: '整理文件',
+      duplicate: '重复文件检查',
+      clean: '清理文件夹',
+      convert: '格式转换',
+      replace: '替换文本',
+      index: '重建索引',
+      loudness: '响度归一化',
+    }
     mockActionRun = {
       taskId: `action-${input.action}`,
       runId: `mock-act-${Date.now()}`,
@@ -766,7 +780,7 @@ export async function runBatchActionApi(input: {
       processed: 0,
       total: input.trackPaths.length,
       startedAt: new Date().toISOString(),
-      label: `${input.action} · ${input.trackPaths.length} 首`,
+      label: `${ACTION_LABELS[input.action]} · ${input.trackPaths.length} 首`,
       actionKey: input.action,
     }
     return { ok: true, started: true, runId: mockActionRun.runId }
