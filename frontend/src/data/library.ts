@@ -5,7 +5,7 @@
    后端 `GET /api/library/tree`、`GET /api/library/tracks` 直接返回这些结构。
    ============================================================ */
 
-export type AudioFormat = 'FLAC' | 'WAV' | 'APE' | 'MP3' | 'M4A' | 'CUE'
+export type AudioFormat = string
 
 export type FolderNode = {
   id: string

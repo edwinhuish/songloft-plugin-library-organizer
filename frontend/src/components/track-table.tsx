@@ -1,12 +1,12 @@
 import { AudioLines, Disc3, Music2 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
-import type { AudioFormat, Track } from '@/data/library'
+import type { Track } from '@/data/library'
 import { cn } from '@/lib/utils'
 
 const GRID =
   'grid grid-cols-[32px_minmax(0,1fr)_56px_56px] items-center gap-2 md:grid-cols-[32px_minmax(0,1fr)_140px_56px_56px_76px] xl:grid-cols-[32px_minmax(0,1fr)_170px_64px_64px_88px_92px]'
 
-const FORMAT_STYLE: Record<AudioFormat, string> = {
+const FORMAT_STYLE: Record<string, string> = {
   FLAC: 'border-primary/35 bg-primary/15 text-primary',
   WAV: 'border-amber-500/30 bg-amber-500/12 text-amber-700 dark:text-amber-300',
   APE: 'border-violet-500/30 bg-violet-500/12 text-violet-700 dark:text-violet-300',
@@ -14,6 +14,8 @@ const FORMAT_STYLE: Record<AudioFormat, string> = {
   M4A: 'border-sky-500/30 bg-sky-500/12 text-sky-700 dark:text-sky-300',
   CUE: 'border-orange-500/30 bg-orange-500/12 text-orange-700 dark:text-orange-300',
 }
+
+const DEFAULT_FORMAT_STYLE = 'border-outline-variant/60 bg-surface-container text-muted-foreground'
 
 type TrackTableProps = {
   tracks: Track[]
@@ -109,7 +111,7 @@ export function TrackTable({ tracks, selectedIds, onToggle, onToggleAll }: Track
                 <span
                   className={cn(
                     'inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium',
-                    FORMAT_STYLE[track.format],
+                    FORMAT_STYLE[track.format] ?? DEFAULT_FORMAT_STYLE,
                   )}
                 >
                   {track.format}

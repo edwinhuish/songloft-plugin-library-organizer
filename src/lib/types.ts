@@ -2,24 +2,55 @@
    后端与前端共享的类型定义（后端为准，前端 import type 引用）
    ============================================================ */
 
-/** 音频格式（按扩展名推导，CUE 是索引文件而非音频本体） */
-export type AudioFormat = 'FLAC' | 'WAV' | 'APE' | 'MP3' | 'M4A' | 'CUE'
+/**
+ * 音频格式（按扩展名大写推导，CUE 是索引文件而非音频本体）。
+ * 宿主支持的容器较多，这里保持 string 兼容未来新增格式，样式表自行兜底。
+ */
+export type AudioFormat = string
+
+/** 宿主默认扫描格式 + CUE；与 songloft internal/app 的默认 SupportedFormats 对齐 */
+const AUDIO_EXTENSIONS = new Set([
+  'FLAC',
+  'WAV',
+  'WAVE',
+  'APE',
+  'MP3',
+  'M4A',
+  'M4B',
+  'AAC',
+  'OGG',
+  'OGA',
+  'OPUS',
+  'WMA',
+  'AIF',
+  'AIFF',
+  'MKA',
+  'DSF',
+  'DFF',
+  'DTS',
+  'WV',
+  'MP4',
+  'MOV',
+  'MPEG',
+  'WEBM',
+  'MKV',
+  'AVI',
+  'TS',
+  'MPG',
+  'FLV',
+  'WMV',
+  'RM',
+  'RMVB',
+  '3GP',
+  'M4V',
+  'CUE',
+])
 
 export function formatFromFilename(name: string): AudioFormat | null {
   const dot = name.lastIndexOf('.')
   if (dot < 0) return null
   const ext = name.slice(dot + 1).toUpperCase()
-  if (
-    ext === 'FLAC' ||
-    ext === 'WAV' ||
-    ext === 'APE' ||
-    ext === 'MP3' ||
-    ext === 'M4A' ||
-    ext === 'CUE'
-  ) {
-    return ext
-  }
-  return null
+  return AUDIO_EXTENSIONS.has(ext) ? ext : null
 }
 
 /** 音频文件大小上限：宿主 fs 对插件数据目录文件有 10MB 限制，但 music:// 不受限；此值用于扫描分片控制 */
