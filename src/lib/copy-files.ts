@@ -6,7 +6,7 @@
    通过 argv 传递，不拼接 shell 命令。只复制，不删除源文件。
    ============================================================ */
 
-import { joinPath, normalizePath } from './music-root'
+import { joinPath, normalizePath, pathBasename, pathDirname } from './music-root'
 
 export type CopyConflictPolicy = '跳过' | '覆盖' | '重命名追加序号'
 
@@ -25,16 +25,6 @@ export type CopyFilesSummary = {
   skipped: number
   failed: number
   failures: string[]
-}
-
-function hostBasename(path: string): string {
-  return path.split('/').pop() || path
-}
-
-function hostDirname(path: string): string {
-  const index = path.lastIndexOf('/')
-  if (index <= 0) return index === 0 ? '/' : '.'
-  return path.slice(0, index)
 }
 
 function pathForCompare(path: string): string {
@@ -157,6 +147,7 @@ export async function copyMusicFiles(options: {
 
   const windows = /^[A-Za-z]:\//.test(sourceAbs) || /^[A-Za-z]:\//.test(targetAbs)
   let powerShell = windows ? 'powershell' : ''
+  let triedPwsh = false
   const madeDirs = new Set<string>()
   const failures: string[] = []
   let copied = 0
@@ -171,7 +162,14 @@ export async function copyMusicFiles(options: {
     try {
       return await songloft.command.exec(program, args, { timeout })
     } catch (err) {
-      if (windows && program === powerShell && isMissingCommand(errorMessage(err))) {
+      if (
+        windows &&
+        program === powerShell &&
+        program === 'powershell' &&
+        !triedPwsh &&
+        isMissingCommand(errorMessage(err))
+      ) {
+        triedPwsh = true
         powerShell = 'pwsh'
         return songloft.command.exec(powerShell, args, { timeout })
       }
@@ -215,8 +213,8 @@ export async function copyMusicFiles(options: {
 
   const uniqueTarget = async (path: string): Promise<string> => {
     if (!(await pathExists(path))) return path
-    const dir = hostDirname(path)
-    const name = hostBasename(path)
+    const dir = pathDirname(path)
+    const name = pathBasename(path)
     const dot = name.lastIndexOf('.')
     const stem = dot > 0 ? name.slice(0, dot) : name
     const ext = dot > 0 ? name.slice(dot) : ''
@@ -246,7 +244,7 @@ export async function copyMusicFiles(options: {
     const source = sourceAbs ? joinPath(sourceAbs, relative) : file.rel
     let target = joinPath(targetAbs, relative)
     try {
-      await ensureDir(hostDirname(target))
+      await ensureDir(pathDirname(target))
       if (conflict === '跳过' && (await pathExists(target))) {
         skipped++
         onProgress?.(index + 1, files.length)

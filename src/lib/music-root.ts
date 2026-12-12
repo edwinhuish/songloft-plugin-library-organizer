@@ -25,6 +25,22 @@ export function isAbsolutePath(p: string): boolean {
   return p.startsWith('/') || /^[A-Za-z]:\//.test(p)
 }
 
+/** 跨平台取文件名；宿主可能返回 Windows 反斜杠路径 */
+export function pathBasename(p: string): string {
+  return normalizePath(p).split('/').pop() || p
+}
+
+/** 跨平台取目录部分，统一返回 / 分隔；根目录/无目录时返回空串 */
+export function pathDirname(p: string): string {
+  const normalized = normalizePath(p)
+  const index = normalized.lastIndexOf('/')
+  if (index < 0) return ''
+  if (index === 0) return '/'
+  // Windows 盘符根（M:/）保留为 M:，由调用方按需补斜杠。
+  if (/^[A-Za-z]:$/.test(normalized.slice(0, index))) return `${normalized.slice(0, index)}/`
+  return normalized.slice(0, index)
+}
+
 function stripMusicScheme(p: string): string {
   return p.replace(/^music:\/\//, '')
 }

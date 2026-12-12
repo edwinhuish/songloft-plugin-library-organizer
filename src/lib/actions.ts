@@ -14,6 +14,8 @@ import {
   joinPath,
   musicFileExists,
   normalizePath,
+  pathBasename,
+  pathDirname,
   removeEmptyMusicDir,
   removeMusicFile,
   renameMusicFile,
@@ -272,8 +274,7 @@ const extOf = (p: string): string => (p.includes('.') ? p.split('.').pop()!.toLo
 
 /** 取路径的目录部分（统一 / 分隔） */
 function dirOf(p: string): string {
-  const idx = p.lastIndexOf('/')
-  return idx > 0 ? p.slice(0, idx) : ''
+  return pathDirname(p)
 }
 
 function isMissingCommandError(message: string): boolean {
@@ -371,7 +372,7 @@ async function runStandaloneAction(
       if (useName) {
         const byName = new Map<string, string[]>()
         for (const p of list) {
-          const name = (p.split('/').pop() ?? p).toLowerCase()
+          const name = pathBasename(p).toLowerCase()
           const arr = byName.get(name) ?? []
           arr.push(p)
           byName.set(name, arr)
@@ -681,7 +682,7 @@ async function runStandaloneAction(
           continue
         }
         const absOut = absIn.replace(/\.[^.]+$/, `.${spec.ext}`)
-        const name = absIn.split('/').pop() ?? absIn
+        const name = pathBasename(absIn)
         // 输出已存在时不能直接 -y 覆盖：可能是用户已有的同曲文件
         if (!demo && (await musicFileExists(absOut, rootAbs)) && absOut !== absIn) {
           failed++
@@ -831,7 +832,7 @@ async function runStandaloneAction(
         const selected = list[i]
         const absIn = toAbsolutePath(selected, rootAbs)
         const song = byPath.get(absIn) ?? byPath.get(selected)
-        const filename = absIn.split('/').pop() ?? ''
+        const filename = pathBasename(absIn)
 
         // 文件名替换：优先走宿主 organize（会同步数据库路径），需能得到相对根的目标路径
         if (doFilename) {

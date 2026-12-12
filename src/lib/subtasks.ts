@@ -18,6 +18,7 @@ import {
   resolveMusicRoot,
   resolveTaskDirectory,
   normalizePath,
+  pathBasename,
   toAbsolutePath,
   toLibraryRelative,
 } from './music-root'
@@ -202,7 +203,7 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
   const safeSeg = (value: string) => value.replace(/[/\\:*?"<>|]/g, '_').trim() || '未知'
   const items = locals
     .map((song) => {
-      const filename = song.file_path.split('/').pop() ?? 'unknown'
+      const filename = pathBasename(song.file_path)
       // 先确认该歌曲位于音乐根之内（target_path 必须相对 music_path）
       const relPath = toLibraryRelative(song.file_path, rootAbs)
       if (!isSafeLibraryRelative(relPath)) return null
@@ -419,7 +420,7 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
     // 批量：只为选中曲目建条目，不扫描整棵目录树
     tracks = indexSongs.map((s) => {
       const abs = toAbsolutePath(s.file_path, rootAbs)
-      const filename = abs.split('/').pop() ?? abs
+      const filename = pathBasename(abs)
       return {
         id: `t-${s.id}`,
         title: s.title || filename.replace(/\.[^.]+$/, ''),
@@ -502,7 +503,7 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
     // file_path 为宿主绝对路径；相对形式则拼到音乐根后交给 ffmpeg
     const abs = toAbsolutePath(song.file_path, rootAbs)
     const format = (song.file_path.split('.').pop() ?? '').toUpperCase()
-    const displayName = abs.split('/').pop() || song.file_path
+    const displayName = pathBasename(abs)
     const outcome = await normalizeFileLoudness(abs, format, options, rootAbs)
     if (outcome.status === 'ok') {
       normalized += 1
@@ -566,7 +567,7 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
 
   for (const song of locals) {
     checked++
-    const filename = song.file_path.split('/').pop() ?? ''
+    const filename = pathBasename(song.file_path)
     const stem = filename.replace(/\.[^.]+$/, '')
     const repairedName = repairGarbledText(stem)
     const repairedTitle = repairGarbledText(song.title)
@@ -679,7 +680,7 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
 
   for (const song of locals) {
     checked++
-    const filename = song.file_path.split('/').pop() ?? ''
+    const filename = pathBasename(song.file_path)
     const stem = filename.replace(/\.[^.]+$/, '')
     const newName = convertZhText(stem, target)
     const title = includeTags ? convertZhText(song.title, target) : song.title
