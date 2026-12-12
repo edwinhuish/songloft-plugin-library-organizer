@@ -7,7 +7,7 @@ import { SelectionToolbar } from '@/components/selection-toolbar'
 import { TrackTable } from '@/components/track-table'
 import { Input } from '@/components/ui/input'
 import type { FolderNode, Track } from '@/data/library'
-import { subtaskLabel } from '@/data/mock-data'
+import { BATCH_ACTION_SETTINGS, subtaskLabel } from '@/data/mock-data'
 import type { BatchActionKey, SettingValue, SubtaskType } from '@/data/mock-data'
 import {
   fetchActionCurrentRun,
@@ -233,7 +233,7 @@ export function LibraryWorkbenchPage() {
     loudness: 'loudness',
   }
 
-  /** 抽屉确认后提交：曲目路径 + 表单值 + 所选文件夹（清理用） */
+  /** 抽屉确认后提交：曲目路径 + 表单默认值/当前值 + 所选文件夹（清理用） */
   const submitAction = async (
     action: BatchActionKey,
     values: Record<string, SettingValue>,
@@ -242,13 +242,28 @@ export function LibraryWorkbenchPage() {
     const requestKey = ACTION_KEY_MAP[action]
     const trackPaths = scopedTracks.map((track) => track.path)
     const folderPaths = selectedFolders.map((folder) => folder.path)
+    // 未触碰的字段不会出现在 values 中；提交前补齐 schema 默认值，
+    // 避免后端把 undefined 按危险默认解释（如区分大小写、保留源文件）
+    const defaults: Record<string, SettingValue> = {}
+    for (const field of BATCH_ACTION_SETTINGS[action] ?? []) {
+      if ('defaultValue' in field && field.defaultValue !== undefined) {
+        defaults[field.key] = field.defaultValue
+      } else if (field.kind === 'select' || field.kind === 'radio') {
+        if (field.options[0] !== undefined) defaults[field.key] = field.options[0]
+      } else if (field.kind === 'number') {
+        defaults[field.key] = field.min ?? 0
+      } else if (field.kind === 'switch') {
+        defaults[field.key] = false
+      }
+    }
+    const params = { ...defaults, ...values, folderPaths }
     setSubmitting(true)
     try {
       const result = await runBatchActionApi({
         action: requestKey,
         trackPaths,
         demo: values.demo === true,
-        params: { ...values, folderPaths },
+        params,
       })
       if (!result.started) {
         toast.info(result.message ?? '操作未开始')
