@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { ComponentType } from 'react'
 import {
+  Clapperboard,
   Database,
   Disc3,
   Fingerprint,
@@ -16,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
+  FFMPEG_VERSION,
   GENERAL_SETTINGS,
   PLUGIN_VERSION,
   SCRAPE_SOURCES,
@@ -207,6 +209,13 @@ export function SettingsPage() {
               label="服务端版本"
               value={SERVER_VERSION}
               hint="Songloft 宿主服务（插件要求 ≥ 1.3.0）"
+              last={false}
+            />
+            <VersionRow
+              icon={Clapperboard}
+              label="FFmpeg 版本"
+              value={FFMPEG_VERSION}
+              hint="宿主机音视频工具，用于格式转换与 CUE 切割"
               last
             />
           </div>

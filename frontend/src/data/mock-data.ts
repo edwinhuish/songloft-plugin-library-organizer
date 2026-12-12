@@ -1672,6 +1672,8 @@ export const activityLogs: ActivityLogEntry[] = [
 /** 关于页展示的版本号：插件版本与 plugin.json 一致，服务端版本对齐最低宿主要求 */
 export const PLUGIN_VERSION = '0.1.0'
 export const SERVER_VERSION = '1.3.0'
+/** 宿主机上用于格式转换 / CUE 切割的 ffmpeg 版本 */
+export const FFMPEG_VERSION = '6.1.2'
 
 /** 网络检索源：全局可用的数据源清单，顺序即「联网检索」的查询顺序 */
 export type ScrapeSource = {

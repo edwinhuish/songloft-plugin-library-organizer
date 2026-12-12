@@ -290,7 +290,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 全部 mock 的唯一来源，导出：
 
 - 类型：`AudioFormat`、`FolderNode`、`Track`、`SubtaskType`、`SubtaskMeta`、`SubtaskStage`、`SettingValue`、`SettingField`、`ReplaceRule`、`FieldCondition`、`SubtaskSettings`、`SubtaskRunFlags`、`SubtaskFlags`、`IntervalUnit`、`ScheduleSpec`、`ScheduleTask`、`RunLogLevel`、`RunLogEntry`、`TaskRunLog`、`OperationSource`、`ActivityLogEntry`、`ScrapeSource`
-- 数据：`LIBRARY_ROOT`、`folderTree`、`tracks`、`SUBTASK_CATALOG`、`SUBTASK_STAGE`、`SUBTASK_SETTINGS`、`initialTasks`、`taskRunLogs`、`activityLogs`、`SCRAPE_SOURCES`、`GENERAL_SETTINGS`、`PLUGIN_VERSION`、`SERVER_VERSION`
+- 数据：`LIBRARY_ROOT`、`folderTree`、`tracks`、`SUBTASK_CATALOG`、`SUBTASK_STAGE`、`SUBTASK_SETTINGS`、`initialTasks`、`taskRunLogs`、`activityLogs`、`SCRAPE_SOURCES`、`GENERAL_SETTINGS`、`PLUGIN_VERSION`、`SERVER_VERSION`、`FFMPEG_VERSION`
 - 工具：`subtaskLabel(type)`、`normalizeSubtasks(types)`、`normalizeSubtaskOrder(order)`、`executionOrder(order, enabled)`、`canMoveSubtask(order, enabled, type, offset)`、`moveSubtask(order, enabled, type, offset)`、`reorderSubtaskOrder(order, from, to)`
 
 `SUBTASK_CATALOG` 的数组顺序仅是**新建任务时的默认顺序**。任务的位次由 `ScheduleTask.subtaskOrder` 决定（恒为 7 项、连续无空缺，含未启用项），实际执行顺序是它的已启用子集，即 `executionOrder(subtaskOrder, subtasks)`；`ScheduleTask.subtasks` 只存启用集合，落库前的顺序恒与位次一致。`normalizeSubtaskOrder()` 补齐缺失项（不重排已有顺序）。`reorderSubtaskOrder(order, from, to)` 是拖拽排序的唯一入口：取出 `from` 位次插入 `to` 位次、其余项顺延，越界或同位原样返回。`canMoveSubtask()` / `moveSubtask()` 是列表页设置弹窗上下按钮用的一对（中间未启用项可跨越，未启用项自身恒返回 `false`），任务弹窗已改用拖拽、不再调用它们。`normalizeSubtasks()` 只去重并剔除未知类型，**不重排**。`FolderNode` 是树结构（`children`），`Track.folderId` 指向**叶子**文件夹；两者一致性由 `lib/library.ts` 的计算函数保证。`ScheduleTask.subtaskSettings` 按子任务 type 分组存字段值，键必须与 `SUBTASK_SETTINGS` 的 `key` 一致；值类型统一为 `SettingValue = string | number | boolean | string[] | ReplaceRule[]`（`multiselect` 用 `string[]`，`rules` 用 `ReplaceRule[]` = `{ from, to }[]`）。所有把 `Array.isArray(value)` 当 `string[]` 用的地方都要加 `value.every((item) => typeof item === 'string')` 元素守卫，否则 `ReplaceRule[]` 混入会失配。`ScheduleTask.subtaskFlags` 存每个子任务的运行开关 `SubtaskRunFlags = { stopOnError: boolean; demo: boolean }`，与 `subtaskSettings` **分开存放**（它们不是 schema 字段），未配置的子任务按全 `false` 处理。`ScheduleSpec` 是判别联合（`kind` 为 `interval` / `daily` / `weekly` / `monthly` / `once`），只存结构化参数，不存文案。
@@ -437,7 +437,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 1. **曲库统计必须从 mock 即时汇总**（`buildStats()` 基于 `tracks` / `folderTree` / `flattenFolders` / `countTracks`），**不要**手写常量——mock 数据变化时统计必须跟着变。占用空间由 `Track.size` 字符串解析累加（GB×1024 进位），仅作展示。
 2. **声纹识别是全局默认参数**，复用 `SUBTASK_SETTINGS.voiceprint` 的 schema 与 `SettingsFields` 渲染器，值存页面 state（演示态）；**不要**在 mock 里另造一份重复 schema。
 3. **通用设置持久化到 `localStorage['media-library-settings']`**，读取失败静默回退空对象；检索源开关只改页面 state 并 toast 反馈。
-4. `PLUGIN_VERSION` / `SERVER_VERSION` 来自 mock-data（§4.6），版本行胶囊用 `font-mono tabular-nums`；改 `plugin.json` 版本时同步 `PLUGIN_VERSION`。
+4. `PLUGIN_VERSION` / `SERVER_VERSION` / `FFMPEG_VERSION` 来自 mock-data（§4.6），版本行胶囊用 `font-mono tabular-nums`；改 `plugin.json` 版本时同步 `PLUGIN_VERSION`。
 5. 页面骨架与日志页一致：`h-full overflow-y-auto` + `max-w-[1280px] mx-auto` + 22px 标题 + 分区 `SectionTitle`（图标 + 标题 + hint）。
 
 ### 4.19 `lib/router.ts`（自建 hash 路由）
