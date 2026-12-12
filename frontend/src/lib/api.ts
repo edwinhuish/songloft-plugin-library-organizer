@@ -14,11 +14,7 @@
    ============================================================ */
 
 import type { FolderNode, Track } from '@/data/library'
-import {
-  activityLogs as mockActivityLogs,
-  initialTasks,
-  taskRunLogs as mockTaskRunLogs,
-} from '@/data/mock-data'
+import { activityLogs as mockActivityLogs, taskRunLogs as mockTaskRunLogs } from '@/data/mock-data'
 import type { ActivityLogEntry, RunLogLevel, ScheduleTask, TaskRunLog } from '@/data/mock-data'
 
 export type ApiMode = 'host' | 'local' | 'mock'
@@ -652,7 +648,8 @@ export async function fetchTaskRuns(taskId: string): Promise<TaskRunLog[]> {
 export async function fetchTaskLogs(): Promise<TaskLogRun[]> {
   if (apiMode === 'mock') {
     const runs: TaskLogRun[] = []
-    for (const task of initialTasks) {
+    // 用同一份内存任务表，开发预览里新建的任务也能在日志页看到归属
+    for (const task of await mockTasks()) {
       for (const batch of mockTaskRunLogs[task.id] ?? []) {
         runs.push({
           id: batch.id,
