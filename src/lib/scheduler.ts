@@ -16,17 +16,21 @@ async function tick(): Promise<void> {
     const now = new Date()
     for (const task of tasks) {
       if (!isTaskDue(task, now, HEARTBEAT_MS)) continue
-      // lastRunAt 由 executor 在运行结束时写；此处立即入队防下一轮重复
+      const result = await enqueueRun(task.id, 'schedule')
+      if (result === 'not-found') continue
+      if (result === 'busy') {
+        // 批量操作占用写锁：不更新 lastRunAt，下个心跳仍会重新判定到期
+        continue
+      }
+      // 入队后立即落盘防止下一轮重复入队；executor 结束时还会写最终完成时间
       task.lastRunAt = now.toISOString()
-      await enqueueRun(task.id, 'schedule')
+      await setTasks(tasks)
       await logActivity({
         level: 'info',
         source: '刮削任务',
         message: `定时触发任务「${task.name}」`,
       })
     }
-    // 有到期任务时把 lastRunAt 落盘（executor 结束时还会再写最终值）
-    await setTasks(tasks)
   } catch (err) {
     songloft.log.error(`scheduler tick failed: ${err instanceof Error ? err.message : String(err)}`)
   }

@@ -690,8 +690,11 @@ route('POST', '/api/tasks/:id/run', async (req) => {
   if (!id) return jsonResponse({ error: 'bad id' }, 400)
   const body = parseBody(req)
   const demo = typeof body.demo === 'boolean' ? body.demo : undefined
-  const ok = await enqueueRun(id, 'manual', demo)
-  if (!ok) return jsonResponse({ error: 'task not found' }, 404)
+  const result = await enqueueRun(id, 'manual', demo)
+  if (result === 'not-found') return jsonResponse({ error: 'task not found' }, 404)
+  if (result === 'busy') {
+    return jsonResponse({ error: '另一个批量操作正在执行，请等待完成后再运行任务' }, 409)
+  }
   return jsonResponse({ success: true, current: getCurrentRun() })
 })
 

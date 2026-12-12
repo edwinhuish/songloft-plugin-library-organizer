@@ -4,6 +4,7 @@
    ============================================================ */
 
 import { appendTaskRunLog } from './logger'
+import { acquireRunLock, getRunOwner, releaseRunLock } from './run-lock'
 import { shouldAutoDisable } from './schedule-due'
 import { appendRunSummary, genId, getTasks, setTasks } from './storage'
 import { SUBTASK_ADAPTERS } from './subtasks'
@@ -25,13 +26,15 @@ export async function enqueueRun(
   taskId: string,
   trigger: RunTrigger,
   demo?: boolean,
-): Promise<boolean> {
+): Promise<'queued' | 'not-found' | 'busy'> {
   const tasks = await getTasks()
   const task = tasks.find((t) => t.id === taskId)
-  if (!task) return false
+  if (!task) return 'not-found'
+  // 批量操作运行时不入队，避免同一批文件被两条链路同时改写
+  if (getRunOwner() === 'action') return 'busy'
   queue.push({ task, trigger, demo: demo ?? task.demo })
   void drainQueue()
-  return true
+  return 'queued'
 }
 
 async function drainQueue(): Promise<void> {
@@ -40,7 +43,16 @@ async function drainQueue(): Promise<void> {
   try {
     while (queue.length > 0) {
       const job = queue.shift()
-      if (job) await executeTask(job.task, job.trigger, job.demo)
+      if (!job) continue
+      // 与批量操作互斥：等待期间释放 VM，批量操作结束后继续
+      while (!acquireRunLock('task')) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 500))
+      }
+      try {
+        await executeTask(job.task, job.trigger, job.demo)
+      } finally {
+        releaseRunLock('task')
+      }
     }
   } finally {
     running = false
