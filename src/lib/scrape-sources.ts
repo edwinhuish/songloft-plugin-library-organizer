@@ -1,8 +1,10 @@
 /* ============================================================
    联网检索源适配器：每个公开源一个 search 函数（fetch + 结构化解析）。
-   免签名源直接可用；需要凭据的源（QQ Cookie / Spotify OAuth）
-   在设置页配置后可用，缺凭据时按 requires 描述降级跳过。
+   免签名源直接可用；需要凭据的源（Spotify OAuth）在设置页配置后可用，
+   缺凭据时按 requires 描述降级跳过。QQ 音乐的 Cookie 为可选项，仅用于提升稳定性。
    ============================================================ */
+
+import type { NeteaseLyricFormat } from './types'
 
 export type ScrapeSearchHit = {
   title: string
@@ -11,6 +13,8 @@ export type ScrapeSearchHit = {
   coverUrl?: string
   /** 源内歌曲 id（歌词 provider 取 LRC 用） */
   sourceSongId?: string
+  /** 歌词直链（咪咕这类直接返回 LRC 文本的源使用） */
+  lyricUrl?: string
   /** 时长（秒）；源未提供时缺省 */
   durationSec?: number
 }
@@ -33,6 +37,8 @@ export type ScrapeSourceDef = {
     keyword: string,
     timeoutMs: number,
     creds?: SourceCredentials,
+    /** 该源自有配置（结构随源而变，消费方按源 id 收窄） */
+    custom?: unknown,
   ) => Promise<ScrapeSearchHit[]>
 }
 
@@ -100,8 +106,17 @@ type NeteaseSong = {
   album?: unknown
 }
 
-async function searchNetease(keyword: string, timeoutMs: number): Promise<ScrapeSearchHit[]> {
-  const url = `https://music.163.com/api/search/get?s=${encodeURIComponent(keyword)}&type=1&limit=8`
+async function searchNetease(
+  keyword: string,
+  timeoutMs: number,
+  creds?: SourceCredentials,
+  custom?: unknown,
+): Promise<ScrapeSearchHit[]> {
+  void creds
+  // 搜索结果数量限制：来自设置页该源自有配置，缺省 10 并夹取到 1..50
+  const rawLimit = isRecord(custom) ? asNumber(custom.searchLimit) : null
+  const limit = Math.min(50, Math.max(1, Math.round(rawLimit ?? 10)))
+  const url = `https://music.163.com/api/search/get?s=${encodeURIComponent(keyword)}&type=1&limit=${limit}`
   const data = await fetchJson(url, timeoutMs, { Referer: 'https://music.163.com' })
   if (!isRecord(data) || !isRecord(data.result) || !Array.isArray(data.result.songs)) return []
   return (data.result.songs as NeteaseSong[])
@@ -137,6 +152,7 @@ type KugouItem = {
   Duration?: unknown
   Image?: unknown
   MixSongID?: unknown
+  FileHash?: unknown
 }
 
 /** 酷狗搜索命中的标题/歌手带 <em> 高亮标签，按标签切分取纯文本 */
@@ -146,10 +162,18 @@ function stripKugouHighlight(value: unknown): string {
     .trim()
 }
 
-async function searchKugou(keyword: string, timeoutMs: number): Promise<ScrapeSearchHit[]> {
+export async function searchKugou(
+  keyword: string,
+  timeoutMs: number,
+  _creds?: SourceCredentials,
+  custom?: unknown,
+): Promise<ScrapeSearchHit[]> {
+  // 搜索结果数量来自设置页该源自有配置，缺省 10 条（接口上限 50）
+  const rawLimit = isRecord(custom) ? asNumber(custom.searchLimit) : null
+  const limit = Math.min(50, Math.max(1, Math.round(rawLimit ?? 10)))
   const url = `https://songsearch.kugou.com/song_search_v2?keyword=${encodeURIComponent(
     keyword,
-  )}&page=1&pagesize=8&platform=WebFilter&format=json`
+  )}&page=1&pagesize=${limit}&platform=WebFilter&format=json`
   const data = await fetchJson(url, timeoutMs, { 'User-Agent': UA })
   if (!isRecord(data) || !isRecord(data.data) || !Array.isArray(data.data.lists)) return []
   return (data.data.lists as KugouItem[])
@@ -171,6 +195,48 @@ async function searchKugou(keyword: string, timeoutMs: number): Promise<ScrapeSe
     .filter((hit) => hit.title !== '')
 }
 
+/**
+ * 酷狗歌词：`krcs.kugou.com/search` 需要歌曲的 FileHash 与时长才能匹配候选，
+ * 因此这里先自己搜一条取这两个参数，再走 `lyrics.kugou.com/download` 取
+ * base64 编码的 LRC 文本（QuickJS 无 atob，用 decodeBase64Text 手动解）。
+ */
+export async function fetchKugouLyric(keyword: string, timeoutMs: number): Promise<string | null> {
+  const searchUrl =
+    'https://songsearch.kugou.com/song_search_v2?keyword=' +
+    `${encodeURIComponent(keyword)}&page=1&pagesize=1&platform=WebFilter&format=json`
+  const searchData = await fetchJson(searchUrl, timeoutMs, { 'User-Agent': UA })
+  if (!isRecord(searchData) || !isRecord(searchData.data)) return null
+  const lists = searchData.data.lists
+  if (!Array.isArray(lists) || lists.length === 0) return null
+  const first = lists[0]
+  if (!isRecord(first)) return null
+  const hash = asString(first.FileHash)
+  if (!hash) return null
+  // duration 用于歌词匹配（秒），缺失时传 0 仍可命中最接近的候选
+  const duration = asNumber(first.Duration) ?? 0
+
+  const krcUrl =
+    'https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&' +
+    `duration=${Math.round(duration)}&hash=${encodeURIComponent(hash)}`
+  const krcData = await fetchJson(krcUrl, timeoutMs, { 'User-Agent': UA })
+  if (!isRecord(krcData) || !Array.isArray(krcData.candidates)) return null
+  const candidate = krcData.candidates[0]
+  if (!isRecord(candidate)) return null
+  const id = asString(candidate.id)
+  const accesskey = asString(candidate.accesskey)
+  if (!id || !accesskey) return null
+
+  const dlUrl =
+    'https://lyrics.kugou.com/download?ver=1&client=pc&fmt=lrc&charset=utf8' +
+    `&id=${encodeURIComponent(id)}&accesskey=${encodeURIComponent(accesskey)}`
+  const dlData = await fetchJson(dlUrl, timeoutMs, { 'User-Agent': UA })
+  if (!isRecord(dlData)) return null
+  const content = asString(dlData.content)
+  if (!content) return null
+  const text = decodeBase64Text(content).trim()
+  return text || null
+}
+
 /* ---------- iTunes Search API（公开、免鉴权） ---------- */
 
 type ItunesResult = {
@@ -181,8 +247,22 @@ type ItunesResult = {
   trackTimeMillis?: unknown
 }
 
-async function searchItunes(keyword: string, timeoutMs: number): Promise<ScrapeSearchHit[]> {
-  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(keyword)}&media=music&entity=song&limit=8`
+async function searchItunes(
+  keyword: string,
+  timeoutMs: number,
+  _creds?: SourceCredentials,
+  custom?: unknown,
+): Promise<ScrapeSearchHit[]> {
+  // 三项均来自设置页该源自有配置；country 影响曲库，因此必须拼在路径上
+  const rawLimit = isRecord(custom) ? asNumber(custom.searchLimit) : null
+  const limit = Math.min(50, Math.max(1, Math.round(rawLimit ?? 10)))
+  const rawCountry = isRecord(custom) ? asString(custom.country) : ''
+  const country = /^[A-Za-z]{2}$/.test(rawCountry) ? rawCountry.toUpperCase() : 'US'
+  const rawMedia = isRecord(custom) ? asString(custom.mediaType).trim() : ''
+  const media = rawMedia || 'music'
+  const url =
+    `https://itunes.apple.com/${country}/search?term=${encodeURIComponent(keyword)}` +
+    `&media=${encodeURIComponent(media)}&entity=song&limit=${limit}`
   const data = await fetchJson(url, timeoutMs)
   if (!isRecord(data) || !Array.isArray(data.results)) return []
   return (data.results as ItunesResult[])
@@ -210,22 +290,41 @@ type MusicBrainzRecording = {
   releases?: unknown
 }
 
-async function searchMusicBrainz(keyword: string, timeoutMs: number): Promise<ScrapeSearchHit[]> {
+/** MusicBrainz 上次请求时间戳（毫秒），用于按「请求间隔」节流；模块级共享 */
+let musicBrainzLastRequestAt = 0
+
+async function searchMusicBrainz(
+  keyword: string,
+  timeoutMs: number,
+  _creds?: SourceCredentials,
+  custom?: unknown,
+): Promise<ScrapeSearchHit[]> {
   // 关键词按「歌手 曲名」传入，限定 recording 与 artist 字段做 AND 匹配，避免命中同名专辑/艺人
   const parts = keyword.trim().split(/\s+/)
   const query =
     parts.length >= 2
       ? `recording:"${parts.slice(1).join(' ')}" AND artist:"${parts[0]}"`
       : `recording:"${keyword.trim()}"`
-  const url = `https://musicbrainz.org/ws/2/recording?query=${encodeURIComponent(query)}&fmt=json&limit=8`
+  // 自有配置：结果数量、User Agent、请求间隔（官方限速 1 次/秒）
+  const rawLimit = isRecord(custom) ? asNumber(custom.searchLimit) : null
+  const limit = Math.min(50, Math.max(1, Math.round(rawLimit ?? 10)))
+  const customUa = isRecord(custom) ? asString(custom.userAgent).trim() : ''
+  const rawInterval = isRecord(custom) ? asNumber(custom.requestIntervalSec) : null
+  const intervalMs = Math.min(10, Math.max(0, rawInterval ?? 1)) * 1000
+  // 距上次请求不足间隔时先等待，避免触发官方限流
+  const wait = musicBrainzLastRequestAt + intervalMs - Date.now()
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+  const url = `https://musicbrainz.org/ws/2/recording?query=${encodeURIComponent(query)}&fmt=json&limit=${limit}`
   const headers = {
-    'User-Agent': 'SongloftLibraryOrganizer/0.1 (plugin)',
+    'User-Agent': customUa || 'MusicTagSystem/1.0',
     Accept: 'application/json',
   }
   // 官方服务端偶发 503（busy / rate limit），失败后退避重试一次以降低空结果概率
+  musicBrainzLastRequestAt = Date.now()
   let data = await fetchJson(url, timeoutMs, headers)
   if (data === null) {
     await new Promise((resolve) => setTimeout(resolve, 800))
+    musicBrainzLastRequestAt = Date.now()
     data = await fetchJson(url, timeoutMs, headers)
   }
   if (!isRecord(data) || !Array.isArray(data.recordings)) return []
@@ -251,26 +350,87 @@ async function searchMusicBrainz(keyword: string, timeoutMs: number): Promise<Sc
     .filter((hit) => hit.title !== '')
 }
 
-/* ---------- QQ 音乐（musicu.fcg POST；免 Cookie 间歇风控，配 Cookie 稳定） ---------- */
+/* ---------- QQ 音乐（免登录可用；配 Cookie 可提升命中率与稳定性） ---------- */
 
 type QQSong = {
+  /** QQ 数字 songid；lyric 接口需要它（mid 只用于封面） */
+  id?: unknown
+  mid?: unknown
   name?: unknown
   interval?: unknown
   singer?: unknown
   album?: unknown
 }
 
+/** musicu 搜索 / 单曲详情共用同构字段，抽一个映射 */
+function mapQQSong(song: QQSong): ScrapeSearchHit {
+  const singers = Array.isArray(song.singer)
+    ? song.singer
+        .filter(isRecord)
+        .map((s) => asString(s.name))
+        .filter(Boolean)
+    : []
+  const album = isRecord(song.album) ? song.album : {}
+  const albumMid = asString(album.mid)
+  const interval = asNumber(song.interval)
+  const songmid = asString(song.mid)
+  return {
+    title: asString(song.name),
+    artist: singers.join('/'),
+    album: asString(album.name),
+    ...(albumMid
+      ? { coverUrl: `https://y.gtimg.cn/music/photo_new/T002R500x500M000${albumMid}.jpg` }
+      : {}),
+    ...(songmid ? { sourceSongId: songmid } : {}),
+    ...(interval && interval > 0 ? { durationSec: interval } : {}),
+  }
+}
+
+/** 免登录回退链：smartbox 联想取 mid（最多 4 条）→ 单曲详情补专辑/时长
+ *  musicu 桌面搜索对游客态有间歇频控（返回空列表），这条链路只读公开页面接口，无需 Cookie */
+async function searchQQGuest(
+  keyword: string,
+  timeoutMs: number,
+  limit: number,
+): Promise<ScrapeSearchHit[]> {
+  const headers = { Referer: 'https://y.qq.com/', 'User-Agent': UA }
+  const smartUrl =
+    'https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg' +
+    `?key=${encodeURIComponent(keyword)}&format=json&g_tk=5381&loginUin=0&hostUin=0` +
+    '&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0'
+  const guess = await fetchJson(smartUrl, timeoutMs, headers)
+  if (!isRecord(guess) || !isRecord(guess.data) || !isRecord(guess.data.song)) return []
+  const itemlist = guess.data.song.itemlist
+  if (!Array.isArray(itemlist)) return []
+  const mids = itemlist
+    .filter(isRecord)
+    .map((item) => asString(item.mid))
+    .filter(Boolean)
+    .slice(0, limit)
+  if (mids.length === 0) return []
+  const detailUrl =
+    'https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg' +
+    `?songmid=${encodeURIComponent(mids.join(','))}&format=json&platform=yqq&needNewCode=0`
+  const detail = await fetchJson(detailUrl, timeoutMs, headers)
+  if (!isRecord(detail) || !Array.isArray(detail.data)) return []
+  return (detail.data as QQSong[]).map(mapQQSong).filter((hit) => hit.title !== '')
+}
+
 async function searchQQ(
   keyword: string,
   timeoutMs: number,
   creds?: SourceCredentials,
+  custom?: unknown,
 ): Promise<ScrapeSearchHit[]> {
+  // 搜索结果数量限制：来自设置页该源自有配置，缺省 10 并夹取到 1..50
+  const rawLimit = isRecord(custom) ? asNumber(custom.searchLimit) : null
+  const limit = Math.min(50, Math.max(1, Math.round(rawLimit ?? 10)))
   const body = JSON.stringify({
     comm: { ct: 19, cv: 1869 },
     req: {
       module: 'music.search.SearchCgiService',
       method: 'DoSearchForQQMusicDesktop',
-      param: { search_type: 0, query: keyword, page_num: 1, num_per_page: 8 },
+      param: { search_type: 0, query: keyword, page_num: 1, num_per_page: limit },
     },
   })
   const cookie = creds?.cookie?.trim()
@@ -285,32 +445,20 @@ async function searchQQ(
     timeoutMs,
     headers,
   )
-  if (!isRecord(data) || !isRecord(data.req) || !isRecord(data.req.data)) return []
-  const bodyData = isRecord(data.req.data.body) ? data.req.data.body : {}
-  if (!Array.isArray(bodyData.song)) return []
-  return (bodyData.song as QQSong[])
-    .filter(isRecord)
-    .map((song) => {
-      const singers = Array.isArray(song.singer)
-        ? song.singer
-            .filter(isRecord)
-            .map((s) => asString(s.name))
-            .filter(Boolean)
-        : []
-      const album = isRecord(song.album) ? song.album : {}
-      const albumMid = asString(album.mid)
-      const interval = asNumber(song.interval)
-      return {
-        title: asString(song.name),
-        artist: singers.join('/'),
-        album: asString(album.name),
-        ...(albumMid
-          ? { coverUrl: `https://y.gtimg.cn/music/photo_new/T002R500x500M000${albumMid}.jpg` }
-          : {}),
-        ...(interval && interval > 0 ? { durationSec: interval } : {}),
-      }
-    })
-    .filter((hit) => hit.title !== '')
+  // body.song 在实测响应里是 { list: [...] }，历史版本是数组，两种都兼容
+  const bodyData =
+    isRecord(data) && isRecord(data.req) && isRecord(data.req.data) && isRecord(data.req.data.body)
+      ? data.req.data.body
+      : {}
+  const list = Array.isArray(bodyData.song)
+    ? (bodyData.song as QQSong[])
+    : isRecord(bodyData.song) && Array.isArray(bodyData.song.list)
+      ? (bodyData.song.list as QQSong[])
+      : []
+  const hits = list.map(mapQQSong).filter((hit) => hit.title !== '')
+  if (hits.length > 0) return hits
+  // 桌面搜索空结果（游客频控/接口变更）→ 走免登录公开接口回退
+  return searchQQGuest(keyword, timeoutMs, limit)
 }
 
 /* ---------- 酷我音乐（search.kuwo.cn 老接口，免签名；响应是单引号伪 JSON） ---------- */
@@ -377,7 +525,15 @@ function buildKuwoCover(item: KuwoSong): string {
   return ''
 }
 
-async function searchKuwo(keyword: string, timeoutMs: number): Promise<ScrapeSearchHit[]> {
+export async function searchKuwo(
+  keyword: string,
+  timeoutMs: number,
+  _creds?: SourceCredentials,
+  custom?: unknown,
+): Promise<ScrapeSearchHit[]> {
+  // 搜索结果数量来自设置页该源自有配置，缺省 10 条（接口上限 50）
+  const rawLimit = isRecord(custom) ? asNumber(custom.searchLimit) : null
+  const limit = Math.min(50, Math.max(1, Math.round(rawLimit ?? 10)))
   // 缺 ft/client/strategy 等参数时接口会跑到「电台/节目」库，命中与歌曲无关，必须补齐
   const query = [
     'vipver=1',
@@ -391,7 +547,7 @@ async function searchKuwo(keyword: string, timeoutMs: number): Promise<ScrapeSea
     'issubtitle=1',
     'show_copyright_off=1',
     'pn=0',
-    'rn=8',
+    `rn=${limit}`,
     `all=${encodeURIComponent(keyword)}`,
   ].join('&')
   const url = `https://search.kuwo.cn/r.s?${query}`
@@ -425,6 +581,43 @@ async function searchKuwo(keyword: string, timeoutMs: number): Promise<ScrapeSea
   }
 }
 
+/**
+ * 酷我歌词：songinfoandlrc 返回逐行 `{lineLyric, time}`（秒），
+ * 这里按 LRC 规范拼成 `[mm:ss.xx]` 行，与其它源输出格式保持一致。
+ */
+export async function fetchKuwoLyric(rid: string, timeoutMs: number): Promise<string | null> {
+  if (!rid.trim()) return null
+  try {
+    const res = await fetch(`https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=${rid}`, {
+      headers: {
+        'X-Fetch-Timeout-Ms': String(timeoutMs),
+        Referer: 'https://www.kuwo.cn/',
+        'User-Agent': UA,
+      },
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as {
+      data?: { lrclist?: { lineLyric?: unknown; time?: unknown }[] }
+    }
+    const list = data.data?.lrclist
+    if (!Array.isArray(list) || list.length === 0) return null
+    const lines = list
+      .map((item) => {
+        const text = asString(item.lineLyric)
+        const time = asNumber(item.time)
+        if (time === null || time < 0) return ''
+        const minutes = Math.floor(time / 60)
+        const seconds = time - minutes * 60
+        const stamp = `${String(minutes).padStart(2, '0')}:${seconds.toFixed(2).padStart(5, '0')}`
+        return `[${stamp}]${text}`
+      })
+      .filter((line) => line !== '')
+    return lines.length > 0 ? lines.join('\n') : null
+  } catch {
+    return null
+  }
+}
+
 /* ---------- 咪咕音乐（musicapp 公开搜索；免 Token，靠 ua=Ios_migu 头通过校验） ---------- */
 
 type MiguSong = {
@@ -434,6 +627,8 @@ type MiguSong = {
   imgItems?: unknown
   copyrightId?: unknown
   contentId?: unknown
+  /** 歌词直链（返回 LRC 纯文本），无歌词时为空 */
+  lyricUrl?: unknown
 }
 
 /** 从咪咕图片列表取封面，优先 imgSizeType=02（中等尺寸） */
@@ -444,7 +639,12 @@ function pickMiguCover(images: unknown): string {
   return asString((preferred ?? records[0])?.img)
 }
 
-async function searchMigu(keyword: string, timeoutMs: number): Promise<ScrapeSearchHit[]> {
+async function searchMigu(
+  keyword: string,
+  timeoutMs: number,
+  _creds?: SourceCredentials,
+  custom?: unknown,
+): Promise<ScrapeSearchHit[]> {
   const searchSwitch = JSON.stringify({
     song: 1,
     album: 0,
@@ -453,9 +653,16 @@ async function searchMigu(keyword: string, timeoutMs: number): Promise<ScrapeSea
     mvSong: 0,
     bestShow: 1,
   })
+  // 搜索结果数量来自设置页该源自有配置，缺省 10 条（接口上限 50）
+  const rawLimit = isRecord(custom) ? asNumber(custom.searchLimit) : null
+  const limit = Math.min(50, Math.max(1, Math.round(rawLimit ?? 10)))
+  // 该源自有「请求超时」优先于卡片基础配置的匹配超时
+  const rawTimeout = isRecord(custom) ? asNumber(custom.requestTimeoutSec) : null
+  const effectiveTimeoutMs =
+    rawTimeout !== null && rawTimeout > 0 ? Math.round(Math.min(60, rawTimeout) * 1000) : timeoutMs
   const url =
     'https://c.musicapp.migu.cn/v1.0/content/search_all.do' +
-    `?text=${encodeURIComponent(keyword)}&pageNo=1&pageSize=8&isCopyright=1&sort=1` +
+    `?text=${encodeURIComponent(keyword)}&pageNo=1&pageSize=${limit}&isCopyright=1&sort=1` +
     `&searchSwitch=${encodeURIComponent(searchSwitch)}`
   const headers: Record<string, string> = {
     appid: 'ce',
@@ -468,7 +675,7 @@ async function searchMigu(keyword: string, timeoutMs: number): Promise<ScrapeSea
     Accept: 'application/json, text/plain, */*',
     'User-Agent': UA,
   }
-  const data = await fetchJson(url, timeoutMs, headers)
+  const data = await fetchJson(url, effectiveTimeoutMs, headers)
   if (!isRecord(data) || data.code !== '000000') return []
   const songResult = isRecord(data.songResultData) ? data.songResultData : {}
   if (!Array.isArray(songResult.result)) return []
@@ -485,15 +692,32 @@ async function searchMigu(keyword: string, timeoutMs: number): Promise<ScrapeSea
       const albumName = asString(albums[0]?.name)
       const cover = pickMiguCover(item.imgItems)
       const songId = asString(item.copyrightId) || asString(item.contentId)
+      const lyricUrl = asString(item.lyricUrl)
       return {
         title: asString(item.name),
         artist: singers.join('/'),
         album: albumName,
         ...(cover ? { coverUrl: cover } : {}),
         ...(songId ? { sourceSongId: songId } : {}),
+        ...(lyricUrl ? { lyricUrl } : {}),
       }
     })
     .filter((hit) => hit.title !== '')
+}
+
+/** 咪咕歌词：按搜索返回的 lyricUrl 直接取 LRC 纯文本（无歌词返回 null） */
+export async function fetchMiguLyric(lyricUrl: string, timeoutMs: number): Promise<string | null> {
+  if (!lyricUrl.trim()) return null
+  try {
+    const res = await fetch(lyricUrl, {
+      headers: { 'X-Fetch-Timeout-Ms': String(timeoutMs), Referer: 'https://y.migu.cn/' },
+    })
+    if (!res.ok) return null
+    const text = (await res.text()).trim()
+    return text || null
+  } catch {
+    return null
+  }
 }
 
 /* ---------- Spotify（Client Credentials OAuth；凭据在设置页配置） ---------- */
@@ -578,11 +802,17 @@ async function searchSpotify(
   keyword: string,
   timeoutMs: number,
   creds?: SourceCredentials,
+  custom?: unknown,
 ): Promise<ScrapeSearchHit[]> {
   if (!creds?.clientId?.trim() || !creds?.clientSecret?.trim()) return []
   const token = await fetchSpotifyToken(creds, timeoutMs)
   if (!token) return []
-  const url = `https://api.spotify.com/v1/search?q=${encodeURIComponent(keyword)}&type=track&limit=8`
+  // 搜索结果数量与市场地区来自设置页该源自有配置，缺省 10 条 / US
+  const rawLimit = isRecord(custom) ? asNumber(custom.searchLimit) : null
+  const limit = Math.min(50, Math.max(1, Math.round(rawLimit ?? 10)))
+  const rawMarket = isRecord(custom) ? asString(custom.market).trim().toUpperCase() : ''
+  const market = /^[A-Z]{2}$/.test(rawMarket) ? rawMarket : 'US'
+  const url = `https://api.spotify.com/v1/search?q=${encodeURIComponent(keyword)}&type=track&limit=${limit}&market=${market}`
   const data = await fetchJson(url, timeoutMs, { Authorization: `Bearer ${token}` })
   if (!isRecord(data) || !isRecord(data.tracks) || !Array.isArray(data.tracks.items)) return []
   return (data.tracks.items as SpotifyTrack[])
@@ -613,7 +843,7 @@ async function searchSpotify(
 /** 检索源注册表：id 与设置页 ScrapeSource 一致；顺序无关（查询顺序由任务配置决定） */
 export const SCRAPE_SOURCE_DEFS: ScrapeSourceDef[] = [
   { id: 'netease', name: '网易云音乐', search: searchNetease },
-  { id: 'qq', name: 'QQ音乐', requires: ['cookie'], search: searchQQ },
+  { id: 'qq', name: 'QQ音乐', search: searchQQ },
   { id: 'kugou', name: '酷狗音乐', search: searchKugou },
   { id: 'kuwo', name: '酷我音乐', search: searchKuwo },
   { id: 'migu', name: '咪咕音乐', search: searchMigu },
@@ -632,11 +862,119 @@ export function findSourceDefById(id: string): ScrapeSourceDef | null {
   return SCRAPE_SOURCE_DEFS.find((d) => d.id === id) ?? null
 }
 
-/** 歌词 provider 专用：按网易歌曲 id 取 LRC 文本（无歌词返回 null） */
-export async function fetchNeteaseLyric(songId: string, timeoutMs: number): Promise<string | null> {
-  const url = `https://music.163.com/api/song/lyric?id=${encodeURIComponent(songId)}&lv=1&kv=1&tv=-1`
+/** 歌词 provider 专用：按网易歌曲 id 取 LRC 文本（无歌词返回 null）
+ *  formats 为设置页「歌词格式优先级」，按顺序取第一个有内容的；缺省仅基础歌词 */
+export async function fetchNeteaseLyric(
+  songId: string,
+  timeoutMs: number,
+  formats: readonly NeteaseLyricFormat[] = ['基础歌词'],
+): Promise<string | null> {
+  // lv=原词，kv=翻译（klyric），tv=罗马音（romalrc），yv=逐字（yrc）
+  const url = `https://music.163.com/api/song/lyric?id=${encodeURIComponent(songId)}&lv=1&kv=1&tv=-1&yv=1`
   const data = await fetchJson(url, timeoutMs, { Referer: 'https://music.163.com' })
-  if (!isRecord(data) || !isRecord(data.lrc)) return null
-  const lyric = asString(data.lrc.lyric)
-  return lyric.trim() !== '' ? lyric : null
+  if (!isRecord(data)) return null
+  const pickText = (key: string): string => {
+    const node = data[key]
+    return isRecord(node) ? asString(node.lyric).trim() : ''
+  }
+  const base = pickText('lrc')
+  const trans = pickText('klyric')
+  const roma = pickText('romalrc')
+  const verbatim = pickText('yrc')
+  // 按优先级取第一个可用项；基础+翻译需两者都在，取交集部分合并
+  for (const format of formats) {
+    if (format === '基础歌词' && base) return base
+    if (format === '翻译歌词' && trans) return trans
+    if (format === '基础歌词+翻译歌词' && base && trans)
+      return mergeLyricWithTranslation(base, trans)
+    if (format === '罗马音歌词' && roma) return roma
+    if (format === '逐字歌词' && verbatim) return verbatim
+  }
+  // 优先级都没命中时回退基础歌词，避免明明有词却返回空
+  return base || null
+}
+
+/** 歌词 provider 专用：按 QQ 歌曲 mid 取 LRC 文本（无歌词返回 null）
+ *  QQ 的 lyric 接口走 musicu.fcg，返回 base64 编码的 LRC；带 Cookie 时命中率更高 */
+export async function fetchQQLyric(
+  songmid: string,
+  timeoutMs: number,
+  cookie?: string,
+): Promise<string | null> {
+  const body = JSON.stringify({
+    comm: { ct: 24, cv: 0 },
+    req: {
+      module: 'music.musichallSong.PlayLyricInfo',
+      method: 'GetPlayLyricInfo',
+      param: { songMID: songmid, songID: 0 },
+    },
+  })
+  const trimmed = cookie?.trim()
+  const data = await fetchPostJson('https://u.y.qq.com/cgi-bin/musicu.fcg', body, timeoutMs, {
+    Referer: 'https://y.qq.com/',
+    'User-Agent': UA,
+    ...(trimmed ? { Cookie: trimmed } : {}),
+  })
+  if (!isRecord(data) || !isRecord(data.req) || !isRecord(data.req.data)) return null
+  const lyric = asString(data.req.data.lyric).trim()
+  if (!lyric) return null
+  const decoded = decodeBase64Text(lyric)
+  return decoded.trim() || null
+}
+
+/** base64 → UTF-8 文本（QuickJS 无 atob/TextDecoder，手写解码） */
+export function decodeBase64Text(input: string): string {
+  const table = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  const clean = input.replace(/[^A-Za-z0-9+/]/g, '')
+  const bytes: number[] = []
+  let buffer = 0
+  let bits = 0
+  for (let i = 0; i < clean.length; i++) {
+    buffer = (buffer << 6) | table.indexOf(clean[i])
+    bits += 6
+    if (bits >= 8) {
+      bits -= 8
+      bytes.push((buffer >> bits) & 0xff)
+    }
+  }
+  // 按 UTF-8 还原码点
+  let out = ''
+  for (let i = 0; i < bytes.length; i++) {
+    const byte = bytes[i]
+    if (byte < 0x80) {
+      out += String.fromCharCode(byte)
+    } else if (byte >= 0xc0 && byte < 0xe0 && i + 1 < bytes.length) {
+      out += String.fromCharCode(((byte & 0x1f) << 6) | (bytes[++i] & 0x3f))
+    } else if (byte >= 0xe0 && byte < 0xf0 && i + 2 < bytes.length) {
+      out += String.fromCharCode(
+        ((byte & 0x0f) << 12) | ((bytes[++i] & 0x3f) << 6) | (bytes[++i] & 0x3f),
+      )
+    } else if (byte >= 0xf0 && i + 3 < bytes.length) {
+      const cp =
+        ((byte & 0x07) << 18) |
+        ((bytes[++i] & 0x3f) << 12) |
+        ((bytes[++i] & 0x3f) << 6) |
+        (bytes[++i] & 0x3f)
+      out += String.fromCodePoint(cp)
+    }
+  }
+  return out
+}
+
+/** 把翻译按时间戳合并到原始歌词下一行（同时间戳对齐；无对应翻译则跳过） */
+function mergeLyricWithTranslation(base: string, trans: string): string {
+  const lines = trans.split('\n')
+  const map = new Map<string, string>()
+  for (const line of lines) {
+    const match = line.match(/^\[([\d.:]+)\](.*)$/)
+    if (match && match[2].trim()) map.set(match[1], match[2].trim())
+  }
+  return base
+    .split('\n')
+    .flatMap((line) => {
+      const match = line.match(/^\[([\d.:]+)\](.*)$/)
+      const extra = match ? map.get(match[1]) : undefined
+      return extra ? [line, `[${match?.[1]}]${extra}`] : [line]
+    })
+    .join('\n')
 }

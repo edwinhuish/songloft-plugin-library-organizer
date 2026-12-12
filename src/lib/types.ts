@@ -72,6 +72,18 @@ export type LibraryStats = {
 export type ReplaceRule = { from: string; to: string }
 export type SettingValue = string | number | boolean | string[] | ReplaceRule[]
 
+/** 声纹识别处理范围（与前端 SUBTASK_SETTINGS.voiceprint 的 scope 选项一一对应） */
+export type VoiceprintScope = '兜底模式' | '修正模式' | '全面模式'
+
+/** 声纹识别的全局默认参数（任务级 subtaskSettings.voiceprint 缺省时回退到这里） */
+export type VoiceprintSettings = {
+  /** AcoustID 匹配置信度阈值（0-1），低于该值不回写 */
+  threshold: number
+}
+export const DEFAULT_VOICEPRINT_SETTINGS: VoiceprintSettings = {
+  threshold: 0.8,
+}
+
 /** 通用设置键（对应前端 GENERAL_SETTINGS schema 的 key） */
 export type GeneralSettings = {
   writeBackToLibrary: boolean
@@ -80,6 +92,8 @@ export type GeneralSettings = {
   demoByDefault: boolean
   logRetention: number
   scrapeTimeout: number
+  /** 声纹识别的全局默认参数 */
+  voiceprint: VoiceprintSettings
 }
 export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   writeBackToLibrary: true,
@@ -88,7 +102,11 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   demoByDefault: false,
   logRetention: 2000,
   scrapeTimeout: 15,
+  voiceprint: DEFAULT_VOICEPRINT_SETTINGS,
 }
+
+/** 宿主声纹能力（songs.localLibrary 的 fingerprint_available） */
+export type FingerprintAvailability = 'unknown' | 'available' | 'unavailable'
 
 export type ScrapeSource = {
   id: string
@@ -104,9 +122,175 @@ export type SourceCredentials = {
 }
 export type SourceCredentialsMap = Record<string, SourceCredentials>
 
+/** 网易云歌词格式优先级（多选，按顺序取第一个有内容的） */
+export const NETEASE_LYRIC_FORMATS = [
+  '基础歌词',
+  '翻译歌词',
+  '基础歌词+翻译歌词',
+  '罗马音歌词',
+  '逐字歌词',
+] as const
+
+export type NeteaseLyricFormat = (typeof NETEASE_LYRIC_FORMATS)[number]
+
+/** 网易云音乐自有配置 */
+export type NeteaseCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** 歌词格式优先级（多选，按顺序取第一个有内容的） */
+  lyricFormats?: NeteaseLyricFormat[]
+}
+
+export const DEFAULT_NETEASE_OPTIONS: Required<NeteaseCustomOptions> = {
+  searchLimit: 10,
+  lyricFormats: ['基础歌词'],
+}
+
+/** QQ 音乐自有配置 */
+export type QQCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** 是否启用歌词功能（关闭后该源不提供歌词） */
+  lyricEnabled?: boolean
+}
+
+export const DEFAULT_QQ_OPTIONS: Required<QQCustomOptions> = {
+  searchLimit: 10,
+  lyricEnabled: true,
+}
+
+/** Spotify 自有配置 */
+export type SpotifyCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** 市场地区代码（影响可用曲目与排序，如 US / CN / JP） */
+  market?: string
+}
+
+export const DEFAULT_SPOTIFY_OPTIONS: Required<SpotifyCustomOptions> = {
+  searchLimit: 10,
+  market: 'US',
+}
+
+/** MusicBrainz 自有配置 */
+export type MusicBrainzCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** User Agent 字符串（官方要求可识别的 UA，便于限流时联系） */
+  userAgent?: string
+  /** 请求间隔（秒）；官方限速 1 次/秒 */
+  requestIntervalSec?: number
+}
+
+export const DEFAULT_MUSICBRAINZ_OPTIONS: Required<MusicBrainzCustomOptions> = {
+  searchLimit: 10,
+  userAgent: 'MusicTagSystem/1.0',
+  requestIntervalSec: 1,
+}
+
+/** 咪咕音乐自有配置 */
+export type MiguCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** 该源请求超时（秒）；未设置时回退基础配置 timeoutSec */
+  requestTimeoutSec?: number
+  /** 是否启用歌词功能（关闭后该源不提供歌词） */
+  lyricEnabled?: boolean
+}
+
+export const DEFAULT_MIGU_OPTIONS: Required<MiguCustomOptions> = {
+  searchLimit: 10,
+  requestTimeoutSec: 10,
+  lyricEnabled: true,
+}
+
+/** 酷我音乐自有配置 */
+export type KuwoCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** 是否启用歌词功能（关闭后该源不提供歌词） */
+  lyricEnabled?: boolean
+}
+
+export const DEFAULT_KUWO_OPTIONS: Required<KuwoCustomOptions> = {
+  searchLimit: 10,
+  lyricEnabled: true,
+}
+
+/** 酷狗音乐自有配置 */
+export type KugouCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** 是否启用歌词功能（关闭后该源不提供歌词） */
+  lyricEnabled?: boolean
+}
+
+export const DEFAULT_KUGOU_OPTIONS: Required<KugouCustomOptions> = {
+  searchLimit: 10,
+  lyricEnabled: true,
+}
+
+/** iTunes Search API 自有配置 */
+export type ItunesCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** iTunes Store 国家代码（两位，影响曲库与可用性） */
+  country?: string
+  /** 媒体类型过滤（music / podcast / audiobook 等，默认 music） */
+  mediaType?: string
+}
+
+export const DEFAULT_ITUNES_OPTIONS: Required<ItunesCustomOptions> = {
+  searchLimit: 10,
+  country: 'US',
+  mediaType: 'music',
+}
+
+/** 各源自有配置（按源 id 区分；八个源都有，其余源为 {}） */
+export type SourceCustomOptions =
+  | NeteaseCustomOptions
+  | QQCustomOptions
+  | SpotifyCustomOptions
+  | MusicBrainzCustomOptions
+  | MiguCustomOptions
+  | KuwoCustomOptions
+  | KugouCustomOptions
+  | ItunesCustomOptions
+
+/** 单源基础配置（设置页每张卡片的通用三项；缺失字段回退全局默认） */
+export type SourceOptions = {
+  /** 匹配超时（秒）；回退 general.scrapeTimeout */
+  timeoutSec?: number
+  /** 失败重试次数（不含首次） */
+  retries?: number
+  /** 结果在本次运行内缓存，避免同一关键词重复请求 */
+  cache?: boolean
+  /**
+   * 该源自有配置。结构随源而变：netease 为 NeteaseCustomOptions、
+   * qq 为 QQCustomOptions、spotify 为 SpotifyCustomOptions、
+   * musicbrainz 为 MusicBrainzCustomOptions；消费方需按源 id 收窄。
+   */
+  custom?: SourceCustomOptions
+}
+export type SourceOptionsMap = Record<string, SourceOptions>
+
+export const DEFAULT_SOURCE_OPTIONS: Required<Omit<SourceOptions, 'custom'>> = {
+  timeoutSec: 15,
+  retries: 1,
+  cache: true,
+}
+
 /** 子任务类型（与前端 SUBTASK_CATALOG 对齐） */
 export type SubtaskType =
-  'copy' | 'split-cue' | 'voiceprint' | 'scrape' | 'garbled' | 'zh-convert' | 'organize'
+  | 'copy'
+  | 'split-cue'
+  | 'voiceprint'
+  | 'scrape'
+  | 'garbled'
+  | 'zh-convert'
+  | 'organize'
+  | 'index'
+  | 'loudness'
 
 export type IntervalUnit = 'minute' | 'hour' | 'day'
 
@@ -127,7 +311,7 @@ export type ScheduleTask = {
   demo: boolean
   /** 已启用子任务（顺序即执行顺序） */
   subtasks: SubtaskType[]
-  /** 全部子任务位次（连续覆盖 7 项） */
+  /** 全部子任务位次（连续覆盖 9 项） */
   subtaskOrder: SubtaskType[]
   /** 各子任务设置值（key=子任务 type） */
   subtaskSettings?: Record<string, Record<string, unknown>>

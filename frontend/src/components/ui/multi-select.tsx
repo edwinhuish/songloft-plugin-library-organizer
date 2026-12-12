@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react'
 import { Check, ChevronDown, Search, X } from 'lucide-react'
 import {
@@ -24,11 +24,17 @@ type MultiSelectProps = {
   id?: string
   /** 供屏幕阅读器识别该下拉的用途 */
   'aria-label'?: string
+  /**
+   * 保序模式：输出按「勾选先后」排列而非 options 顺序。
+   * 用于需要表达优先级的场景（如歌词格式优先级）。
+   */
+  ordered?: boolean
 }
 
 /**
  * 多选下拉：已选项在触发区以标签展示（可单个删除或全部清空），
- * 下拉内提供搜索、全选与反选。输出始终按 options 顺序排列。
+ * 下拉内提供搜索、全选与反选。默认按 options 顺序输出；
+ * ordered 模式下按勾选先后输出，可表达优先级。
  */
 export function MultiSelect({
   options,
@@ -42,10 +48,53 @@ export function MultiSelect({
   className,
   id,
   'aria-label': ariaLabel,
+  ordered = false,
 }: MultiSelectProps) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const triggerRef = useRef<HTMLDivElement>(null)
+  /** 触发区标签最多能完整放下几个（放不下的收为 +N） */
+  const areaRef = useRef<HTMLDivElement>(null)
+  const [visibleCount, setVisibleCount] = useState(value.length)
+
+  // 标签宽度随内容变化，用隐藏测量层实测后用贪心算法决定可显示数量。
+  // set-state-in-effect 例外说明：这里只在挂载/尺寸变化时同步 DOM 测量值，
+  // 没有异步请求，且必须在下一次绘制前完成以避免闪烁。
+  useLayoutEffect(() => {
+    const area = areaRef.current
+    if (!area || value.length === 0) return
+    const measure = (): void => {
+      const chips = Array.from(area.querySelectorAll<HTMLElement>('[data-measure]'))
+      const available = area.clientWidth
+      const gap = 4 // gap-1
+      const moreWidth = 34 // “+N” 徽标预留宽度
+      const widths = chips.map((chip) => chip.getBoundingClientRect().width)
+      // 逐项向后放到放不下为止：溢出部分才折叠成 +N
+      let used = 0
+      let count = 0
+      for (let i = 0; i < widths.length; i++) {
+        const next = used + widths[i] + (i === 0 ? 0 : gap)
+        if (next > available) break
+        used = next
+        count = i + 1
+      }
+      if (count === widths.length) {
+        setVisibleCount(widths.length)
+        return
+      }
+      // 需要显示 +N 时回退：保证“前 count 个标签 + 间距 + 徽标”仍放得下
+      while (count > 0) {
+        const rest = widths.slice(0, count).reduce((sum, w, i) => sum + w + (i === 0 ? 0 : gap), 0)
+        if (rest + gap + moreWidth <= available) break
+        count -= 1
+      }
+      setVisibleCount(count)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [value])
 
   const allSelected = options.length > 0 && value.length === options.length
   const hasHints = options.some((option) => optionHints?.[option])
@@ -72,12 +121,25 @@ export function MultiSelect({
 
   const toggle = (option: string) => {
     const picked = value.includes(option)
-    onChange(options.filter((item) => (item === option ? !picked : value.includes(item))))
+    if (picked) {
+      onChange(value.filter((item) => item !== option))
+    } else {
+      // 保序模式追加到末尾（优先级最低），否则按 options 顺序重排
+      onChange(
+        ordered
+          ? [...value, option]
+          : options.filter((item) => item === option || value.includes(item)),
+      )
+    }
   }
 
-  /** 单个标签删除：同样按 options 顺序输出 */
+  /** 单个标签删除：保序模式直接过滤，否则按 options 顺序输出 */
   const remove = (option: string) => {
-    onChange(options.filter((item) => item !== option && value.includes(item)))
+    onChange(
+      ordered
+        ? value.filter((item) => item !== option)
+        : options.filter((item) => item !== option && value.includes(item)),
+    )
   }
 
   /** 阻止指针事件冒泡到 Radix 触发器，避免点标签删除时把菜单打开 */
@@ -110,31 +172,61 @@ export function MultiSelect({
             className,
           )}
         >
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+          <div
+            ref={areaRef}
+            className="relative flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
+          >
             {value.length === 0 ? (
-              <span className="px-1 py-0.5 text-muted-foreground">{placeholder}</span>
+              <span className="truncate px-1 py-0.5 text-muted-foreground">{placeholder}</span>
             ) : (
-              value.map((option) => (
+              <>
+                {/* 按实际可用宽度贪心放置标签，放不下的收为 +N */}
+                {value.slice(0, visibleCount).map((option) => (
+                  <span
+                    key={option}
+                    className="inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-md bg-surface-container py-0.5 pr-0.5 pl-1.5 text-[11.5px] leading-4 whitespace-nowrap text-foreground"
+                  >
+                    <span className="min-w-0 truncate">{option}</span>
+                    <button
+                      type="button"
+                      aria-label={`移除「${option}」`}
+                      onPointerDown={stop}
+                      onClick={(event) => {
+                        stop(event)
+                        remove(option)
+                      }}
+                      className="grid size-3.5 shrink-0 place-items-center rounded-[3px] text-muted-foreground transition-colors hover:bg-outline-variant/60 hover:text-foreground"
+                    >
+                      <X className="size-2.5" strokeWidth={2.5} />
+                    </button>
+                  </span>
+                ))}
+                {value.length > visibleCount && (
+                  <span
+                    className="shrink-0 rounded-md bg-surface-container px-1.5 py-0.5 text-[11.5px] leading-4 tabular-nums whitespace-nowrap text-muted-foreground"
+                    title={value.slice(visibleCount).join('、')}
+                  >
+                    +{value.length - visibleCount}
+                  </span>
+                )}
+              </>
+            )}
+
+            {/* 隐藏测量层：与实际标签同字体同内边距，仅用于计算宽度 */}
+            <div aria-hidden className="pointer-events-none invisible absolute flex gap-1">
+              {value.map((option) => (
                 <span
                   key={option}
-                  className="inline-flex max-w-full items-center gap-0.5 rounded-md bg-surface-container py-0.5 pr-0.5 pl-1.5 text-[11.5px] leading-4 text-foreground"
+                  data-measure={option}
+                  className="inline-flex items-center gap-0.5 rounded-md bg-surface-container py-0.5 pr-0.5 pl-1.5 text-[11.5px] leading-4 whitespace-nowrap"
                 >
-                  <span className="truncate">{option}</span>
-                  <button
-                    type="button"
-                    aria-label={`移除「${option}」`}
-                    onPointerDown={stop}
-                    onClick={(event) => {
-                      stop(event)
-                      remove(option)
-                    }}
-                    className="grid size-3.5 shrink-0 place-items-center rounded-[3px] text-muted-foreground transition-colors hover:bg-outline-variant/60 hover:text-foreground"
-                  >
+                  <span>{option}</span>
+                  <span className="grid size-3.5 place-items-center">
                     <X className="size-2.5" strokeWidth={2.5} />
-                  </button>
+                  </span>
                 </span>
-              ))
-            )}
+              ))}
+            </div>
           </div>
 
           {value.length > 0 && (
@@ -175,7 +267,13 @@ export function MultiSelect({
             onPointerDown={stop}
             onClick={(event) => {
               stop(event)
-              onChange(allSelected ? [] : [...options])
+              onChange(
+                allSelected
+                  ? []
+                  : ordered
+                    ? [...value, ...options.filter((o) => !value.includes(o))]
+                    : [...options],
+              )
             }}
             className="shrink-0 cursor-pointer rounded-md px-1.5 py-1 text-[11px] text-muted-foreground outline-none transition-[color] select-none hover:bg-accent hover:text-foreground focus-visible:bg-accent"
           >
@@ -186,7 +284,11 @@ export function MultiSelect({
             onPointerDown={stop}
             onClick={(event) => {
               stop(event)
-              onChange(options.filter((option) => !value.includes(option)))
+              onChange(
+                ordered
+                  ? [...value, ...options.filter((o) => !value.includes(o))]
+                  : options.filter((option) => !value.includes(option)),
+              )
             }}
             className="shrink-0 cursor-pointer rounded-md px-1.5 py-1 text-[11px] text-muted-foreground outline-none transition-[color] select-none hover:bg-accent hover:text-foreground focus-visible:bg-accent"
           >
@@ -199,6 +301,8 @@ export function MultiSelect({
             {visible.map((option) => {
               const checked = value.includes(option)
               const hint = optionHints?.[option]
+              // 保序模式在选项左侧显示优先级序号，便于确认顺序
+              const rank = ordered && checked ? value.indexOf(option) + 1 : 0
               return (
                 <button
                   key={option}
@@ -215,6 +319,14 @@ export function MultiSelect({
                     hint ? 'items-start py-2' : 'items-center py-1.5',
                   )}
                 >
+                  {rank > 0 && (
+                    <span
+                      aria-label={`优先级 ${rank}`}
+                      className="w-3.5 shrink-0 text-center text-[11px] tabular-nums text-primary"
+                    >
+                      {rank}
+                    </span>
+                  )}
                   {/* 有副标题时勾选框靠上对齐标题行 */}
                   {hint && (
                     <span

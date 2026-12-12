@@ -58,7 +58,7 @@ export function AppShell({
             <span className="grid size-9 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground elevation-1">
               <Disc3 className="size-[18px]" strokeWidth={1.9} />
             </span>
-            <div className="hidden min-w-0 leading-tight sm:block">
+            <div className="min-w-0 leading-tight">
               <p className="truncate text-[13.5px] font-medium">曲库管理台</p>
               <p className="truncate text-[10px] tracking-wide text-muted-foreground uppercase">
                 Media Library

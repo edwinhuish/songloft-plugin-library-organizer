@@ -6,6 +6,7 @@ import {
   Disc3,
   Fingerprint,
   Info,
+  KeyRound,
   Music2,
   Server,
   Settings2,
@@ -15,6 +16,7 @@ import { toast } from 'sonner'
 import { SettingsFields } from '@/components/settings-fields'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { MultiSelect } from '@/components/ui/multi-select'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
@@ -23,7 +25,6 @@ import {
   PLUGIN_VERSION,
   SCRAPE_SOURCES,
   SERVER_VERSION,
-  SUBTASK_SETTINGS,
   folderTree,
   tracks,
 } from '@/data/mock-data'
@@ -31,17 +32,108 @@ import type { ScrapeSource, SettingValue, SubtaskSettings } from '@/data/mock-da
 import {
   apiMode,
   fetchBootstrap,
+  saveAcoustIdKeyApi,
   saveCredentialsApi,
   saveSettingsApi,
-  saveSourcesApi,
+  saveSourceOptionsApi,
+  testAcoustIdKeyApi,
   testSourceApi,
 } from '@/lib/api'
-import type { BootstrapResponse, SourceCredentials, SourceTestResult } from '@/lib/api'
+import type {
+  AcoustIdTestResult,
+  BootstrapResponse,
+  ItunesCustomOptions,
+  KugouCustomOptions,
+  KuwoCustomOptions,
+  MiguCustomOptions,
+  MusicBrainzCustomOptions,
+  NeteaseCustomOptions,
+  QQCustomOptions,
+  SourceCredentials,
+  SourceOptions,
+  SourceTestResult,
+  SpotifyCustomOptions,
+} from '@/lib/api'
 import { countTracks, flattenFolders } from '@/lib/library'
 import { cn } from '@/lib/utils'
 
-const VOICEPRINT_FIELDS = SUBTASK_SETTINGS.voiceprint
 const STORAGE_KEY = 'media-library-settings'
+
+/** 网易云自有配置默认值（与后端 DEFAULT_NETEASE_OPTIONS 一致） */
+const DEFAULT_NETEASE: Required<NeteaseCustomOptions> = {
+  searchLimit: 10,
+  lyricFormats: ['基础歌词'],
+}
+
+/** QQ 音乐自有配置默认值（与后端 DEFAULT_QQ_OPTIONS 一致） */
+const DEFAULT_QQ: Required<QQCustomOptions> = {
+  searchLimit: 10,
+  lyricEnabled: true,
+}
+
+/** Spotify 自有配置默认值（与后端 DEFAULT_SPOTIFY_OPTIONS 一致） */
+const DEFAULT_SPOTIFY: Required<SpotifyCustomOptions> = {
+  searchLimit: 10,
+  market: 'US',
+}
+
+/** MusicBrainz 自有配置默认值（与后端 DEFAULT_MUSICBRAINZ_OPTIONS 一致） */
+const DEFAULT_MUSICBRAINZ: Required<MusicBrainzCustomOptions> = {
+  searchLimit: 10,
+  userAgent: 'MusicTagSystem/1.0',
+  requestIntervalSec: 1,
+}
+
+/** 咪咕音乐自有配置默认值（与后端 DEFAULT_MIGU_OPTIONS 一致） */
+const DEFAULT_MIGU: Required<MiguCustomOptions> = {
+  searchLimit: 10,
+  requestTimeoutSec: 10,
+  lyricEnabled: true,
+}
+
+/** 酷我音乐自有配置默认值（与后端 DEFAULT_KUWO_OPTIONS 一致） */
+const DEFAULT_KUWO: Required<KuwoCustomOptions> = {
+  searchLimit: 10,
+  lyricEnabled: true,
+}
+
+/** 酷狗音乐自有配置默认值（与后端 DEFAULT_KUGOU_OPTIONS 一致） */
+const DEFAULT_KUGOU: Required<KugouCustomOptions> = {
+  searchLimit: 10,
+  lyricEnabled: true,
+}
+
+/** iTunes 自有配置默认值（与后端 DEFAULT_ITUNES_OPTIONS 一致） */
+const DEFAULT_ITUNES: Required<ItunesCustomOptions> = {
+  searchLimit: 10,
+  country: 'US',
+  mediaType: 'music',
+}
+
+/** 媒体类型候选（iTunes Search API 支持的常见值） */
+const ITUNES_MEDIA_TYPES = ['music', 'podcast', 'audiobook', 'movie', 'tvShow'] as const
+
+/** 网易云歌词格式优先级选项（与后端 NETEASE_LYRIC_FORMATS 一致） */
+const NETEASE_LYRIC_FORMATS = [
+  '基础歌词',
+  '翻译歌词',
+  '基础歌词+翻译歌词',
+  '罗马音歌词',
+  '逐字歌词',
+] as const
+
+/** 声纹自有配置默认值（与后端 DEFAULT_VOICEPRINT_SETTINGS 一致；阈值用 0-1 分数） */
+const DEFAULT_VOICEPRINT = { threshold: 0.8 }
+
+/** 基础的每源默认值（与后端 DEFAULT_SOURCE_OPTIONS 一致） */
+const DEFAULT_SOURCE_OPTIONS = { timeoutSec: 15, retries: 1, cache: true }
+
+/** 数字输入：空串或非法值回退 fallback，越界则截断到区间内 */
+function clampNumber(raw: string, min: number, max: number, fallback: number): number {
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed)) return fallback
+  return Math.min(max, Math.max(min, Math.round(parsed)))
+}
 
 /** 凭据字段的展示元信息（key 与后端 CREDENTIAL_FIELDS 白名单一一对应） */
 const CRED_FIELD_META: Record<
@@ -50,9 +142,9 @@ const CRED_FIELD_META: Record<
 > = {
   cookie: {
     label: 'Cookie',
-    placeholder: 'qm_keyst=...; uin=...',
+    placeholder: 'qm_keyst=...; uin=...（选填）',
     type: 'password',
-    help: '在 y.qq.com 登录后按 F12 → Network → 任取一个请求，复制请求头里的整段 Cookie',
+    help: '选填。QQ 音乐免登录即可检索，填入登录 Cookie 可提升命中率并降低游客频控概率',
   },
   clientId: {
     label: 'Client ID',
@@ -68,9 +160,25 @@ const CRED_FIELD_META: Record<
   },
 }
 
+/** 有自有配置的源 id（这些卡片不会显示「无需额外配置」提示） */
+const CUSTOM_CONFIG_SOURCES = new Set([
+  'netease',
+  'qq',
+  'spotify',
+  'musicbrainz',
+  'migu',
+  'kuwo',
+  'kugou',
+  'itunes',
+])
+
+/** 可选凭据字段（不参与「待配置」判定；留空也能免登录检索） */
+const OPTIONAL_CRED_FIELDS: Record<string, string[]> = {
+  qq: ['cookie'],
+}
+
 /** mock 模式（无后端）下的源配置对照表，保持与后端注册表一致 */
 const MOCK_SOURCE_META: Record<string, string[]> = {
-  qq: ['cookie'],
   spotify: ['clientId', 'clientSecret'],
 }
 
@@ -80,7 +188,16 @@ function loadGeneral(): GeneralSettings {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (!raw) return { ...GENERAL_FALLBACK }
-    return { ...GENERAL_FALLBACK, ...(JSON.parse(raw) as Partial<GeneralSettings>) }
+    const stored = JSON.parse(raw) as Partial<GeneralSettings>
+    const merged = {
+      ...GENERAL_FALLBACK,
+      ...stored,
+      voiceprint: { ...GENERAL_FALLBACK.voiceprint, ...stored.voiceprint },
+    }
+    // 旧版本把阈值按百分数存（50-95），统一折算成 0-1 分数
+    const thr = merged.voiceprint.threshold
+    merged.voiceprint.threshold = thr > 1 ? thr / 100 : thr
+    return merged
   } catch {
     return { ...GENERAL_FALLBACK }
   }
@@ -94,6 +211,7 @@ const GENERAL_FALLBACK: GeneralSettings = {
   demoByDefault: false,
   logRetention: 2000,
   scrapeTimeout: 15,
+  voiceprint: { threshold: 0.8 },
 }
 
 export function SettingsPage() {
@@ -103,13 +221,23 @@ export function SettingsPage() {
   const [sourceMeta, setSourceMeta] = useState<Record<string, string[]>>(
     apiMode === 'mock' ? MOCK_SOURCE_META : {},
   )
-  const [voiceprint, setVoiceprint] = useState<SubtaskSettings['voiceprint']>({})
+  /** 声纹全局默认值（宿主模式下与 general.voiceprint 同源，改动即时落库） */
+  const [voiceprint, setVoiceprint] = useState<SubtaskSettings['voiceprint']>(
+    () => loadGeneral().voiceprint ?? {},
+  )
   const [general, setGeneral] = useState<GeneralSettings>(loadGeneral)
   /** 宿主模式下 bootstrap 返回的真实数据（版本号/曲库统计）；mock 模式为 null 走本地汇总 */
   const [remote, setRemote] = useState<BootstrapResponse | null>(null)
   /** 单源连通性测试状态（key=源 id） */
   const [testing, setTesting] = useState<Record<string, boolean>>({})
   const [testResults, setTestResults] = useState<Record<string, SourceTestResult>>({})
+  /** AcoustID client key（声纹反查歌名歌手用；必填，防抖保存） */
+  const [acoustidKey, setAcoustidKey] = useState('')
+  /** AcoustID 密钥测试状态与最近一次结论 */
+  const [acoustidTesting, setAcoustidTesting] = useState(false)
+  const [acoustidResult, setAcoustidResult] = useState<AcoustIdTestResult | null>(null)
+  /** 每源基础配置（key=源 id，声纹用 'voiceprint'） */
+  const [sourceOptions, setSourceOptions] = useState<Record<string, SourceOptions>>({})
 
   // 宿主模式下拉取 bootstrap（版本号、曲库统计、已存设置）；mock 模式不发请求
   // set-state-in-effect 例外说明：这里只在挂载时发起一次异步请求，同步 setState
@@ -123,7 +251,17 @@ export function SettingsPage() {
         setRemote(data)
         setSources(data.sources)
         setGeneral(data.settings)
+        // threshold 前后端统一用 0-1 分数，与设置页输入框口径一致
+        setVoiceprint({
+          ...data.settings.voiceprint,
+          threshold:
+            typeof data.settings.voiceprint?.threshold === 'number'
+              ? data.settings.voiceprint.threshold
+              : 0.8,
+        })
         setCredentials(data.credentials ?? {})
+        setAcoustidKey(data.acoustidKey ?? '')
+        setSourceOptions(data.sourceOptions ?? {})
         setSourceMeta(Object.fromEntries((data.sourceMeta ?? []).map((m) => [m.id, m.requires])))
       })
       .catch(() => {
@@ -142,26 +280,6 @@ export function SettingsPage() {
       const value = credentials[sourceId]?.[field as keyof SourceCredentials]
       return typeof value !== 'string' || value.trim() === ''
     })
-
-  const toggleSource = (id: string, enabled: boolean) => {
-    const missing = missingFields(id)
-    if (enabled && missing.length > 0) {
-      const source = sources.find((item) => item.id === id)
-      toast.error(`「${source?.name}」缺少必需配置`, {
-        description: `请先填写 ${missing.map((f) => CRED_FIELD_META[f]?.label ?? f).join('、')}`,
-      })
-      return
-    }
-    setSources((prev) => {
-      const next = prev.map((item) => (item.id === id ? { ...item, enabled } : item))
-      void saveSourcesApi(next).catch(() => toast.error('保存检索源配置失败'))
-      return next
-    })
-    const source = sources.find((item) => item.id === id)
-    toast(enabled ? `已启用「${source?.name}」` : `已停用「${source?.name}」`, {
-      description: enabled ? '「联网检索」会按这里的顺序依次查询' : '该数据源不再参与检索',
-    })
-  }
 
   /** 单源连通性测试：用输入框里的草稿凭据实测一次 */
   const runSourceTest = async (sourceId: string) => {
@@ -192,17 +310,92 @@ export function SettingsPage() {
     }
   }
 
+  /** 声纹设置：与通用设置同源持久化（localStorage 兜底 + 后端 settings.voiceprint） */
   const updateVoiceprint = (key: string, value: SettingValue) => {
-    setVoiceprint((prev) => ({ ...prev, [key]: value }))
+    const next = { ...general, voiceprint: { ...general.voiceprint, [key]: value } }
+    setGeneral(next)
+    setVoiceprint((prev) => ({ ...(prev ?? {}), [key]: value }))
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+    void saveSettingsApi(next)
+  }
+
+  /** AcoustID key：防抖 800ms 保存（与凭据同节奏，避免每敲一个字符打一次请求） */
+  const acoustidTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const updateAcoustIdKey = (value: string) => {
+    setAcoustidKey(value)
+    // 密钥一改就清掉旧测试结论，避免误导
+    setAcoustidResult(null)
+    if (acoustidTimerRef.current) clearTimeout(acoustidTimerRef.current)
+    acoustidTimerRef.current = setTimeout(() => {
+      void saveAcoustIdKeyApi(value.trim()).catch(() => toast.error('保存 AcoustID key 失败'))
+    }, 800)
+  }
+
+  /** 用当前草稿密钥真实请求一次 AcoustID */
+  const runAcoustIdTest = async () => {
+    setAcoustidTesting(true)
+    try {
+      const result = await testAcoustIdKeyApi(acoustidKey.trim())
+      setAcoustidResult(result)
+      if (result.ok) {
+        toast.success('「声纹识别」可用', {
+          description: `${result.message ?? 'API 密钥有效'}${
+            result.elapsedMs !== undefined ? ` · ${result.elapsedMs}ms` : ''
+          }`,
+        })
+      } else {
+        toast.error('「声纹识别」测试失败', { description: result.message ?? '无返回结果' })
+      }
+    } catch (err) {
+      toast.error('连通性测试请求失败', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setAcoustidTesting(false)
+    }
+  }
+
+  /** 单源基础配置：改动即保存（数值输入已在 onChange 里 clamp） */
+  const updateSourceOption = (
+    sourceId: string,
+    key: keyof SourceOptions,
+    value: SourceOptions[keyof SourceOptions],
+  ) => {
+    setSourceOptions((prev) => {
+      const next = { ...prev, [sourceId]: { ...prev[sourceId], [key]: value } }
+      void saveSourceOptionsApi(next).catch(() => toast.error('保存该源配置失败'))
+      return next
+    })
+  }
+
+  /** 单源自有配置：与基础三项同一条存储键，deep-merge 到 custom 上 */
+  const updateSourceCustom = (
+    sourceId: string,
+    patch: NeteaseCustomOptions &
+      QQCustomOptions &
+      SpotifyCustomOptions &
+      MusicBrainzCustomOptions &
+      MiguCustomOptions &
+      KuwoCustomOptions &
+      KugouCustomOptions &
+      ItunesCustomOptions,
+  ) => {
+    setSourceOptions((prev) => {
+      const current = prev[sourceId] ?? {}
+      const next = {
+        ...prev,
+        [sourceId]: { ...current, custom: { ...current.custom, ...patch } },
+      }
+      void saveSourceOptionsApi(next).catch(() => toast.error('保存该源配置失败'))
+      return next
+    })
   }
 
   const updateGeneral = (key: string, value: SettingValue) => {
-    setGeneral((prev) => {
-      const next: GeneralSettings = { ...prev, [key]: value }
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-      void saveSettingsApi(next)
-      return next
-    })
+    const next: GeneralSettings = { ...general, [key]: value }
+    setGeneral(next)
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+    void saveSettingsApi(next)
   }
 
   /** 凭据输入变更：防抖 800ms 后整体保存（QQ Cookie / Spotify OAuth） */
@@ -234,12 +427,11 @@ export function SettingsPage() {
     })
   }
 
-  const enabledCount = sources.filter((item) => item.enabled).length
+  /** AcoustID 反查是否开启（关闭时 key 输入仅作留存，不影响运行） */
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto flex max-w-[1280px] flex-col gap-4 p-4 pb-16 md:p-6">
-        {/* 标题 */}
+      <div className="mx-auto flex max-w-[1600px] flex-col gap-5 p-4 pb-16 md:p-6">
         <div>
           <h1 className="text-[22px] leading-7 font-medium tracking-tight">设置</h1>
           <p className="mt-1 text-[12.5px] text-muted-foreground">
@@ -248,7 +440,7 @@ export function SettingsPage() {
           </p>
         </div>
 
-        {/* 曲库统计 */}
+        {/* 曲库概况 */}
         <section className="flex flex-col gap-2.5">
           <SectionTitle icon={Database} title="曲库统计" hint="基于当前扫描结果汇总" />
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -293,151 +485,692 @@ export function SettingsPage() {
           </div>
         </section>
 
-        {/* 网络检索源 */}
+        {/* 网络检索源（含声纹识别） */}
         <section className="flex flex-col gap-2.5">
           <SectionTitle
             icon={Sparkles}
             title="网络检索源"
-            hint={`已启用 ${enabledCount} / ${sources.length} 个；顺序即「联网检索」的查询顺序`}
+            hint="免配置源始终参与检索；需凭据的源在配置补齐前自动跳过"
           />
-          <div className="overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1">
-            {sources.map((source, index) => {
+          {/* 源卡片平铺：两列，卡片高度随自有配置自然增长 */}
+          <div className="columns-1 gap-3 md:columns-2 xl:columns-3 [&>*]:mb-3 [&>*]:break-inside-avoid">
+            {sources.map((source) => {
               const fields = sourceMeta[source.id] ?? []
+              // 可选凭据（QQ Cookie）不参与「待配置」判定，缺省也能免登录检索
+              const optionalFields = OPTIONAL_CRED_FIELDS[source.id] ?? []
+              // 凭据行：必填在前、可选在后，共用同一套渲染
+              const credRows = [
+                ...fields.map((field) => ({ field, optional: false })),
+                ...optionalFields.map((field) => ({ field, optional: true })),
+              ]
               const needsConfig = fields.length > 0
               const missing = missingFields(source.id)
-              const blocked = missing.length > 0
+              const ready = missing.length === 0
               const result = testResults[source.id]
               const isTesting = testing[source.id] === true
+              const opts = sourceOptions[source.id] ?? {}
+              // 已选歌词格式：数组顺序即优先级顺序（先选的高）
+              const selectedFormats = opts.custom?.lyricFormats ?? DEFAULT_NETEASE.lyricFormats
+              // QQ 音乐的搜索数量与歌词开关（与网易云同名的 searchLimit 各自独立）
+              const qqSearchLimit = opts.custom?.searchLimit ?? DEFAULT_QQ.searchLimit
+              const qqLyricEnabled = opts.custom?.lyricEnabled ?? DEFAULT_QQ.lyricEnabled
+              // Spotify 的搜索数量与市场地区
+              const spotifySearchLimit = opts.custom?.searchLimit ?? DEFAULT_SPOTIFY.searchLimit
+              const spotifyMarket = opts.custom?.market ?? DEFAULT_SPOTIFY.market
+              // MusicBrainz 的搜索数量、UA 与请求间隔
+              const mbSearchLimit = opts.custom?.searchLimit ?? DEFAULT_MUSICBRAINZ.searchLimit
+              const mbUserAgent = opts.custom?.userAgent ?? DEFAULT_MUSICBRAINZ.userAgent
+              const mbInterval =
+                opts.custom?.requestIntervalSec ?? DEFAULT_MUSICBRAINZ.requestIntervalSec
+              // 咪咕音乐的搜索数量、请求超时与歌词开关
+              const miguSearchLimit = opts.custom?.searchLimit ?? DEFAULT_MIGU.searchLimit
+              const miguTimeout = opts.custom?.requestTimeoutSec ?? DEFAULT_MIGU.requestTimeoutSec
+              const miguLyricEnabled = opts.custom?.lyricEnabled ?? DEFAULT_MIGU.lyricEnabled
+              // 酷我音乐的搜索数量与歌词开关
+              const kuwoSearchLimit = opts.custom?.searchLimit ?? DEFAULT_KUWO.searchLimit
+              const kuwoLyricEnabled = opts.custom?.lyricEnabled ?? DEFAULT_KUWO.lyricEnabled
+              // 酷狗音乐的搜索数量与歌词开关
+              const kugouSearchLimit = opts.custom?.searchLimit ?? DEFAULT_KUGOU.searchLimit
+              const kugouLyricEnabled = opts.custom?.lyricEnabled ?? DEFAULT_KUGOU.lyricEnabled
+              // iTunes 的搜索数量、国家代码与媒体类型
+              const itunesSearchLimit = opts.custom?.searchLimit ?? DEFAULT_ITUNES.searchLimit
+              const itunesCountry = opts.custom?.country ?? DEFAULT_ITUNES.country
+              const itunesMediaType = opts.custom?.mediaType ?? DEFAULT_ITUNES.mediaType
               return (
                 <div
                   key={source.id}
-                  className={cn(
-                    'px-4 py-3 transition-colors',
-                    index !== sources.length - 1 && 'border-b border-outline-variant/35',
-                    source.enabled ? 'hover:bg-state-hover' : 'bg-surface-high/20',
-                  )}
+                  className="flex flex-col rounded-2xl border border-outline-variant/50 bg-surface-lowest p-4 elevation-1"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <p
-                          className={cn(
-                            'text-[13.5px] font-medium',
-                            !source.enabled && 'text-muted-foreground',
-                          )}
-                        >
-                          {source.name}
-                        </p>
-                        <span
-                          className={cn(
-                            'rounded-full px-1.5 py-[1px] text-[10px] leading-4',
-                            needsConfig
-                              ? blocked
-                                ? 'bg-destructive/12 text-destructive'
-                                : 'bg-primary/12 text-primary'
-                              : 'bg-secondary text-secondary-foreground',
-                          )}
-                        >
-                          {needsConfig ? (blocked ? '待配置' : '已配置') : '免配置'}
-                        </span>
-                        {source.enabled && (
-                          <span className="rounded-full bg-primary/12 px-1.5 py-[1px] text-[10px] leading-4 text-primary">
-                            已启用
+                        <p className="text-[13.5px] font-medium">{source.name}</p>
+                        {/* 仅缺必填项时提示待配置；免配置与已配置都不再挂标签 */}
+                        {needsConfig && !ready && (
+                          <span className="rounded-full bg-destructive/12 px-1.5 py-[1px] text-[10px] leading-4 text-destructive">
+                            待配置
                           </span>
                         )}
                       </div>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
                         {SOURCE_HINTS[source.id] ?? '公开的音乐元数据数据库'}
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={isTesting || blocked}
-                            onClick={() => void runSourceTest(source.id)}
-                            className="h-7 px-2 text-[11.5px]"
-                          >
-                            {isTesting ? '测试中…' : '测试'}
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent side="top">
-                          {blocked
-                            ? '请先补全下方配置再测试'
-                            : `用「周杰伦 晴天」真实请求一次${source.name}`}
-                        </TooltipContent>
-                      </Tooltip>
-                      <Switch
-                        checked={source.enabled}
-                        disabled={blocked}
-                        onCheckedChange={(checked) => toggleSource(source.id, checked)}
-                        aria-label={
-                          blocked
-                            ? `${source.name} 缺少配置，无法启用`
-                            : `${source.enabled ? '停用' : '启用'} ${source.name}`
-                        }
-                      />
-                    </div>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={isTesting || !ready}
+                          onClick={() => void runSourceTest(source.id)}
+                          className="h-7 shrink-0 px-2.5 text-[11.5px]"
+                        >
+                          {isTesting ? '测试中…' : '测试'}
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="top">
+                        {ready
+                          ? `用「周杰伦 东风破」真实请求一次${source.name}`
+                          : '请先补全该源配置再测试'}
+                      </TooltipContent>
+                    </Tooltip>
                   </div>
 
-                  {/* 该源的配置项：字段来自后端 requires，与源一一对应 */}
-                  {needsConfig && (
-                    <div className="mt-2.5 grid gap-2 border-t border-outline-variant/30 pt-2.5 sm:grid-cols-2">
-                      {fields.map((field) => {
-                        const meta = CRED_FIELD_META[field] ?? {
-                          label: field,
-                          placeholder: '',
-                          type: 'text' as const,
-                        }
-                        const filled =
-                          (
+                  {/* 基础配置：标签在左、控件在右，宽度随内容，不留大片空白 */}
+                  <dl className="mt-3 flex flex-col gap-2 border-t border-outline-variant/35 pt-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <dt className="text-[11.5px] text-muted-foreground">匹配超时</dt>
+                      <dd className="flex items-baseline gap-1">
+                        <Input
+                          type="number"
+                          min={1}
+                          max={300}
+                          value={String(opts.timeoutSec ?? general.scrapeTimeout)}
+                          onChange={(event) =>
+                            updateSourceOption(
+                              source.id,
+                              'timeoutSec',
+                              clampNumber(event.target.value, 1, 300, general.scrapeTimeout),
+                            )
+                          }
+                          aria-label={`${source.name} 匹配超时（秒）`}
+                          className="h-7 w-16 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                        />
+                        <span className="text-[10.5px] text-muted-foreground">秒</span>
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <dt className="text-[11.5px] text-muted-foreground">重试次数</dt>
+                      <dd className="flex items-baseline gap-1">
+                        <Input
+                          type="number"
+                          min={0}
+                          max={5}
+                          value={String(opts.retries ?? DEFAULT_SOURCE_OPTIONS.retries)}
+                          onChange={(event) =>
+                            updateSourceOption(
+                              source.id,
+                              'retries',
+                              clampNumber(event.target.value, 0, 5, DEFAULT_SOURCE_OPTIONS.retries),
+                            )
+                          }
+                          aria-label={`${source.name} 重试次数`}
+                          className="h-7 w-12 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                        />
+                        <span className="text-[10.5px] text-muted-foreground">次</span>
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <dt className="text-[11.5px] text-muted-foreground">缓存结果</dt>
+                      <dd>
+                        <Switch
+                          checked={opts.cache ?? DEFAULT_SOURCE_OPTIONS.cache}
+                          onCheckedChange={(checked) =>
+                            updateSourceOption(source.id, 'cache', checked)
+                          }
+                          aria-label={`${source.name} 缓存结果`}
+                        />
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {/* 该源自有配置 */}
+                  <div className="mt-3 flex flex-col gap-2 border-t border-outline-variant/35 pt-3">
+                    <span className="flex items-center gap-1 text-[11px] font-medium text-foreground/75">
+                      <KeyRound className="size-3" aria-hidden />
+                      该源配置
+                    </span>
+                    {/* 网易云音乐自有配置：搜索结果数量 + 歌词格式优先级 */}
+                    {source.id === 'netease' && (
+                      <div className="flex flex-col gap-2">
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="text-[11.5px] text-muted-foreground">搜索结果数量</span>
+                          <span className="flex items-baseline gap-1">
+                            <Input
+                              type="number"
+                              min={1}
+                              max={50}
+                              value={String(
+                                opts.custom?.searchLimit ?? DEFAULT_NETEASE.searchLimit,
+                              )}
+                              onChange={(event) =>
+                                updateSourceCustom(source.id, {
+                                  searchLimit: clampNumber(
+                                    event.target.value,
+                                    1,
+                                    50,
+                                    DEFAULT_NETEASE.searchLimit,
+                                  ),
+                                })
+                              }
+                              aria-label="网易云音乐 搜索结果数量"
+                              className="h-7 w-14 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                            />
+                            <span className="text-[10.5px] text-muted-foreground">条</span>
+                          </span>
+                        </label>
+                        <div className="flex flex-col gap-1">
+                          <span className="text-[11.5px] text-muted-foreground">
+                            歌词格式优先级
+                          </span>
+                          {/* 保序多选：先勾选的序号小、优先级高；卡片高度不随选择数量变化 */}
+                          <MultiSelect
+                            ordered
+                            options={[...NETEASE_LYRIC_FORMATS]}
+                            value={selectedFormats}
+                            // 至少保留一项，否则歌词将完全取不到
+                            onChange={(next) =>
+                              next.length > 0 &&
+                              updateSourceCustom(source.id, { lyricFormats: next })
+                            }
+                            placeholder="至少选择一种格式"
+                            aria-label="网易云音乐 歌词格式优先级"
+                            className="h-7 min-h-7 items-center overflow-hidden bg-surface-high/40 py-0 text-[12px]"
+                          />
+                          <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                            先选的在前面，取第一个有内容的格式；悬停 +N 可查看全部已选
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                    {/* QQ 音乐自有配置：搜索结果数量 + 是否启用歌词 */}
+                    {source.id === 'qq' && (
+                      <div className="flex flex-col gap-2">
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="text-[11.5px] text-muted-foreground">搜索结果数量</span>
+                          <span className="flex items-baseline gap-1">
+                            <Input
+                              type="number"
+                              min={1}
+                              max={50}
+                              value={String(qqSearchLimit)}
+                              onChange={(event) =>
+                                updateSourceCustom(source.id, {
+                                  searchLimit: clampNumber(
+                                    event.target.value,
+                                    1,
+                                    50,
+                                    DEFAULT_QQ.searchLimit,
+                                  ),
+                                })
+                              }
+                              aria-label="QQ音乐 搜索结果数量"
+                              className="h-7 w-14 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                            />
+                            <span className="text-[10.5px] text-muted-foreground">条</span>
+                          </span>
+                        </label>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="flex flex-col">
+                            <span className="text-[11.5px] text-muted-foreground">
+                              启用歌词功能
+                            </span>
+                            <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                              关闭后该源不参与歌词检索
+                            </span>
+                          </span>
+                          <Switch
+                            checked={qqLyricEnabled}
+                            onCheckedChange={(checked) =>
+                              updateSourceCustom(source.id, { lyricEnabled: checked })
+                            }
+                            aria-label="QQ音乐 启用歌词功能"
+                          />
+                        </div>
+                      </div>
+                    )}
+                    {/* Spotify 自有配置：搜索结果数量 + 市场地区 */}
+                    {source.id === 'spotify' && (
+                      <div className="flex flex-col gap-2">
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="text-[11.5px] text-muted-foreground">搜索结果数量</span>
+                          <span className="flex items-baseline gap-1">
+                            <Input
+                              type="number"
+                              min={1}
+                              max={50}
+                              value={String(spotifySearchLimit)}
+                              onChange={(event) =>
+                                updateSourceCustom(source.id, {
+                                  searchLimit: clampNumber(
+                                    event.target.value,
+                                    1,
+                                    50,
+                                    DEFAULT_SPOTIFY.searchLimit,
+                                  ),
+                                })
+                              }
+                              aria-label="Spotify 搜索结果数量"
+                              className="h-7 w-14 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                            />
+                            <span className="text-[10.5px] text-muted-foreground">条</span>
+                          </span>
+                        </label>
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="flex flex-col">
+                            <span className="text-[11.5px] text-muted-foreground">市场地区</span>
+                            <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                              两位地区代码，如 US / CN / JP
+                            </span>
+                          </span>
+                          <Input
+                            value={spotifyMarket}
+                            maxLength={2}
+                            onChange={(event) =>
+                              updateSourceCustom(source.id, {
+                                market: event.target.value.toUpperCase().replace(/[^A-Z]/g, ''),
+                              })
+                            }
+                            aria-label="Spotify 市场地区"
+                            className="h-7 w-14 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-center text-[12px] tracking-wider uppercase"
+                          />
+                        </label>
+                      </div>
+                    )}
+                    {/* MusicBrainz 自有配置：搜索结果数量 + User Agent + 请求间隔 */}
+                    {source.id === 'musicbrainz' && (
+                      <div className="flex flex-col gap-2">
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="text-[11.5px] text-muted-foreground">搜索结果数量</span>
+                          <span className="flex items-baseline gap-1">
+                            <Input
+                              type="number"
+                              min={1}
+                              max={50}
+                              value={String(mbSearchLimit)}
+                              onChange={(event) =>
+                                updateSourceCustom(source.id, {
+                                  searchLimit: clampNumber(
+                                    event.target.value,
+                                    1,
+                                    50,
+                                    DEFAULT_MUSICBRAINZ.searchLimit,
+                                  ),
+                                })
+                              }
+                              aria-label="MusicBrainz 搜索结果数量"
+                              className="h-7 w-14 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                            />
+                            <span className="text-[10.5px] text-muted-foreground">条</span>
+                          </span>
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="text-[11.5px] text-muted-foreground">
+                            User Agent 字符串
+                          </span>
+                          <Input
+                            value={mbUserAgent}
+                            placeholder={DEFAULT_MUSICBRAINZ.userAgent}
+                            onChange={(event) =>
+                              updateSourceCustom(source.id, { userAgent: event.target.value })
+                            }
+                            aria-label="MusicBrainz User Agent"
+                            className="h-7 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-[12px]"
+                          />
+                          <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                            官方限流时会按 UA 联系，建议保留应用名与版本
+                          </span>
+                        </label>
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="flex flex-col">
+                            <span className="text-[11.5px] text-muted-foreground">请求间隔</span>
+                            <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                              官方限速 1 次/秒，调小可能被限流
+                            </span>
+                          </span>
+                          <span className="flex items-baseline gap-1">
+                            <Input
+                              type="number"
+                              min={0}
+                              max={10}
+                              value={String(mbInterval)}
+                              onChange={(event) =>
+                                updateSourceCustom(source.id, {
+                                  requestIntervalSec: clampNumber(
+                                    event.target.value,
+                                    0,
+                                    10,
+                                    DEFAULT_MUSICBRAINZ.requestIntervalSec,
+                                  ),
+                                })
+                              }
+                              aria-label="MusicBrainz 请求间隔"
+                              className="h-7 w-14 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                            />
+                            <span className="text-[10.5px] text-muted-foreground">秒</span>
+                          </span>
+                        </label>
+                      </div>
+                    )}
+                    {/* 咪咕音乐自有配置：搜索结果数量 + 请求超时 + 歌词开关 */}
+                    {source.id === 'migu' && (
+                      <div className="flex flex-col gap-2">
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="text-[11.5px] text-muted-foreground">搜索结果数量</span>
+                          <span className="flex items-baseline gap-1">
+                            <Input
+                              type="number"
+                              min={1}
+                              max={50}
+                              value={String(miguSearchLimit)}
+                              onChange={(event) =>
+                                updateSourceCustom(source.id, {
+                                  searchLimit: clampNumber(
+                                    event.target.value,
+                                    1,
+                                    50,
+                                    DEFAULT_MIGU.searchLimit,
+                                  ),
+                                })
+                              }
+                              aria-label="咪咕音乐 搜索结果数量"
+                              className="h-7 w-14 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                            />
+                            <span className="text-[10.5px] text-muted-foreground">条</span>
+                          </span>
+                        </label>
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="flex flex-col">
+                            <span className="text-[11.5px] text-muted-foreground">
+                              请求超时时间
+                            </span>
+                            <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                              仅作用于咪咕接口，留空回退上方匹配超时
+                            </span>
+                          </span>
+                          <span className="flex items-baseline gap-1">
+                            <Input
+                              type="number"
+                              min={1}
+                              max={60}
+                              value={String(miguTimeout)}
+                              onChange={(event) =>
+                                updateSourceCustom(source.id, {
+                                  requestTimeoutSec: clampNumber(
+                                    event.target.value,
+                                    1,
+                                    60,
+                                    DEFAULT_MIGU.requestTimeoutSec,
+                                  ),
+                                })
+                              }
+                              aria-label="咪咕音乐 请求超时时间"
+                              className="h-7 w-14 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                            />
+                            <span className="text-[10.5px] text-muted-foreground">秒</span>
+                          </span>
+                        </label>
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="flex flex-col">
+                            <span className="text-[11.5px] text-muted-foreground">
+                              启用歌词功能
+                            </span>
+                            <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                              关闭后该源不参与歌词检索
+                            </span>
+                          </span>
+                          <Switch
+                            checked={miguLyricEnabled}
+                            onCheckedChange={(checked) =>
+                              updateSourceCustom(source.id, { lyricEnabled: checked })
+                            }
+                            aria-label="咪咕音乐 启用歌词功能"
+                          />
+                        </label>
+                      </div>
+                    )}
+                    {/* 酷我音乐自有配置：搜索结果数量 + 歌词开关 */}
+                    {source.id === 'kuwo' && (
+                      <div className="flex flex-col gap-2">
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="text-[11.5px] text-muted-foreground">搜索结果数量</span>
+                          <span className="flex items-baseline gap-1">
+                            <Input
+                              type="number"
+                              min={1}
+                              max={50}
+                              value={String(kuwoSearchLimit)}
+                              onChange={(event) =>
+                                updateSourceCustom(source.id, {
+                                  searchLimit: clampNumber(
+                                    event.target.value,
+                                    1,
+                                    50,
+                                    DEFAULT_KUWO.searchLimit,
+                                  ),
+                                })
+                              }
+                              aria-label="酷我音乐 搜索结果数量"
+                              className="h-7 w-14 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                            />
+                            <span className="text-[10.5px] text-muted-foreground">条</span>
+                          </span>
+                        </label>
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="flex flex-col">
+                            <span className="text-[11.5px] text-muted-foreground">
+                              启用歌词功能
+                            </span>
+                            <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                              关闭后该源不参与歌词检索
+                            </span>
+                          </span>
+                          <Switch
+                            checked={kuwoLyricEnabled}
+                            onCheckedChange={(checked) =>
+                              updateSourceCustom(source.id, { lyricEnabled: checked })
+                            }
+                            aria-label="酷我音乐 启用歌词功能"
+                          />
+                        </label>
+                      </div>
+                    )}
+                    {/* 酷狗音乐自有配置：搜索结果数量 + 歌词开关 */}
+                    {source.id === 'kugou' && (
+                      <div className="flex flex-col gap-2">
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="text-[11.5px] text-muted-foreground">搜索结果数量</span>
+                          <span className="flex items-baseline gap-1">
+                            <Input
+                              type="number"
+                              min={1}
+                              max={50}
+                              value={String(kugouSearchLimit)}
+                              onChange={(event) =>
+                                updateSourceCustom(source.id, {
+                                  searchLimit: clampNumber(
+                                    event.target.value,
+                                    1,
+                                    50,
+                                    DEFAULT_KUGOU.searchLimit,
+                                  ),
+                                })
+                              }
+                              aria-label="酷狗音乐 搜索结果数量"
+                              className="h-7 w-14 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                            />
+                            <span className="text-[10.5px] text-muted-foreground">条</span>
+                          </span>
+                        </label>
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="flex flex-col">
+                            <span className="text-[11.5px] text-muted-foreground">
+                              启用歌词功能
+                            </span>
+                            <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                              关闭后该源不参与歌词检索
+                            </span>
+                          </span>
+                          <Switch
+                            checked={kugouLyricEnabled}
+                            onCheckedChange={(checked) =>
+                              updateSourceCustom(source.id, { lyricEnabled: checked })
+                            }
+                            aria-label="酷狗音乐 启用歌词功能"
+                          />
+                        </label>
+                      </div>
+                    )}
+                    {/* iTunes 自有配置：搜索数量 + Store 国家代码 + 媒体类型 */}
+                    {source.id === 'itunes' && (
+                      <div className="flex flex-col gap-2">
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="text-[11.5px] text-muted-foreground">搜索结果数量</span>
+                          <span className="flex items-baseline gap-1">
+                            <Input
+                              type="number"
+                              min={1}
+                              max={50}
+                              value={String(itunesSearchLimit)}
+                              onChange={(event) =>
+                                updateSourceCustom(source.id, {
+                                  searchLimit: clampNumber(
+                                    event.target.value,
+                                    1,
+                                    50,
+                                    DEFAULT_ITUNES.searchLimit,
+                                  ),
+                                })
+                              }
+                              aria-label="iTunes 搜索结果数量"
+                              className="h-7 w-14 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                            />
+                            <span className="text-[10.5px] text-muted-foreground">条</span>
+                          </span>
+                        </label>
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="flex flex-col">
+                            <span className="text-[11.5px] text-muted-foreground">
+                              iTunes Store 国家代码
+                            </span>
+                            <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                              两位代码，不同地区曲库不同
+                            </span>
+                          </span>
+                          <Input
+                            value={itunesCountry}
+                            maxLength={2}
+                            onChange={(event) => {
+                              // 只保留字母并转大写，避免拼出不存在的 Store 路径
+                              const next = event.target.value
+                                .replace(/[^A-Za-z]/g, '')
+                                .toUpperCase()
+                              updateSourceCustom(source.id, {
+                                country: next || DEFAULT_ITUNES.country,
+                              })
+                            }}
+                            aria-label="iTunes Store 国家代码"
+                            className="h-7 w-14 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-center text-[12px] uppercase"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="flex flex-col">
+                            <span className="text-[11.5px] text-muted-foreground">
+                              媒体类型过滤
+                            </span>
+                            <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                              仅匹配该类型，默认 music
+                            </span>
+                          </span>
+                          <select
+                            value={itunesMediaType}
+                            onChange={(event) =>
+                              updateSourceCustom(source.id, { mediaType: event.target.value })
+                            }
+                            aria-label="iTunes 媒体类型过滤"
+                            className="h-7 cursor-pointer rounded-md border border-outline-variant/50 bg-surface-high/40 px-1.5 text-[12px] outline-none focus-visible:border-primary"
+                          >
+                            {ITUNES_MEDIA_TYPES.map((media) => (
+                              <option key={media} value={media}>
+                                {media}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    )}
+                    {credRows.length > 0
+                      ? credRows.map(({ field, optional }) => {
+                          const meta = CRED_FIELD_META[field] ?? {
+                            label: field,
+                            placeholder: '',
+                            type: 'text' as const,
+                          }
+                          const value =
                             (credentials[source.id]?.[field as keyof SourceCredentials] as
                               string | undefined) ?? ''
-                          ).trim() !== ''
-                        return (
-                          <label key={field} className="flex flex-col gap-1">
-                            <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                              {meta.label}
-                              <span className={filled ? 'text-primary' : 'text-destructive'}>
-                                {filled ? '已填写' : '必填'}
+                          const filled = value.trim() !== ''
+                          return (
+                            <label key={field} className="flex flex-col gap-1">
+                              <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                                {meta.label}
+                                <span
+                                  className={
+                                    filled
+                                      ? 'text-primary'
+                                      : optional
+                                        ? 'text-muted-foreground/80'
+                                        : 'text-destructive'
+                                  }
+                                >
+                                  {filled ? '已填写' : optional ? '选填' : '必填'}
+                                </span>
                               </span>
-                            </span>
-                            <Input
-                              type={meta.type}
-                              value={
-                                (credentials[source.id]?.[field as keyof SourceCredentials] as
-                                  string | undefined) ?? ''
-                              }
-                              onChange={(event) =>
-                                updateCredential(
-                                  source.id,
-                                  field as keyof SourceCredentials,
-                                  event.target.value,
-                                )
-                              }
-                              placeholder={meta.placeholder}
-                              aria-label={`${source.name} ${meta.label}`}
-                              autoComplete="off"
-                              className="h-8 rounded-lg bg-surface-lowest font-mono text-[12px]"
-                            />
-                            {meta.help && (
-                              <span className="text-[10.5px] leading-4 text-muted-foreground/80">
-                                {meta.help}
-                              </span>
-                            )}
-                          </label>
-                        )
-                      })}
-                    </div>
-                  )}
+                              <Input
+                                type={meta.type}
+                                value={value}
+                                onChange={(event) =>
+                                  updateCredential(
+                                    source.id,
+                                    field as keyof SourceCredentials,
+                                    event.target.value,
+                                  )
+                                }
+                                placeholder={meta.placeholder}
+                                aria-label={`${source.name} ${meta.label}`}
+                                autoComplete="off"
+                                className="h-8 rounded-lg border-outline-variant/50 bg-surface-high/40 font-mono text-[12px]"
+                              />
+                              {meta.help && (
+                                <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                                  {meta.help}
+                                </span>
+                              )}
+                            </label>
+                          )
+                        })
+                      : // 免凭据且没有自有配置的源才提示「无需额外配置」
+                        !CUSTOM_CONFIG_SOURCES.has(source.id) && (
+                          <p className="text-[11.5px] text-muted-foreground">
+                            公开接口，无需额外配置
+                          </p>
+                        )}
+                  </div>
 
-                  {/* 测试结果：成功展示命中样本，失败说明原因 */}
                   {result && (
                     <p
                       className={cn(
-                        'mt-2 rounded-lg px-2.5 py-1.5 text-[11px] leading-4',
+                        'mt-3 rounded-lg px-2.5 py-1.5 text-[11px] leading-4',
                         result.ok
                           ? 'bg-primary/8 text-foreground/80'
                           : 'bg-destructive/8 text-destructive',
@@ -454,35 +1187,188 @@ export function SettingsPage() {
                           : `不可用：${result.message ?? '无返回结果'}`}
                     </p>
                   )}
-
-                  {blocked && (
-                    <p className="mt-1.5 text-[10.5px] leading-4 text-muted-foreground/80">
-                      补全{' '}
-                      <span className="text-destructive">
-                        {missing.map((f) => CRED_FIELD_META[f]?.label ?? f).join('、')}
-                      </span>{' '}
-                      后才能启用该源
-                    </p>
-                  )}
                 </div>
               )
             })}
-          </div>
-        </section>
 
-        {/* 声纹识别 */}
-        <section className="flex flex-col gap-2.5">
-          <SectionTitle
-            icon={Fingerprint}
-            title="声纹识别"
-            hint="「声纹识别」子任务的全局默认参数"
-          />
-          <div className="rounded-2xl border border-outline-variant/50 bg-surface-lowest px-4 py-1 elevation-1">
-            <SettingsFields
-              fields={VOICEPRINT_FIELDS}
-              value={voiceprint ?? {}}
-              onChange={updateVoiceprint}
-            />
+            {/* 声纹识别：与检索源同规格卡片 */}
+            {(() => {
+              const opts = sourceOptions.voiceprint ?? {}
+              const ready = acoustidKey.trim() !== ''
+              return (
+                <div className="flex flex-col rounded-2xl border border-outline-variant/50 bg-surface-lowest p-4 elevation-1">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-[13.5px] font-medium">声纹识别</p>
+                        <span
+                          className={cn(
+                            'rounded-full px-1.5 py-[1px] text-[10px] leading-4',
+                            ready
+                              ? 'bg-primary/12 text-primary'
+                              : 'bg-destructive/12 text-destructive',
+                          )}
+                        >
+                          {ready ? '已配置' : '待配置'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                        指纹匹配歌词与封面；AcoustID 反查歌名、歌手与专辑
+                      </p>
+                    </div>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={acoustidTesting || !ready}
+                          onClick={() => void runAcoustIdTest()}
+                          className="h-7 shrink-0 px-2.5 text-[11.5px]"
+                        >
+                          {acoustidTesting ? '测试中…' : '测试'}
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="top">
+                        {ready ? '用当前密钥真实请求一次 AcoustID' : '请先填写 AcoustID API 密钥'}
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+
+                  <dl className="mt-3 flex flex-col gap-2 border-t border-outline-variant/35 pt-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <dt className="text-[11.5px] text-muted-foreground">匹配超时</dt>
+                      <dd className="flex items-baseline gap-1">
+                        <Input
+                          type="number"
+                          min={1}
+                          max={300}
+                          value={String(opts.timeoutSec ?? general.scrapeTimeout)}
+                          onChange={(event) =>
+                            updateSourceOption(
+                              'voiceprint',
+                              'timeoutSec',
+                              clampNumber(event.target.value, 1, 300, general.scrapeTimeout),
+                            )
+                          }
+                          aria-label="声纹识别 匹配超时（秒）"
+                          className="h-7 w-16 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                        />
+                        <span className="text-[10.5px] text-muted-foreground">秒</span>
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <dt className="text-[11.5px] text-muted-foreground">重试次数</dt>
+                      <dd className="flex items-baseline gap-1">
+                        <Input
+                          type="number"
+                          min={0}
+                          max={5}
+                          value={String(opts.retries ?? DEFAULT_SOURCE_OPTIONS.retries)}
+                          onChange={(event) =>
+                            updateSourceOption(
+                              'voiceprint',
+                              'retries',
+                              clampNumber(event.target.value, 0, 5, DEFAULT_SOURCE_OPTIONS.retries),
+                            )
+                          }
+                          aria-label="声纹识别 重试次数"
+                          className="h-7 w-12 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                        />
+                        <span className="text-[10.5px] text-muted-foreground">次</span>
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <dt className="text-[11.5px] text-muted-foreground">缓存结果</dt>
+                      <dd>
+                        <Switch
+                          checked={opts.cache ?? DEFAULT_SOURCE_OPTIONS.cache}
+                          onCheckedChange={(checked) =>
+                            updateSourceOption('voiceprint', 'cache', checked)
+                          }
+                          aria-label="声纹识别 缓存结果"
+                        />
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="mt-3 flex flex-col gap-2 border-t border-outline-variant/35 pt-3">
+                    <span className="flex items-center gap-1 text-[11px] font-medium text-foreground/75">
+                      <Fingerprint className="size-3" aria-hidden />
+                      该源配置
+                    </span>
+                    <label className="flex items-center justify-between gap-3">
+                      <span className="flex flex-col">
+                        <span className="flex items-center gap-1 text-[11.5px] text-muted-foreground">
+                          AcoustID API 密钥
+                          <span
+                            className={acoustidKey.trim() ? 'text-primary' : 'text-destructive'}
+                          >
+                            {acoustidKey.trim() ? '已填写' : '必填'}
+                          </span>
+                        </span>
+                        <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                          用指纹反查歌名、歌手与专辑；在 acoustid.org 注册应用后获取
+                        </span>
+                      </span>
+                      <Input
+                        id="acoustid-key"
+                        type="password"
+                        value={acoustidKey}
+                        onChange={(event) => updateAcoustIdKey(event.target.value)}
+                        placeholder="请输入内容"
+                        aria-label="声纹识别 AcoustID API 密钥"
+                        autoComplete="off"
+                        className="h-7 w-[150px] rounded-md border-outline-variant/50 bg-surface-high/40 font-mono text-[12px]"
+                      />
+                    </label>
+                    {acoustidResult && (
+                      <p
+                        className={cn(
+                          'rounded-lg px-2.5 py-1.5 text-[11px] leading-4',
+                          acoustidResult.ok
+                            ? 'bg-primary/8 text-foreground/80'
+                            : 'bg-destructive/8 text-destructive',
+                        )}
+                      >
+                        {acoustidResult.ok
+                          ? `可用：${acoustidResult.message ?? 'API 密钥有效'}${
+                              acoustidResult.elapsedMs !== undefined
+                                ? ` · ${acoustidResult.elapsedMs}ms`
+                                : ''
+                            }`
+                          : `不可用：${acoustidResult.message ?? '无返回结果'}`}
+                      </p>
+                    )}
+                    <label className="flex items-center justify-between gap-3">
+                      <span className="flex flex-col">
+                        <span className="text-[11.5px] text-muted-foreground">匹配置信度阈值</span>
+                        <span className="text-[10.5px] leading-4 text-muted-foreground/80">
+                          低于该值不回写，避免写错元数据
+                        </span>
+                      </span>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={String(voiceprint?.threshold ?? DEFAULT_VOICEPRINT.threshold)}
+                        onChange={(event) => {
+                          const parsed = Number(event.target.value)
+                          updateVoiceprint(
+                            'threshold',
+                            Number.isFinite(parsed)
+                              ? Math.min(1, Math.max(0, Math.round(parsed * 100) / 100))
+                              : DEFAULT_VOICEPRINT.threshold,
+                          )
+                        }}
+                        aria-label="声纹识别 匹配置信度阈值"
+                        className="h-7 w-16 rounded-md border-outline-variant/50 bg-surface-high/40 px-1.5 text-right text-[12px] tabular-nums"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )
+            })()}
           </div>
         </section>
 
@@ -492,7 +1378,7 @@ export function SettingsPage() {
           <div className="rounded-2xl border border-outline-variant/50 bg-surface-lowest px-4 py-1 elevation-1">
             <SettingsFields
               fields={GENERAL_SETTINGS}
-              value={general as Record<string, SettingValue>}
+              value={general as unknown as Record<string, SettingValue>}
               onChange={updateGeneral}
             />
           </div>
@@ -575,19 +1461,13 @@ export function SettingsPage() {
             </Tooltip>
           </div>
         </section>
-
-        {/* 联网提示 */}
-        <p className="px-1 text-[11px] text-muted-foreground">
-          检索源请求经宿主 fetch 发出，走全局 HTTP 代理设置（宿主「设置 → HTTP 代理」）；
-          检索持续超时或失败时，请先检查宿主代理配置
-        </p>
       </div>
     </div>
   )
 }
 
 const SOURCE_HINTS: Record<string, string> = {
-  qq: '曲名、歌手、专辑与封面，中文曲目覆盖广；建议配置 Cookie 以稳定检索',
+  qq: '曲名、歌手、专辑与封面，中文曲目覆盖广；免登录可用，Cookie 选填',
   netease: '元数据与歌词齐全，支持按专辑整体匹配',
   kugou: 'KRC 歌词与封面资源丰富，免配置直接可用',
   kuwo: '华语老歌与影视原声补充源，免配置直接可用',

@@ -99,10 +99,16 @@ export type BootstrapResponse = {
     demoByDefault: boolean
     logRetention: number
     scrapeTimeout: number
+    /** 声纹识别的全局默认参数（任务级 subtaskSettings.voiceprint 缺省时回退） */
+    voiceprint: { threshold: number }
   }
   sources: { id: string; name: string; enabled: boolean }[]
   /** 检索源凭据（key=源 id；仅配置过的源有键） */
   credentials: Record<string, SourceCredentials>
+  /** AcoustID client key（声纹反查歌名歌手用；空串表示未配置） */
+  acoustidKey?: string
+  /** 每源基础配置（超时/重试/缓存）；声纹以 'voiceprint' 为键同表 */
+  sourceOptions?: Record<string, SourceOptions>
   /** 源元信息（requires 为空即免凭据；后端注册表推导，前端不硬编码） */
   sourceMeta?: SourceMeta[]
 }
@@ -111,6 +117,92 @@ export type SourceCredentials = {
   cookie?: string
   clientId?: string
   clientSecret?: string
+}
+
+/** 网易云音乐自有配置 */
+export type NeteaseCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** 歌词格式优先级（多选，按顺序取第一个有内容的） */
+  lyricFormats?: string[]
+}
+
+/** QQ 音乐自有配置 */
+export type QQCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** 是否启用歌词功能 */
+  lyricEnabled?: boolean
+}
+
+/** Spotify 自有配置 */
+export type SpotifyCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** 市场地区代码（ISO 3166-1 alpha-2） */
+  market?: string
+}
+
+/** MusicBrainz 自有配置 */
+export type MusicBrainzCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** User Agent 字符串 */
+  userAgent?: string
+  /** 请求间隔（秒） */
+  requestIntervalSec?: number
+}
+
+/** 咪咕音乐自有配置 */
+export type MiguCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** 该源请求超时（秒） */
+  requestTimeoutSec?: number
+  /** 是否启用歌词功能 */
+  lyricEnabled?: boolean
+}
+
+/** 酷我音乐自有配置 */
+export type KuwoCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** 是否启用歌词功能 */
+  lyricEnabled?: boolean
+}
+
+/** 酷狗音乐自有配置 */
+export type KugouCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** 是否启用歌词功能 */
+  lyricEnabled?: boolean
+}
+
+/** iTunes Search API 自有配置 */
+export type ItunesCustomOptions = {
+  /** 搜索结果数量限制（取前 N 条参与匹配） */
+  searchLimit?: number
+  /** iTunes Store 国家代码（两位） */
+  country?: string
+  /** 媒体类型过滤 */
+  mediaType?: string
+}
+
+/** 单源基础配置（设置页每张卡片的三项通用配置 + 该源自有配置） */
+export type SourceOptions = {
+  timeoutSec?: number
+  retries?: number
+  cache?: boolean
+  /** 该源自有配置：各源字段不同，按源 id 收窄 */
+  custom?: NeteaseCustomOptions &
+    QQCustomOptions &
+    SpotifyCustomOptions &
+    MusicBrainzCustomOptions &
+    MiguCustomOptions &
+    KuwoCustomOptions &
+    KugouCustomOptions &
+    ItunesCustomOptions
 }
 
 /** 检索源连通性测试结果（后端 POST /api/credentials/test） */
@@ -195,6 +287,33 @@ export async function saveCredentialsApi(
   await request<unknown>('PUT', '/api/credentials', { credentials })
 }
 
+/** 保存 AcoustID client key（声纹反查歌名歌手用） */
+export async function saveAcoustIdKeyApi(key: string): Promise<void> {
+  if (apiMode === 'mock') return
+  await request<unknown>('PUT', '/api/acoustid-key', { key })
+}
+
+/** AcoustID 密钥连通性测试结果（POST /api/acoustid-key/test） */
+export type AcoustIdTestResult = {
+  ok: boolean
+  message?: string
+  elapsedMs?: number
+}
+
+/** 用草稿密钥真实探一次 AcoustID（该服务无专门校验接口，靠错误码区分 key 是否被接受） */
+export async function testAcoustIdKeyApi(key: string): Promise<AcoustIdTestResult> {
+  if (apiMode === 'mock') {
+    return { ok: true, message: 'API 密钥有效', elapsedMs: 210 }
+  }
+  return request<AcoustIdTestResult>('POST', '/api/acoustid-key/test', { key })
+}
+
+/** 保存每源基础配置（超时/重试/缓存）；声纹以 'voiceprint' 为键 */
+export async function saveSourceOptionsApi(options: Record<string, SourceOptions>): Promise<void> {
+  if (apiMode === 'mock') return
+  await request<unknown>('PUT', '/api/source-options', { options })
+}
+
 /** 单源连通性测试（用当前输入框的草稿凭据实测一次，不落库） */
 export async function testSourceApi(
   sourceId: string,
@@ -204,10 +323,10 @@ export async function testSourceApi(
     // 演示模式：给一个固定成功响应，避免设置页在无后端时按钮失效
     return {
       ok: true,
-      keyword: '周杰伦 晴天',
+      keyword: '周杰伦 东风破',
       count: 8,
       elapsedMs: 320,
-      sample: { title: '晴天', artist: '周杰伦', album: '叶惠美' },
+      sample: { title: '东风破', artist: '周杰伦', album: '叶惠美' },
     }
   }
   return request<SourceTestResult>('POST', '/api/credentials/test', { sourceId, credentials })

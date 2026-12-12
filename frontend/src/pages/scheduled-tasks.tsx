@@ -14,7 +14,6 @@ import {
   Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { SubtaskStageTag } from '@/components/subtask-stage-tag'
 import { TaskDialog } from '@/components/task-dialog'
 import { TaskRunLogDialog } from '@/components/task-run-log-dialog'
 import { Button } from '@/components/ui/button'
@@ -39,7 +38,6 @@ import {
   initialTasks,
   normalizeSubtaskOrder,
   normalizeSubtasks,
-  SUBTASK_STAGE,
   subtaskLabel,
 } from '@/data/mock-data'
 import type { ScheduleTask } from '@/data/mock-data'
@@ -381,7 +379,6 @@ export function ScheduledTasksPage() {
                       >
                         <Icon className="size-3 text-primary" strokeWidth={1.9} />
                         <span>{label}</span>
-                        <SubtaskStageTag stage={SUBTASK_STAGE[type]} />
                       </span>
                     )
                   })}

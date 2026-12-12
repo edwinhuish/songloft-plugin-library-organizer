@@ -4,8 +4,22 @@
 
 import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 import { jsonResponse } from '@songloft/plugin-sdk'
-import { fetchNeteaseLyric } from './lib/scrape-sources'
-import { getGeneralSettings } from './lib/storage'
+import {
+  fetchKugouLyric,
+  fetchKuwoLyric,
+  fetchMiguLyric,
+  fetchNeteaseLyric,
+  fetchQQLyric,
+  searchKuwo,
+} from './lib/scrape-sources'
+import { getGeneralSettings, getSourceCredentials, getSourceOptions } from './lib/storage'
+import type {
+  KugouCustomOptions,
+  KuwoCustomOptions,
+  MiguCustomOptions,
+  NeteaseCustomOptions,
+  QQCustomOptions,
+} from './lib/types'
 import { createRouteHandler, registerRoutes } from './routes'
 
 /** 探测宿主机 ffmpeg 版本（command.exec 5s 超时） */
@@ -77,11 +91,51 @@ async function handleLyricSearch(req: HTTPRequest): Promise<HTTPResponse> {
   const title = typeof body.title === 'string' ? body.title : ''
   const artist = typeof body.artist === 'string' ? body.artist : ''
   if (!title) return jsonResponse({}, 400)
-  const general = await getGeneralSettings()
-  const timeoutMs = Math.round(general.scrapeTimeout * 1000)
+
+  const neteaseLyric = await searchNeteaseLyric(title, artist)
+  if (neteaseLyric) return jsonResponse({ lyric: neteaseLyric })
+
+  // 网易云未命中时依次退化到 QQ / 咪咕 / 酷我，每个源都可按自己的
+  // custom.lyricEnabled 单独关闭（未设置视为开启）
+  const qq = await getSourceOptions('qq')
+  if (((qq.custom ?? {}) as QQCustomOptions).lyricEnabled !== false) {
+    const qqLyric = await searchQQLyric(title, artist)
+    if (qqLyric) return jsonResponse({ lyric: qqLyric })
+  }
+
+  const migu = await getSourceOptions('migu')
+  if (((migu.custom ?? {}) as MiguCustomOptions).lyricEnabled !== false) {
+    const miguLyric = await searchMiguLyric(title, artist)
+    if (miguLyric) return jsonResponse({ lyric: miguLyric })
+  }
+
+  const kuwo = await getSourceOptions('kuwo')
+  if (((kuwo.custom ?? {}) as KuwoCustomOptions).lyricEnabled !== false) {
+    const kuwoLyric = await searchKuwoLyric(title, artist)
+    if (kuwoLyric) return jsonResponse({ lyric: kuwoLyric })
+  }
+
+  const kugou = await getSourceOptions('kugou')
+  if (((kugou.custom ?? {}) as KugouCustomOptions).lyricEnabled !== false) {
+    const kugouLyric = await fetchKugouLyric(
+      [artist, title].filter(Boolean).join(' '),
+      Math.round(kugou.timeoutSec * 1000),
+    )
+    if (kugouLyric) return jsonResponse({ lyric: kugouLyric })
+  }
+  return jsonResponse({})
+}
+
+/** 网易云歌词：搜索取 id → 按「歌词格式优先级」取歌词 */
+async function searchNeteaseLyric(title: string, artist: string): Promise<string | null> {
+  // 网易云自有配置：搜索结果数量（用于取 id）与歌词格式优先级
+  const netease = await getSourceOptions('netease')
+  const neteaseCustom = (netease.custom ?? {}) as NeteaseCustomOptions
+  const timeoutMs = Math.round(netease.timeoutSec * 1000)
   // 先用搜索接口拿网易歌曲 id，再按 id 取 LRC
   const keyword = `${artist} ${title}`.trim()
-  const searchUrl = `https://music.163.com/api/search/get?s=${encodeURIComponent(keyword)}&type=1&limit=1`
+  const limit = Math.min(50, Math.max(1, Math.round(neteaseCustom.searchLimit ?? 10)))
+  const searchUrl = `https://music.163.com/api/search/get?s=${encodeURIComponent(keyword)}&type=1&limit=${limit}`
   try {
     const res = await fetch(searchUrl, {
       headers: { 'X-Fetch-Timeout-Ms': String(timeoutMs), Referer: 'https://music.163.com' },
@@ -92,14 +146,121 @@ async function handleLyricSearch(req: HTTPRequest): Promise<HTTPResponse> {
       }
       const songId = data.result?.songs?.[0]?.id
       if (typeof songId === 'number') {
-        const lyric = await fetchNeteaseLyric(String(songId), timeoutMs)
-        return jsonResponse(lyric ? { lyric } : {})
+        return await fetchNeteaseLyric(
+          String(songId),
+          timeoutMs,
+          neteaseCustom.lyricFormats ?? ['基础歌词'],
+        )
       }
     }
   } catch {
     // 查询失败按无歌词处理
   }
-  return jsonResponse({})
+  return null
+}
+
+/** QQ 音乐歌词：搜索取 mid → lyric 接口取 base64 LRC */
+async function searchQQLyric(title: string, artist: string): Promise<string | null> {
+  const qq = await getSourceOptions('qq')
+  const qqCustom = (qq.custom ?? {}) as QQCustomOptions
+  const timeoutMs = Math.round(qq.timeoutSec * 1000)
+  const cookie = (await getSourceCredentials()).qq?.cookie
+  const keyword = [artist, title].filter(Boolean).join(' ')
+  const body = JSON.stringify({
+    comm: { ct: 19, cv: 1869 },
+    req: {
+      module: 'music.search.SearchCgiService',
+      method: 'DoSearchForQQMusicDesktop',
+      param: {
+        search_type: 0,
+        query: keyword,
+        page_num: 1,
+        num_per_page: Math.min(50, Math.max(1, Math.round(qqCustom.searchLimit ?? 10))),
+      },
+    },
+  })
+  const trimmed = cookie?.trim()
+  try {
+    const res = await fetch('https://u.y.qq.com/cgi-bin/musicu.fcg', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Fetch-Timeout-Ms': String(timeoutMs),
+        Referer: 'https://y.qq.com/',
+        ...(trimmed ? { Cookie: trimmed } : {}),
+      },
+      body,
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as {
+      req?: { data?: { body?: { song?: { mid?: string }[] } } }
+    }
+    const mid = data.req?.data?.body?.song?.[0]?.mid
+    if (!mid) return null
+    return await fetchQQLyric(mid, timeoutMs, trimmed)
+  } catch {
+    return null
+  }
+}
+
+/** 咪咕音乐歌词：搜索取 lyricUrl → 直接拉取 LRC 文本 */
+async function searchMiguLyric(title: string, artist: string): Promise<string | null> {
+  const migu = await getSourceOptions('migu')
+  const miguCustom = (migu.custom ?? {}) as MiguCustomOptions
+  // 该源自有「请求超时」优先于基础配置
+  const timeoutMs = Math.round((miguCustom.requestTimeoutSec ?? migu.timeoutSec) * 1000)
+  const keyword = [artist, title].filter(Boolean).join(' ')
+  const searchSwitch = JSON.stringify({
+    song: 1,
+    album: 0,
+    singer: 0,
+    tagSong: 1,
+    mvSong: 0,
+    bestShow: 1,
+  })
+  const limit = Math.min(50, Math.max(1, Math.round(miguCustom.searchLimit ?? 10)))
+  const url =
+    'https://c.musicapp.migu.cn/v1.0/content/search_all.do' +
+    `?text=${encodeURIComponent(keyword)}&pageNo=1&pageSize=${limit}&isCopyright=1&sort=1` +
+    `&searchSwitch=${encodeURIComponent(searchSwitch)}`
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'X-Fetch-Timeout-Ms': String(timeoutMs),
+        appid: 'ce',
+        channel: '014X031',
+        subchannel: '014X031',
+        ua: 'Ios_migu',
+        version: '6.8.8',
+        Origin: 'https://y.migu.cn',
+        Referer: 'https://y.migu.cn/app/v4/zt/2022/music/index.html',
+        Accept: 'application/json, text/plain, */*',
+      },
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as {
+      code?: string
+      songResultData?: { result?: { lyricUrl?: string }[] }
+    }
+    if (data.code !== '000000') return null
+    const lyricUrl = data.songResultData?.result?.[0]?.lyricUrl
+    if (!lyricUrl) return null
+    return await fetchMiguLyric(lyricUrl, timeoutMs)
+  } catch {
+    return null
+  }
+}
+
+/** 酷我音乐歌词：复用搜索拿 rid → songinfoandlrc 取逐行歌词拼成 LRC */
+async function searchKuwoLyric(title: string, artist: string): Promise<string | null> {
+  const kuwo = await getSourceOptions('kuwo')
+  const timeoutMs = Math.round(kuwo.timeoutSec * 1000)
+  const keyword = [artist, title].filter(Boolean).join(' ')
+  // 歌词只要首条结果，固定取 1 条，避免按搜索数量配置浪费流量
+  const hits = await searchKuwo(keyword, timeoutMs, undefined, { searchLimit: 1 })
+  const rid = hits[0]?.sourceSongId
+  if (!rid) return null
+  return fetchKuwoLyric(rid, timeoutMs)
 }
 
 /** 宿主封面回调：POST /cover-search body {title, artist, album?} → {cover_url} | {} */

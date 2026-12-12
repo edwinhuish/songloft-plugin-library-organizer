@@ -27,6 +27,16 @@ type PendingSong = {
   duration: number
 }
 
+/** 单源基础配置（设置页每张卡片的通用三项 + 该源自有配置） */
+export type PerSourceOptions = {
+  timeoutSec: number
+  retries: number
+  cache: boolean
+  /** 该源自有配置（网易云：搜索结果数量 / 歌词格式优先级） */
+  custom?: unknown
+}
+export type PerSourceOptionsMap = Record<string, PerSourceOptions>
+
 export type ScrapeOutcome = {
   entries: RunLogEntry[]
   failed: boolean
@@ -110,11 +120,43 @@ function missingCredentialFields(
   })
 }
 
+/** 本次运行的检索结果缓存（key=源 id|关键词）；缓存开关关闭时直接穿透 */
+const hitCache = new Map<string, ScrapeSearchHit[]>()
+
+/** 带重试的检索调用：失败按源配置重试，全部失败返回空数组 */
+async function searchWithRetry(
+  def: NonNullable<ReturnType<typeof findSourceDef>>,
+  keyword: string,
+  options: PerSourceOptions,
+  credentials: CredentialsMap,
+): Promise<ScrapeSearchHit[]> {
+  const cacheKey = `${def.id}|${keyword}`
+  if (options.cache) {
+    const cached = hitCache.get(cacheKey)
+    if (cached) return cached
+  }
+  if (!def.search) return []
+  const timeoutMs = Math.max(1, Math.round(options.timeoutSec * 1000))
+  const attempts = Math.max(0, Math.floor(options.retries)) + 1
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const hits = await def.search(keyword, timeoutMs, credentials[def.id], options.custom)
+      if (options.cache) hitCache.set(cacheKey, hits)
+      return hits
+    } catch {
+      // 最后一次仍失败则交给上层按「未命中」处理
+      if (i === attempts - 1) return []
+      await new Promise<void>((resolve) => setTimeout(resolve, 300 * (i + 1)))
+    }
+  }
+  return []
+}
+
 /** 一首歌的检索与写入；返回写入的日志条目 */
 async function scrapeOne(
   song: PendingSong,
   settings: ScrapeSettings,
-  timeoutMs: number,
+  sourceOptions: PerSourceOptionsMap,
   demo: boolean,
   credentials: CredentialsMap,
 ): Promise<{ ok: boolean; message: string; applied: string[] }> {
@@ -122,7 +164,12 @@ async function scrapeOne(
   for (const sourceName of settings.sources) {
     const def = findSourceDef(sourceName)
     if (!def?.search) continue // 宿主无可用接口的源（运行日志统一说明）
-    const hits = await def.search(keyword, timeoutMs, credentials[def.id]).catch(() => [])
+    const options: PerSourceOptions = sourceOptions[def.id] ?? {
+      timeoutSec: 15,
+      retries: 1,
+      cache: true,
+    }
+    const hits = await searchWithRetry(def, keyword, options, credentials)
     let best: { hit: ScrapeSearchHit; score: number } | null = null
     for (const hit of hits) {
       const score = isMatch(hit, song, settings.matchMode)
@@ -174,7 +221,7 @@ async function scrapeOne(
 export async function runScrapeSubtask(
   songs: PendingSong[],
   rawSettings: Record<string, unknown>,
-  timeoutMs: number,
+  sourceOptions: PerSourceOptionsMap,
   demo: boolean,
   enabledSourceNames: string[],
   credentials: CredentialsMap = {},
@@ -244,7 +291,7 @@ export async function runScrapeSubtask(
   let missed = 0
   let writeFailed = 0
   for (const song of pendingList) {
-    const outcome = await scrapeOne(song, settings, timeoutMs, demo, credentials)
+    const outcome = await scrapeOne(song, settings, sourceOptions, demo, credentials)
     if (outcome.ok) matched++
     else if (outcome.message.includes('写入失败')) writeFailed++
     else missed++

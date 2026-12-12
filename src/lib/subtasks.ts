@@ -3,10 +3,21 @@
    全部实现必须小步 await——同 VM 单线程，长同步块会饿死轮询端点。
    ============================================================ */
 
+import { hasAcoustIdKey, lookupAcoustId } from './acoustid'
+import type { AcoustIdMatch } from './acoustid'
 import { repairGarbledText } from './garbled'
 import { runScrapeSubtask } from './scrape-task'
-import { getGeneralSettings, getSourceCredentials, getSources } from './storage'
-import type { CurrentRun, RunLogEntry, ScheduleTask, SubtaskType } from './types'
+import type { PerSourceOptionsMap } from './scrape-task'
+import {
+  getAcoustIdKey,
+  getGeneralSettings,
+  getSourceCredentials,
+  getSourceOptions,
+  getSourceOptionsMap,
+  getSources,
+} from './storage'
+import { DEFAULT_SOURCE_OPTIONS } from './types'
+import type { CurrentRun, RunLogEntry, ScheduleTask, SubtaskType, VoiceprintScope } from './types'
 import { convertZhText } from './zh-convert'
 
 /** 子任务执行上下文（executor 构造，适配器只读） */
@@ -162,7 +173,7 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
   }
 }
 
-/* ---------- 其余子任务（P3 实装：split-cue / voiceprint 记录跳过日志） ---------- */
+/* ---------- 其余子任务（P3 实装：split-cue 记录跳过日志） ---------- */
 
 function placeholderAdapter(type: SubtaskType, label: string): SubtaskAdapter {
   return async () => ({
@@ -409,11 +420,42 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
 
 /* ---------- 联网检索（P2：公开源 fetch + songs.update） ---------- */
 
+/** 本次运行的 AcoustID 反查缓存（key=指纹；指纹即音频内容标识，结果稳定） */
+const acoustidCache = new Map<string, AcoustIdMatch | null>()
+
+/** 带重试的调用（retries 为额外重试次数，不含首次） */
+async function withRetry<T>(fn: () => Promise<T>, retries: number): Promise<T> {
+  const attempts = Math.max(0, Math.floor(retries)) + 1
+  let lastError: unknown
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn()
+    } catch (err) {
+      lastError = err
+      if (i < attempts - 1) await new Promise<void>((resolve) => setTimeout(resolve, 300 * (i + 1)))
+    }
+  }
+  throw lastError
+}
 const scrapeAdapter: SubtaskAdapter = async (ctx) => {
-  const general = await getGeneralSettings()
-  const timeoutMs = Math.round(general.scrapeTimeout * 1000)
-  const [sources, credentials] = await Promise.all([getSources(), getSourceCredentials()])
+  const [sources, credentials, optionsMap] = await Promise.all([
+    getSources(),
+    getSourceCredentials(),
+    getSourceOptionsMap(),
+  ])
   const enabledSourceNames = sources.filter((s) => s.enabled).map((s) => s.name)
+  // 每源基础配置：缺项回退默认（超时再回退全局 scrapeTimeout）
+  const general = await getGeneralSettings()
+  const sourceOptions: PerSourceOptionsMap = {}
+  for (const s of sources) {
+    const own = optionsMap[s.id] ?? {}
+    sourceOptions[s.id] = {
+      timeoutSec: own.timeoutSec ?? general.scrapeTimeout,
+      retries: own.retries ?? DEFAULT_SOURCE_OPTIONS.retries,
+      cache: own.cache ?? DEFAULT_SOURCE_OPTIONS.cache,
+      ...(own.custom ? { custom: own.custom } : {}),
+    }
+  }
 
   const hostSongs = await songloft.songs.list({ limit: 10000 })
   const locals = hostSongs.filter((s) => s.type === 'local' && s.file_path)
@@ -433,7 +475,7 @@ const scrapeAdapter: SubtaskAdapter = async (ctx) => {
   const outcome = await runScrapeSubtask(
     pending,
     ctx.settings,
-    timeoutMs,
+    sourceOptions,
     ctx.demo,
     enabledSourceNames,
     credentials,
@@ -442,12 +484,292 @@ const scrapeAdapter: SubtaskAdapter = async (ctx) => {
   return { entries: outcome.entries, failed: outcome.failed }
 }
 
+/* ---------- 声纹识别（宿主 ensureFingerprint + lookupMetadata） ---------- */
+
+/**
+ * 宿主 songs 命名空间上 SDK index.d.ts 未声明的本地声纹 bridge 方法。
+ * 能力边界（v2.13.15 实测）：ensureFingerprint 有指纹直接复用、没有则用 ffmpeg
+ * chromaprint 实时提取并落库；lookupMetadata 只返回歌词/封面，**不返回歌名歌手**。
+ */
+type HostSongsApi = typeof songloft.songs & {
+  localLibrary(params?: {
+    include_tracks?: boolean
+  }): Promise<{ root: string; fingerprint_available: boolean }>
+  ensureFingerprint(params: { song_id: number }): Promise<{
+    fingerprint: string
+    fingerprint_duration: number
+  }>
+  lookupMetadata(params: {
+    title: string
+    artists: string[]
+    album?: string
+    duration?: number
+    fingerprint?: string
+    isrc?: string
+    lookup_lyrics?: boolean
+    lookup_cover?: boolean
+  }): Promise<{ lyrics?: { lyric?: string; tlyric?: string } | null; cover_url?: string }>
+}
+
+const hostSongs = (): HostSongsApi => songloft.songs as unknown as HostSongsApi
+
+/** 双重编码还原后与原文不同 = 该字段是乱码（只用于挑歌，不改写标签） */
+const looksGarbled = (value: string): boolean => repairGarbledText(value) !== ''
+
+/** 按 scope 挑选待处理歌曲：兜底=字段缺失/乱码，修正=任一字段缺失或乱码，全面=全部本地歌曲 */
+type VoiceprintSong = { id: number; title: string; artist: string; album: string; duration: number }
+
+function pickVoiceprintTargets(locals: VoiceprintSong[], scope: VoiceprintScope): VoiceprintSong[] {
+  if (scope === '全面模式') return locals
+  const broken = locals.filter((s) => {
+    const missingTitle = !s.title.trim() || looksGarbled(s.title)
+    const missingArtist = !s.artist.trim() || looksGarbled(s.artist)
+    const missingAlbum = !s.album.trim() || looksGarbled(s.album)
+    return scope === '兜底模式' ? missingTitle : missingTitle || missingArtist || missingAlbum
+  })
+  return broken
+}
+
+const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
+  const entries: RunLogEntry[] = []
+  const general = await getGeneralSettings()
+  // 处理范围与回写策略由任务级设置决定，缺省沿用「修正模式 + 全回写」
+  const scope: VoiceprintScope =
+    ctx.settings.scope === '兜底模式' ||
+    ctx.settings.scope === '全面模式' ||
+    ctx.settings.scope === '修正模式'
+      ? ctx.settings.scope
+      : '修正模式'
+  const writeBackCover = ctx.settings.writeBackCover !== false
+  const acoustidLookup = ctx.settings.acoustidLookup !== false
+  const thresholdRaw = ctx.settings.threshold ?? general.voiceprint.threshold
+  const rawThreshold = typeof thresholdRaw === 'number' ? thresholdRaw : Number.NaN
+  // 旧任务里阈值存的是百分数（50-95），统一折算成 0-1 分数
+  const threshold = Number.isFinite(rawThreshold)
+    ? Math.min(1, Math.max(0, rawThreshold > 1 ? rawThreshold / 100 : rawThreshold))
+    : 0.8
+  // AcoustID 是声纹反查的唯一数据源，密钥为必填项
+  const acoustidKey = (await getAcoustIdKey()) ?? ''
+  const useAcoustId = hasAcoustIdKey(acoustidKey)
+  if (!useAcoustId) {
+    entries.push(entry('warn', 'voiceprint', '未配置 AcoustID API key，本次仅做宿主歌词/封面匹配'))
+  }
+  // 声纹与检索源共用同一套基础配置（超时/重试/缓存），key 固定为 'voiceprint'
+  const vpOptions = await getSourceOptions('voiceprint')
+  const vpTimeoutSec = vpOptions.timeoutSec
+  const vpRetries = vpOptions.retries
+  const vpCache = vpOptions.cache
+
+  // 宿主声纹依赖 ffmpeg 的 chromaprint，不可用时直接说明原因并跳过（不判失败）
+  let available = true
+  try {
+    const summary = await hostSongs().localLibrary({ include_tracks: false })
+    available = summary.fingerprint_available !== false
+  } catch (err) {
+    entries.push(
+      entry(
+        'warn',
+        'voiceprint',
+        `无法确认宿主声纹能力：${err instanceof Error ? err.message : String(err)}`,
+      ),
+    )
+  }
+  if (!available) {
+    return {
+      entries: [
+        ...entries,
+        entry(
+          'warn',
+          'voiceprint',
+          '宿主未启用声纹能力（需服务端 ffmpeg 支持 chromaprint），本次跳过',
+        ),
+      ],
+    }
+  }
+
+  const hostSongsList = await songloft.songs.list({ limit: 10000 })
+  const locals = hostSongsList
+    .filter((s) => s.type === 'local' && s.file_path)
+    .map((s) => ({
+      id: s.id,
+      title: s.title ?? '',
+      artist: s.artist ?? '',
+      album: s.album ?? '',
+      duration: s.duration ?? 0,
+    }))
+  if (locals.length === 0) {
+    return { entries: [entry('info', 'voiceprint', '曲库内无本地歌曲，跳过')] }
+  }
+
+  const targets = pickVoiceprintTargets(locals, scope)
+  if (targets.length === 0) {
+    return {
+      entries: [entry('info', 'voiceprint', `按「${scope}」筛选后没有待处理的歌曲，跳过`)],
+    }
+  }
+  entries.push(
+    entry(
+      'info',
+      'voiceprint',
+      `按「${scope}」筛出 ${targets.length}/${locals.length} 首，开始补齐声纹指纹`,
+    ),
+  )
+  ctx.reportProgress({ subtask: 'voiceprint', processed: 0, total: targets.length })
+
+  if (ctx.demo) {
+    for (const song of targets.slice(0, 10)) {
+      entries.push(
+        entry(
+          'info',
+          'voiceprint',
+          `演练：将为「${song.title || `#${song.id}`}」提取声纹并匹配歌词/封面`,
+        ),
+      )
+    }
+    if (targets.length > 10) {
+      entries.push(entry('info', 'voiceprint', `… 其余 ${targets.length - 10} 首省略`))
+    }
+    ctx.reportProgress({ processed: targets.length })
+    return { entries }
+  }
+
+  let fingerprinted = 0
+  let matched = 0
+  let written = 0
+  let identified = 0
+  let done = 0
+  const failures: string[] = []
+
+  for (const song of targets) {
+    const label = song.title || `#${song.id}`
+    let fingerprint = ''
+    let fpDuration = 0
+    try {
+      const fp = await hostSongs().ensureFingerprint({ song_id: song.id })
+      fingerprint = fp?.fingerprint ?? ''
+      fpDuration = fp?.fingerprint_duration ?? 0
+      if (fingerprint) fingerprinted += 1
+    } catch (err) {
+      failures.push(`${label}：提取声纹失败（${err instanceof Error ? err.message : String(err)}）`)
+    }
+
+    if (fingerprint) {
+      try {
+        const media = await hostSongs().lookupMetadata({
+          title: song.title,
+          artists: song.artist ? [song.artist] : [],
+          album: song.album || undefined,
+          duration: song.duration || undefined,
+          fingerprint,
+          lookup_lyrics: true,
+          lookup_cover: true,
+        })
+        const coverUrl = media?.cover_url ?? ''
+        const hasLyrics = Boolean(media?.lyrics?.lyric)
+        if (coverUrl || hasLyrics) {
+          matched += 1
+          // 宿主 provider 链只回传歌词/封面：歌词由宿主落库，封面可由插件写回
+          if (writeBackCover && coverUrl) {
+            try {
+              await songloft.songs.update(song.id, { coverUrl })
+              written += 1
+            } catch (err) {
+              failures.push(
+                `${label}：封面回写失败（${err instanceof Error ? err.message : String(err)}）`,
+              )
+            }
+          }
+        }
+      } catch (err) {
+        failures.push(`${label}：匹配失败（${err instanceof Error ? err.message : String(err)}）`)
+      }
+
+      // 宿主 provider 链拿不到歌名歌手，这里用指纹到 AcoustID 反查并回写
+      if (useAcoustId && acoustidLookup) {
+        try {
+          // 指纹是音频内容的唯一标识，同一指纹结果稳定 → 以指纹作缓存键
+          const cached = vpCache ? acoustidCache.get(fingerprint) : undefined
+          let hit = cached
+          if (hit === undefined) {
+            hit = await withRetry(
+              () =>
+                lookupAcoustId(
+                  fingerprint,
+                  fpDuration || song.duration || 0,
+                  acoustidKey,
+                  vpTimeoutSec * 1000,
+                ),
+              vpRetries,
+            )
+            if (vpCache && hit) acoustidCache.set(fingerprint, hit)
+          }
+          if (hit && hit.score >= threshold) {
+            identified += 1
+            await songloft.songs.update(song.id, {
+              ...(hit.title ? { title: hit.title } : {}),
+              ...(hit.artist ? { artist: hit.artist } : {}),
+              ...(hit.album ? { album: hit.album } : {}),
+            })
+            written += 1
+            entries.push(
+              entry(
+                'info',
+                'voiceprint',
+                `${label} → 「${hit.title}」/ ${hit.artist || '未知歌手'}（AcoustID ${Math.round(
+                  hit.score * 100,
+                )}%）`,
+              ),
+            )
+          }
+        } catch (err) {
+          failures.push(
+            `${label}：AcoustID 反查失败（${err instanceof Error ? err.message : String(err)}）`,
+          )
+        }
+      }
+    }
+
+    done += 1
+    ctx.reportProgress({ processed: done })
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  }
+
+  ctx.reportProgress({ processed: targets.length })
+  entries.push(
+    entry(
+      'info',
+      'voiceprint',
+      `指纹 ${fingerprinted}/${targets.length} 首，匹配到歌词或封面 ${matched} 首${
+        useAcoustId && acoustidLookup ? `，AcoustID 识别出歌名歌手 ${identified} 首` : ''
+      }，回写 ${written} 首`,
+    ),
+  )
+  for (const failure of failures.slice(0, 5)) {
+    entries.push(entry('warn', 'voiceprint', failure))
+  }
+  if (failures.length > 5) {
+    entries.push(entry('warn', 'voiceprint', `… 其余 ${failures.length - 5} 条失败省略`))
+  }
+  entries.push(
+    entry(
+      fingerprinted > 0 ? 'success' : 'warn',
+      'voiceprint',
+      fingerprinted > 0
+        ? '声纹识别完成（指纹已落库，可被查重与后续检索复用）'
+        : '声纹识别未产出指纹，请检查服务端 ffmpeg 的 chromaprint 支持',
+    ),
+  )
+  return { entries }
+}
+
 export const SUBTASK_ADAPTERS: Record<SubtaskType, SubtaskAdapter> = {
   copy: copyAdapter,
   organize: organizeAdapter,
   'split-cue': placeholderAdapter('split-cue', '切割CUE音轨'),
-  voiceprint: placeholderAdapter('voiceprint', '声纹识别'),
+  voiceprint: voiceprintAdapter,
   scrape: scrapeAdapter,
   garbled: garbledAdapter,
   'zh-convert': zhConvertAdapter,
+  index: placeholderAdapter('index', '文件索引'),
+  loudness: placeholderAdapter('loudness', '音量均衡'),
 }

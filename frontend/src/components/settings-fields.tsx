@@ -20,10 +20,13 @@ export function SettingsFields({
   fields,
   value,
   onChange,
+  compact = false,
 }: {
   fields: SettingField[]
   value: Record<string, SettingValue>
   onChange: (key: string, value: SettingValue) => void
+  /** 紧凑排版：用于行式列表里的内联配置，减少纵向留白 */
+  compact?: boolean
 }) {
   /** 该字段是否为分组总开关（渲染成分组标题行，并控制组内其余字段显隐） */
   const isGroupToggle = (field: SettingField) =>
@@ -75,6 +78,7 @@ export function SettingsFields({
               field={field}
               value={value[field.key]}
               mode={ruleMode(field)}
+              compact={compact}
               onChange={(next) => onChange(field.key, next)}
             />
           </div>
@@ -245,12 +249,15 @@ function SettingRow({
   value,
   onChange,
   mode,
+  compact = false,
 }: {
   field: SettingField
   value: SettingValue | undefined
   onChange: (value: SettingValue) => void
   /** 同一表单里「替换方式」的当前值，供规则行切换占位与校验 */
   mode?: string
+  /** 紧凑模式：压缩行高，用于手风琴内的内联配置 */
+  compact?: boolean
 }) {
   // 多选未配置时取 schema 的 defaultValue，缺省全选
   const multiValue =
@@ -286,7 +293,7 @@ function SettingRow({
   // 开关：标题与控件同行，右侧对齐；未配置时取 schema 的 defaultValue
   if (field.kind === 'switch') {
     return (
-      <div className="flex items-center justify-between gap-3 py-3">
+      <div className={cn('flex items-center justify-between gap-3', compact ? 'py-2' : 'py-3')}>
         {label}
         <Switch
           checked={value === undefined ? Boolean(field.defaultValue) : Boolean(value)}
@@ -393,6 +400,7 @@ function SettingRow({
             type="number"
             min={field.min}
             max={field.max}
+            step={field.step ?? 1}
             value={typeof value === 'number' ? value : (field.defaultValue ?? field.min ?? 0)}
             onChange={(event) => {
               const next = Number(event.target.value)
@@ -428,7 +436,12 @@ function SettingRow({
 
   // 其余：窄屏堆叠，宽屏标题左、控件右
   return (
-    <div className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+    <div
+      className={cn(
+        'flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4',
+        compact ? 'py-2' : 'py-3',
+      )}
+    >
       {label}
       <div className="w-full shrink-0 sm:w-[210px]">{control}</div>
     </div>

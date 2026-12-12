@@ -517,9 +517,10 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
                           strokeWidth={1.8}
                         />
 
+                        {/* 名称与环节标签紧邻，剩余空间留白在右侧 */}
                         <span
                           className={cn(
-                            'min-w-0 flex-1 truncate text-[12.5px]',
+                            'min-w-0 shrink truncate text-[12.5px]',
                             enabled ? 'text-foreground' : 'text-muted-foreground',
                           )}
                         >
@@ -558,7 +559,7 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
 
                     {/* 展开面板：grid-template-rows 0fr↔1fr 由浏览器插值，只动高度、不触发重排抖动 */}
                     <div
-                      className="grid overflow-hidden transition-[grid-template-rows] duration-[260ms] ease-[cubic-bezier(0.32,0.72,0,1)]"
+                      className="grid grid-cols-[minmax(0,1fr)] overflow-hidden transition-[grid-template-rows] duration-[260ms] ease-[cubic-bezier(0.32,0.72,0,1)]"
                       style={{ gridTemplateRows: expanded ? '1fr' : '0fr' }}
                       inert={!expanded}
                     >

@@ -345,7 +345,15 @@ export const tracks: Track[] = [
    ============================================================ */
 
 export type SubtaskType =
-  'copy' | 'split-cue' | 'voiceprint' | 'scrape' | 'garbled' | 'zh-convert' | 'organize'
+  | 'copy'
+  | 'split-cue'
+  | 'voiceprint'
+  | 'scrape'
+  | 'garbled'
+  | 'zh-convert'
+  | 'organize'
+  | 'index'
+  | 'loudness'
 
 export type SubtaskMeta = {
   type: SubtaskType
@@ -371,14 +379,14 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
     description: '按 .cue 索引把整轨文件拆成单曲',
   },
   {
+    type: 'voiceprint',
+    label: '声纹识别',
+    description: '提取声纹指纹落库，用指纹匹配歌词与封面',
+  },
+  {
     type: 'scrape',
     label: '联网检索',
     description: '按曲名、歌手等标签到在线音乐数据库检索并匹配条目',
-  },
-  {
-    type: 'voiceprint',
-    label: '声纹识别',
-    description: '用声纹指纹比对，自动补全歌手与曲名',
   },
   {
     type: 'copy',
@@ -389,6 +397,16 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
     type: 'organize',
     label: '文件整理',
     description: '按选定的目录层级归类，并可清理重复的劣版文件',
+  },
+  {
+    type: 'index',
+    label: '文件索引',
+    description: '扫描入库文件重建曲库索引，并缓存波形与专辑封面',
+  },
+  {
+    type: 'loudness',
+    label: '音量均衡',
+    description: '按目标响度归一化音量，避免不同曲目忽大忽小',
   },
 ]
 
@@ -404,6 +422,8 @@ export const SUBTASK_STAGE: Record<SubtaskType, SubtaskStage> = {
   voiceprint: '检索',
   copy: '整理',
   organize: '整理',
+  index: '整理',
+  loudness: '整理',
 }
 
 /** 保留用户设定的执行顺序，仅去重并丢弃未知类型；用于读取与保存前归一化 */
@@ -517,6 +537,8 @@ export type SettingField = SettingFieldBase &
         kind: 'number'
         min?: number
         max?: number
+        /** 步进值；缺省 1，小数阈值类字段用它控制精度 */
+        step?: number
         suffix?: string
         /** 未配置时的数值，缺省取 min（无 min 时取 0） */
         defaultValue?: number
@@ -604,18 +626,36 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       hint: '选择声纹识别的适用范围',
       options: ['兜底模式', '修正模式', '全面模式'],
       optionHints: {
-        兜底模式: '仅处理缺失标题或乱码的音乐',
-        修正模式: '仅处理元数据部分缺失的音乐',
-        全面模式: '处理所有音乐',
+        兜底模式: '仅处理缺失标题或标题乱码的音乐',
+        修正模式: '仅处理标题、艺术家或专辑缺失/乱码的音乐',
+        全面模式: '处理曲库内全部本地音乐',
       },
+      defaultValue: '修正模式',
     },
     {
       kind: 'switch',
-      key: 'ignoreCache',
-      label: '忽略声纹缓存',
-      hint: '不复用已缓存的声纹指纹，每次重新计算',
+      key: 'writeBackCover',
+      label: '命中后回写封面',
+      hint: '匹配到封面时写入曲库，关闭后只记日志',
+      defaultValue: true,
     },
-    { kind: 'number', key: 'threshold', label: '相似度阈值', min: 50, max: 100, suffix: '%' },
+    {
+      kind: 'switch',
+      key: 'acoustidLookup',
+      label: 'AcoustID 反查歌名歌手',
+      hint: '用指纹到 AcoustID 反查并回写标题、艺术家与专辑',
+      defaultValue: true,
+    },
+    {
+      kind: 'number',
+      key: 'threshold',
+      label: '匹配置信度阈值',
+      hint: 'AcoustID 返回的相似度低于该值时不回写，避免写错元数据',
+      min: 0,
+      max: 1,
+      step: 0.05,
+      defaultValue: 0.8,
+    },
   ],
   scrape: [
     {
@@ -798,6 +838,42 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       defaultValue: '删除',
     },
   ],
+  index: [
+    {
+      kind: 'select',
+      key: 'scope',
+      label: '索引范围',
+      hint: '重建会先清空旧索引再全量扫描',
+      options: ['增量更新', '全量重建'],
+      defaultValue: '增量更新',
+    },
+    { kind: 'switch', key: 'waveform', label: '生成波形缓存', hint: '用于播放器进度条预览' },
+    { kind: 'switch', key: 'coverCache', label: '提取专辑封面缓存' },
+  ],
+  loudness: [
+    {
+      kind: 'select',
+      key: 'target',
+      label: '目标响度',
+      hint: '流媒体平台普遍使用 -14 LUFS',
+      options: ['-14 LUFS', '-16 LUFS', '-23 LUFS（广播）'],
+      defaultValue: '-14 LUFS',
+    },
+    {
+      kind: 'number',
+      key: 'peak',
+      label: '峰值上限',
+      min: -6,
+      max: 0,
+      suffix: 'dB',
+    },
+    {
+      kind: 'switch',
+      key: 'skipLossy',
+      label: '跳过高压缩格式',
+      hint: 'MP3 / OGG 二次增益会放大底噪',
+    },
+  ],
 }
 
 /** 子任务设置值的形状：type → 字段键值对 */
@@ -810,6 +886,7 @@ export type SubtaskSettings = Partial<Record<SubtaskType, Record<string, Setting
 
 export type BatchActionKey =
   | 'scrape'
+  | 'voiceprint'
   | 'organize'
   | 'clean'
   | 'convert'
@@ -823,6 +900,7 @@ export type BatchActionKey =
 
 export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
   scrape: SUBTASK_SETTINGS.scrape,
+  voiceprint: SUBTASK_SETTINGS.voiceprint,
   organize: SUBTASK_SETTINGS.organize,
   split: SUBTASK_SETTINGS['split-cue'],
   zh: SUBTASK_SETTINGS['zh-convert'],
@@ -888,18 +966,7 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
       defaultValue: ['文件名', '标题'],
     },
   ],
-  index: [
-    {
-      kind: 'select',
-      key: 'scope',
-      label: '索引范围',
-      hint: '重建会先清空旧索引再全量扫描',
-      options: ['增量更新', '全量重建'],
-      defaultValue: '增量更新',
-    },
-    { kind: 'switch', key: 'waveform', label: '生成波形缓存', hint: '用于播放器进度条预览' },
-    { kind: 'switch', key: 'coverCache', label: '提取专辑封面缓存' },
-  ],
+  index: SUBTASK_SETTINGS.index,
   duplicate: [
     {
       kind: 'multiselect',
@@ -940,30 +1007,7 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
       defaultValue: '空文件夹',
     },
   ],
-  loudness: [
-    {
-      kind: 'select',
-      key: 'target',
-      label: '目标响度',
-      hint: '流媒体平台普遍使用 -14 LUFS',
-      options: ['-14 LUFS', '-16 LUFS', '-23 LUFS（广播）'],
-      defaultValue: '-14 LUFS',
-    },
-    {
-      kind: 'number',
-      key: 'peak',
-      label: '峰值上限',
-      min: -6,
-      max: 0,
-      suffix: 'dB',
-    },
-    {
-      kind: 'switch',
-      key: 'skipLossy',
-      label: '跳过高压缩格式',
-      hint: 'MP3 / OGG 二次增益会放大底噪',
-    },
-  ],
+  loudness: SUBTASK_SETTINGS.loudness,
 }
 
 /** 单个子任务的运行开关 */
@@ -997,7 +1041,7 @@ export type ScheduleTask = {
   schedule: ScheduleSpec
   /** 已启用的子任务，顺序即执行顺序（由 subtaskOrder 过滤得出） */
   subtasks: SubtaskType[]
-  /** 全部子任务的位次，连续覆盖 7 项，未启用项也占位 */
+  /** 全部子任务的位次，连续覆盖 9 项，未启用项也占位 */
   subtaskOrder: SubtaskType[]
   /** 各子任务的设置值，键为子任务 type；未配置的字段在 UI 中回退默认值 */
   subtaskSettings?: SubtaskSettings
@@ -1018,10 +1062,12 @@ export const initialTasks: ScheduleTask[] = [
       'garbled',
       'zh-convert',
       'split-cue',
-      'scrape',
       'voiceprint',
+      'scrape',
       'copy',
       'organize',
+      'index',
+      'loudness',
     ],
     subtaskSettings: {
       garbled: { encoding: '自动检测', renameFiles: true },
@@ -1057,10 +1103,12 @@ export const initialTasks: ScheduleTask[] = [
       'garbled',
       'zh-convert',
       'split-cue',
-      'scrape',
       'voiceprint',
+      'scrape',
       'copy',
       'organize',
+      'index',
+      'loudness',
     ],
     subtaskSettings: {
       'zh-convert': { target: '简体', includeTags: true },
@@ -1078,10 +1126,12 @@ export const initialTasks: ScheduleTask[] = [
       'garbled',
       'zh-convert',
       'split-cue',
-      'scrape',
       'voiceprint',
+      'scrape',
       'copy',
       'organize',
+      'index',
+      'loudness',
     ],
     lastRun: '11-01 03:30 失败',
   },
@@ -1091,16 +1141,26 @@ export const initialTasks: ScheduleTask[] = [
     enabled: true,
     directory: '/volume1/媒体库/音乐/古典音乐/影视原声',
     schedule: { kind: 'interval', every: 1, unit: 'hour' },
-    subtasks: ['scrape', 'voiceprint'],
+    subtasks: ['voiceprint', 'scrape'],
     subtaskOrder: [
       'garbled',
       'zh-convert',
       'split-cue',
-      'scrape',
       'voiceprint',
+      'scrape',
       'copy',
       'organize',
+      'index',
+      'loudness',
     ],
+    subtaskSettings: {
+      voiceprint: {
+        scope: '兜底模式',
+        writeBackCover: true,
+        acoustidLookup: true,
+        threshold: 0.85,
+      },
+    },
     lastRun: '今天 21:00 成功',
   },
 ]
@@ -1514,13 +1574,13 @@ export const taskRunLogs: Record<string, TaskRunLog[]> = {
           time: '21:00:48',
           level: 'info',
           subtask: 'voiceprint',
-          message: '开始计算声纹指纹，共 14 首未匹配曲目',
+          message: '按「修正模式」筛出 14 首元数据缺失曲目，开始补齐声纹指纹',
         },
         {
           time: '21:01:26',
-          level: 'warn',
+          level: 'success',
           subtask: 'voiceprint',
-          message: '「Track 07」相似度 0.62 低于阈值 0.75，已跳过',
+          message: '指纹 14/14 首，匹配到歌词或封面 11 首，回写封面 11 首',
         },
       ],
     },

@@ -4,6 +4,7 @@
 
 import { jsonResponse } from '@songloft/plugin-sdk'
 import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
+import { verifyAcoustIdKey } from '../lib/acoustid'
 import { enqueueRun, getCurrentRun } from '../lib/executor'
 import {
   clearActivityLogs,
@@ -18,25 +19,42 @@ import { startScheduler } from '../lib/scheduler'
 import { SCRAPE_SOURCE_DEFS, findSourceDefById } from '../lib/scrape-sources'
 import {
   genId,
+  getAcoustIdKey,
   getGeneralSettings,
   getRunHistory,
   getSourceCredentials,
+  getSourceOptionsMap,
   getSources,
   getTasks,
+  setAcoustIdKey,
   setGeneralSettings,
+  setSourceOptionsMap,
   setRunHistory,
   setSourceCredentials,
   setSources,
   setTasks,
 } from '../lib/storage'
+import { NETEASE_LYRIC_FORMATS } from '../lib/types'
 import type {
   GeneralSettings,
   LibraryStats,
+  ItunesCustomOptions,
+  KugouCustomOptions,
+  KuwoCustomOptions,
+  MusicBrainzCustomOptions,
+  MiguCustomOptions,
+  NeteaseCustomOptions,
+  NeteaseLyricFormat,
+  QQCustomOptions,
+  SpotifyCustomOptions,
   ScheduleSpec,
   ScheduleTask,
   ScrapeSource,
   SourceCredentials,
   SourceCredentialsMap,
+  SourceOptions,
+  SourceOptionsMap,
+  VoiceprintSettings,
 } from '../lib/types'
 
 /** 路由依赖（main.ts 注入探测函数与 provider 同步，避免循环依赖） */
@@ -142,6 +160,21 @@ function countFolders(node: { children?: unknown[] }): number {
   return n
 }
 
+/** 声纹设置白名单校验：非法值保留旧值（与其它设置项同策略） */
+function normalizeVoiceprintSettings(
+  raw: unknown,
+  current: VoiceprintSettings,
+): VoiceprintSettings {
+  if (!raw || typeof raw !== 'object') return current
+  const body = raw as Partial<VoiceprintSettings>
+  return {
+    threshold:
+      typeof body.threshold === 'number' && body.threshold >= 0 && body.threshold <= 1
+        ? body.threshold
+        : current.threshold,
+  }
+}
+
 /* ---------- 路由表 ---------- */
 
 type RouteHandler = (req: HTTPRequest) => Promise<HTTPResponse>
@@ -158,10 +191,12 @@ function route(
 }
 
 route('GET', '/api/bootstrap', async () => {
-  const [settings, sources, credentials] = await Promise.all([
+  const [settings, sources, credentials, acoustidKey, sourceOptions] = await Promise.all([
     getGeneralSettings(),
     getSources(),
     getSourceCredentials(),
+    getAcoustIdKey(),
+    getSourceOptionsMap(),
   ])
   const hostSongs = await fetchHostSongs()
   const { tree, tracks } = await scanLibrary(hostSongs)
@@ -182,6 +217,9 @@ route('GET', '/api/bootstrap', async () => {
     settings,
     sources,
     credentials,
+    acoustidKey: acoustidKey ?? '',
+    // 每源基础配置（超时/重试/缓存）；声纹以 'voiceprint' 为键同表
+    sourceOptions,
     // 源元信息：前端据此标注「免配置 / 需凭据」，避免前端硬编码一份清单
     sourceMeta: SCRAPE_SOURCE_DEFS.map((def) => ({ id: def.id, requires: def.requires ?? [] })),
   })
@@ -231,6 +269,7 @@ route('PUT', '/api/settings', async (req) => {
       typeof body.scrapeTimeout === 'number' && body.scrapeTimeout >= 3 && body.scrapeTimeout <= 30
         ? Math.round(body.scrapeTimeout)
         : current.scrapeTimeout,
+    voiceprint: normalizeVoiceprintSettings(body.voiceprint, current.voiceprint),
   }
   await setGeneralSettings(next)
   await deps.syncProviders() // 歌词/封面 provider 开关可能变化
@@ -319,7 +358,145 @@ route('PUT', '/api/credentials', async (req) => {
   return jsonResponse({ credentials: next })
 })
 
-const TEST_KEYWORD = '周杰伦 晴天'
+/** AcoustID client key（声纹反查用；单独一个键，与检索源凭据分开） */
+route('PUT', '/api/acoustid-key', async (req) => {
+  const body = parseBody(req) as { key?: unknown }
+  const key = typeof body.key === 'string' ? body.key.trim() : ''
+  await setAcoustIdKey(key)
+  await logActivity({
+    level: 'info',
+    source: '系统',
+    message: key ? 'AcoustID API key 已更新' : 'AcoustID API key 已清空',
+  })
+  return jsonResponse({ key })
+})
+
+/** AcoustID key 连通性测试：草稿 key 优先，探一次看服务端是否接受 */
+route('POST', '/api/acoustid-key/test', async (req) => {
+  const body = parseBody(req) as { key?: unknown }
+  const key =
+    typeof body.key === 'string' ? body.key.trim() : (((await getAcoustIdKey()) ?? '') as string)
+  const timeoutMs = Math.round((await getGeneralSettings()).scrapeTimeout * 1000)
+  const startedAt = Date.now()
+  const result = await verifyAcoustIdKey(key, timeoutMs)
+  await logActivity({
+    level: result.ok ? 'info' : 'warn',
+    source: '系统',
+    message: result.ok ? 'AcoustID 密钥测试通过' : `AcoustID 密钥测试失败：${result.message}`,
+  })
+  return jsonResponse({ ...result, elapsedMs: Date.now() - startedAt })
+})
+
+/** 每源基础配置（超时/重试/缓存）；声纹以 'voiceprint' 为键共用同一张表 */
+route('PUT', '/api/source-options', async (req) => {
+  const body = parseBody(req) as { options?: Record<string, unknown> }
+  if (!body.options || typeof body.options !== 'object') {
+    return jsonResponse({ error: 'options 对象缺失' }, 400)
+  }
+  const next: SourceOptionsMap = {}
+  for (const [id, raw] of Object.entries(body.options)) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    const entryOptions: SourceOptions = {}
+    if (typeof item.timeoutSec === 'number' && item.timeoutSec > 0) {
+      // 上限 300 秒：再长也已超出用户可接受的单次等待
+      entryOptions.timeoutSec = Math.min(300, Math.round(item.timeoutSec))
+    }
+    if (typeof item.retries === 'number' && item.retries >= 0) {
+      entryOptions.retries = Math.min(5, Math.floor(item.retries))
+    }
+    if (typeof item.cache === 'boolean') entryOptions.cache = item.cache
+    // 该源自有配置：按源 id 走各自的字段白名单，未知字段丢弃
+    if (item.custom && typeof item.custom === 'object') {
+      const rawCustom = item.custom as Record<string, unknown>
+      const searchLimit =
+        typeof rawCustom.searchLimit === 'number' && rawCustom.searchLimit > 0
+          ? Math.min(50, Math.round(rawCustom.searchLimit))
+          : undefined
+      if (id === 'netease') {
+        const custom: NeteaseCustomOptions = {}
+        if (searchLimit !== undefined) custom.searchLimit = searchLimit
+        if (Array.isArray(rawCustom.lyricFormats)) {
+          const valid = rawCustom.lyricFormats.filter(
+            (f): f is NeteaseLyricFormat =>
+              typeof f === 'string' && (NETEASE_LYRIC_FORMATS as readonly string[]).includes(f),
+          )
+          // 空数组视为「未配置」，回退默认基础歌词
+          if (valid.length > 0) custom.lyricFormats = valid
+        }
+        if (Object.keys(custom).length > 0) entryOptions.custom = custom
+      } else if (id === 'qq') {
+        const custom: QQCustomOptions = {}
+        if (searchLimit !== undefined) custom.searchLimit = searchLimit
+        if (typeof rawCustom.lyricEnabled === 'boolean') {
+          custom.lyricEnabled = rawCustom.lyricEnabled
+        }
+        if (Object.keys(custom).length > 0) entryOptions.custom = custom
+      } else if (id === 'spotify') {
+        const custom: SpotifyCustomOptions = {}
+        if (searchLimit !== undefined) custom.searchLimit = searchLimit
+        // 市场代码按 ISO 3166-1 alpha-2 收口，非法值丢弃
+        const market =
+          typeof rawCustom.market === 'string' ? rawCustom.market.trim().toUpperCase() : ''
+        if (/^[A-Z]{2}$/.test(market)) custom.market = market
+        if (Object.keys(custom).length > 0) entryOptions.custom = custom
+      } else if (id === 'musicbrainz') {
+        const custom: MusicBrainzCustomOptions = {}
+        if (searchLimit !== undefined) custom.searchLimit = searchLimit
+        const userAgent = typeof rawCustom.userAgent === 'string' ? rawCustom.userAgent.trim() : ''
+        if (userAgent) custom.userAgent = userAgent.slice(0, 200)
+        if (typeof rawCustom.requestIntervalSec === 'number' && rawCustom.requestIntervalSec >= 0) {
+          // 官方限速 1 次/秒，允许配置但夹到 0..10 秒避免滥用
+          custom.requestIntervalSec = Math.min(10, Math.round(rawCustom.requestIntervalSec))
+        }
+        if (Object.keys(custom).length > 0) entryOptions.custom = custom
+      } else if (id === 'migu') {
+        const custom: MiguCustomOptions = {}
+        if (searchLimit !== undefined) custom.searchLimit = searchLimit
+        if (typeof rawCustom.requestTimeoutSec === 'number' && rawCustom.requestTimeoutSec > 0) {
+          // 与基础配置的匹配超时同样夹到 1..60 秒
+          custom.requestTimeoutSec = Math.min(60, Math.round(rawCustom.requestTimeoutSec))
+        }
+        if (typeof rawCustom.lyricEnabled === 'boolean') {
+          custom.lyricEnabled = rawCustom.lyricEnabled
+        }
+        if (Object.keys(custom).length > 0) entryOptions.custom = custom
+      } else if (id === 'kuwo') {
+        const custom: KuwoCustomOptions = {}
+        if (searchLimit !== undefined) custom.searchLimit = searchLimit
+        if (typeof rawCustom.lyricEnabled === 'boolean') {
+          custom.lyricEnabled = rawCustom.lyricEnabled
+        }
+        if (Object.keys(custom).length > 0) entryOptions.custom = custom
+      } else if (id === 'kugou') {
+        const custom: KugouCustomOptions = {}
+        if (searchLimit !== undefined) custom.searchLimit = searchLimit
+        if (typeof rawCustom.lyricEnabled === 'boolean') {
+          custom.lyricEnabled = rawCustom.lyricEnabled
+        }
+        if (Object.keys(custom).length > 0) entryOptions.custom = custom
+      } else if (id === 'itunes') {
+        const custom: ItunesCustomOptions = {}
+        if (searchLimit !== undefined) custom.searchLimit = searchLimit
+        if (typeof rawCustom.country === 'string' && /^[A-Za-z]{2}$/.test(rawCustom.country)) {
+          custom.country = rawCustom.country.toUpperCase()
+        }
+        if (typeof rawCustom.mediaType === 'string') {
+          // 媒体类型是 URL 参数，限制为字母/数字，避免拼接出意外查询串
+          const media = rawCustom.mediaType.trim()
+          if (/^[A-Za-z]{1,20}$/.test(media)) custom.mediaType = media.toLowerCase()
+        }
+        if (Object.keys(custom).length > 0) entryOptions.custom = custom
+      }
+    }
+    next[id] = entryOptions
+  }
+  await setSourceOptionsMap(next)
+  return jsonResponse({ options: next })
+})
+
+/** 连通性测试统一用的探针关键词（中文曲目覆盖广，各源都能命中） */
+const TEST_KEYWORD = '周杰伦 东风破'
 
 /**
  * 单源连通性测试：用「当前输入框里的草稿凭据」（不传则用已存凭据）真实请求一次。

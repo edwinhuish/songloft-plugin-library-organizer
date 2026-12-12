@@ -1,9 +1,11 @@
 import {
+  AudioLines,
   Copy,
   Fingerprint,
   FolderCog,
   FileWarning,
   Languages,
+  ListTree,
   Scissors,
   Sparkles,
 } from 'lucide-react'
@@ -18,4 +20,6 @@ export const SUBTASK_ICONS: Record<SubtaskType, LucideIcon> = {
   garbled: FileWarning,
   'zh-convert': Languages,
   organize: FolderCog,
+  index: ListTree,
+  loudness: AudioLines,
 }

@@ -4,6 +4,7 @@ import {
   CopyCheck,
   FileOutput,
   FileWarning,
+  Fingerprint,
   FolderCog,
   FolderMinus,
   FolderSearch,
@@ -42,6 +43,12 @@ const ACTIONS: ActionMeta[] = [
   { key: 'garbled', label: '乱码修复', icon: FileWarning, hint: '修正 GBK / Big5 错误编码' },
   { key: 'split', label: '切割CUE音轨', icon: Scissors, hint: '按 CUE 索引拆分为独立曲目' },
   { key: 'zh', label: '简繁转换', icon: Languages, hint: '标签与文件名简繁互转' },
+  {
+    key: 'voiceprint',
+    label: '声纹识别',
+    icon: Fingerprint,
+    hint: '提取声纹指纹，匹配歌词、封面并反查歌名歌手',
+  },
   {
     key: 'scrape',
     label: '联网检索',
@@ -102,22 +109,30 @@ export function SelectionToolbar({
     const garbledCount = selectedTracks.filter((track) => track.garbled).length
     const totalSize = selectedTracks.reduce((sum, track) => sum + parseSizeToMb(track.size), 0)
 
+    /**
+     * 以单曲为单位的操作用曲目本身做目标，只勾文件夹时无法确定具体处理哪些音乐，
+     * 因此必须先显式勾选音乐；`fallback` 为已勾选曲目后仍需满足的前置条件。
+     */
+    const requireTracks = (fallback: string | null = null) =>
+      tracksSelected ? fallback : '请先勾选要处理的音乐'
+
     return {
-      scrape: null,
-      organize: null,
+      scrape: requireTracks(),
+      voiceprint: requireTracks(audioOnly ? null : 'CUE 是索引文件，没有音频可提取声纹'),
+      organize: requireTracks(),
       // 清理不做任何前置检测：是否有可清理目录由执行时遍历得出，按钮恒定可用
       clean: null,
-      convert: audioOnly ? null : 'CUE 是索引文件，请先切割音轨再转换',
+      convert: requireTracks(audioOnly ? null : 'CUE 是索引文件，请先切割音轨再转换'),
       split: hasCue ? null : '需选中 .cue 分轨文件',
-      replace: null,
+      replace: requireTracks(),
       index: totalSize > 4096 ? '单次索引上限 4 GB，请减少选中数量' : null,
-      duplicate: selectedCount >= 2 ? null : '至少选择 2 首音乐才能比对',
-      zh: null,
+      duplicate: requireTracks(selectedCount >= 2 ? null : '至少选择 2 首音乐才能比对'),
+      zh: requireTracks(),
       garbled: garbledCount > 0 ? null : '选中项未检测到乱码文件名',
-      loudness: audioOnly ? null : 'CUE 索引文件不支持响度分析',
+      loudness: requireTracks(audioOnly ? null : 'CUE 索引文件不支持响度分析'),
       close: null,
     }
-  }, [selectedTracks, selectedCount])
+  }, [selectedTracks, selectedCount, tracksSelected])
 
   /** 一行放不下的操作收进「更多」 */
   const wrapperRef = useRef<HTMLDivElement>(null)
