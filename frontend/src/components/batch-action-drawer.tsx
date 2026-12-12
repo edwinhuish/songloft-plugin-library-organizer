@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Switch } from '@/components/ui/switch'
 import { BATCH_ACTION_SETTINGS } from '@/data/mock-data'
 import type { BatchActionKey, SettingValue } from '@/data/mock-data'
 import { cn } from '@/lib/utils'
@@ -35,7 +36,8 @@ type BatchActionDrawerProps = {
   /** 返回 null 表示该操作无需二次确认，直接执行 */
   confirm?: (values: Record<string, SettingValue>) => BatchActionConfirmation | null
   onCancel: () => void
-  onConfirm: () => void
+  /** 确认执行；回传当前表单值（未改动的字段不在对象中，由后端回退 schema 默认） */
+  onConfirm: (values: Record<string, SettingValue>) => void
 }
 
 /**
@@ -53,11 +55,14 @@ export function BatchActionDrawer({
   onConfirm,
 }: BatchActionDrawerProps) {
   const [values, setValues] = useState<Record<string, SettingValue>>({})
+  /** 演练模式：只预览不写盘；默认关闭（与通用设置 demoByDefault 无关，后者只作用于新建任务） */
+  const [demo, setDemo] = useState(false)
   /** 记住上一次渲染的操作；切换操作时在渲染期重置草稿（不在 effect 里 setState） */
   const [renderedKey, setRenderedKey] = useState(actionKey)
   if (renderedKey !== actionKey) {
     setRenderedKey(actionKey)
     setValues({})
+    setDemo(false)
   }
 
   /**
@@ -88,7 +93,7 @@ export function BatchActionDrawer({
   const handleStart = () => {
     const next = confirm?.(values) ?? null
     if (!next) {
-      onConfirm()
+      onConfirm({ ...values, demo })
       return
     }
     setConfirmation(next)
@@ -132,15 +137,21 @@ export function BatchActionDrawer({
           />
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-outline-variant/40 px-4 py-3">
+        <div className="flex flex-col gap-2.5 border-t border-outline-variant/40 px-4 py-3">
           <span className="truncate text-[11px] text-muted-foreground tabular-nums">{summary}</span>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={onCancel}>
-              取消
-            </Button>
-            <Button size="sm" onClick={handleStart}>
-              开始执行
-            </Button>
+          <div className="flex items-center justify-between gap-3">
+            <label className="flex shrink-0 cursor-pointer items-center gap-2 text-[11.5px] text-muted-foreground">
+              <Switch checked={demo} onCheckedChange={setDemo} aria-label="演练模式" />
+              <span>演练（不写盘）</span>
+            </label>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button variant="ghost" size="sm" onClick={onCancel}>
+                取消
+              </Button>
+              <Button size="sm" onClick={handleStart}>
+                {demo ? '开始演练' : '开始执行'}
+              </Button>
+            </div>
           </div>
         </div>
       </div>
@@ -171,7 +182,7 @@ export function BatchActionDrawer({
               variant="destructive"
               onClick={() => {
                 setConfirmOpen(false)
-                onConfirm()
+                onConfirm({ ...values, demo })
               }}
             >
               {confirmation?.confirmLabel ?? '确认执行'}

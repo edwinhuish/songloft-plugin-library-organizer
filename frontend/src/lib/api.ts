@@ -427,7 +427,7 @@ export async function testSourceApi(
 /** 后端任务形状（与 src/lib/types.ts 对齐） */
 type RemoteTask = Omit<ScheduleTask, 'lastRun'> & { demo: boolean; lastRunAt: string | null }
 
-/** CurrentRun（执行器当前运行状态） */
+/** CurrentRun（执行器 / 批量操作当前运行状态） */
 export type CurrentRun = {
   taskId: string
   runId: string
@@ -438,6 +438,10 @@ export type CurrentRun = {
   processed: number
   total: number
   startedAt: string
+  /** 批量操作展示名（如「乱码修复 · 12 首」）；任务运行为空 */
+  label?: string
+  /** 批量操作类型 key（与工作台操作 key 对应） */
+  actionKey?: string
 }
 
 export type TasksResponse = {
@@ -681,4 +685,78 @@ export async function fetchTaskLogs(): Promise<TaskLogRun[]> {
 export async function clearTaskLogs(): Promise<void> {
   if (apiMode === 'mock') return
   await request<unknown>('DELETE', '/api/logs?type=task')
+}
+
+/* ============================================================
+   批量操作（曲库工作台 → POST /api/actions）
+   ============================================================ */
+
+/** 工作台操作 key（split/zh 与后端子任务名不同，提交时由调用方映射） */
+export type BatchActionRequestKey =
+  | 'garbled'
+  | 'split-cue'
+  | 'zh-convert'
+  | 'voiceprint'
+  | 'scrape'
+  | 'organize'
+  | 'duplicate'
+  | 'clean'
+  | 'convert'
+  | 'replace'
+  | 'index'
+  | 'loudness'
+
+export type RunActionResponse = {
+  ok: boolean
+  started: boolean
+  runId?: string
+  message?: string
+}
+
+/** mock 模式的批量运行态：仅用于开发预览进度条 */
+let mockActionRun: CurrentRun | null = null
+
+export async function runBatchActionApi(input: {
+  action: BatchActionRequestKey
+  trackPaths: string[]
+  demo?: boolean
+  params?: Record<string, unknown>
+}): Promise<RunActionResponse> {
+  if (apiMode === 'mock') {
+    if (mockActionRun) return { ok: false, started: false, message: '已有批量操作在执行' }
+    if (input.trackPaths.length === 0) {
+      return { ok: true, started: false, message: '未选择任何曲目' }
+    }
+    mockActionRun = {
+      taskId: `action-${input.action}`,
+      runId: `mock-act-${Date.now()}`,
+      demo: input.demo ?? false,
+      trigger: 'manual',
+      subtaskIndex: 0,
+      subtask: input.action,
+      processed: 0,
+      total: input.trackPaths.length,
+      startedAt: new Date().toISOString(),
+      label: `${input.action} · ${input.trackPaths.length} 首`,
+      actionKey: input.action,
+    }
+    return { ok: true, started: true, runId: mockActionRun.runId }
+  }
+  return request<RunActionResponse>('POST', '/api/actions', input)
+}
+
+/** 批量操作当前运行状态（无操作时为 null） */
+export async function fetchActionCurrentRun(): Promise<CurrentRun | null> {
+  if (apiMode === 'mock') {
+    // 开发预览：轮询时推进进度，跑完自动清空
+    if (!mockActionRun) return null
+    mockActionRun.processed += Math.max(1, Math.ceil(mockActionRun.total / 10))
+    if (mockActionRun.processed >= mockActionRun.total) {
+      mockActionRun = null
+      return null
+    }
+    return mockActionRun
+  }
+  const data = await request<{ current: CurrentRun | null }>('GET', '/api/actions/current')
+  return data.current
 }

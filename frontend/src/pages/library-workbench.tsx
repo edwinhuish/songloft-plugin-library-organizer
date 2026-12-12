@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType } from 'react'
 import { FileWarning, FolderSearch, HardDrive, ListMusic, RefreshCw, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -7,7 +7,15 @@ import { SelectionToolbar } from '@/components/selection-toolbar'
 import { TrackTable } from '@/components/track-table'
 import { Input } from '@/components/ui/input'
 import type { FolderNode, Track } from '@/data/library'
-import { fetchLibraryTracks, fetchLibraryTree } from '@/lib/api'
+import { subtaskLabel } from '@/data/mock-data'
+import type { BatchActionKey, SettingValue, SubtaskType } from '@/data/mock-data'
+import {
+  fetchActionCurrentRun,
+  fetchLibraryTracks,
+  fetchLibraryTree,
+  runBatchActionApi,
+} from '@/lib/api'
+import type { BatchActionRequestKey, CurrentRun } from '@/lib/api'
 import {
   collectFolderIds,
   findFolder,
@@ -40,6 +48,50 @@ export function LibraryWorkbenchPage() {
   }>({ owner: [], ids: [] })
   /** 控制栏是否被用户手动收起；选择变化时自动恢复显示 */
   const [toolbarDismissed, setToolbarDismissed] = useState(false)
+  /** 当前批量操作运行态；非 null 时轮询进度并禁用重复提交 */
+  const [actionRun, setActionRun] = useState<CurrentRun | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const actionRunRef = useRef<CurrentRun | null>(null)
+
+  // 挂载时恢复可能仍在执行的批量操作（页面切换/刷新后进度条不丢）
+  useEffect(() => {
+    let alive = true
+    void fetchActionCurrentRun()
+      .then((run) => {
+        if (!alive) return
+        actionRunRef.current = run
+        setActionRun(run)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  // 有操作运行时每 2s 轮询；结束时刷新曲目（重命名/转换/整理后视图可能过期）
+  const actionRunning = actionRun !== null
+  useEffect(() => {
+    if (!actionRunning) return
+    let alive = true
+    const timer = window.setInterval(() => {
+      void fetchActionCurrentRun()
+        .then((run) => {
+          if (!alive) return
+          const wasRunning = actionRunRef.current !== null
+          actionRunRef.current = run
+          setActionRun(run)
+          if (!run && wasRunning) {
+            toast.success('批量操作已完成')
+            setReloadKey((key) => key + 1)
+          }
+        })
+        .catch(() => {})
+    }, 2000)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [actionRunning])
 
   // loading 由「结果批次 ≠ 当前请求批次」推导，effect 内只负责异步回填结果
   const pending = library.key !== reloadKey
@@ -163,6 +215,80 @@ export function LibraryWorkbenchPage() {
         ? prev.filter((id) => !allIds.includes(id))
         : Array.from(new Set([...prev, ...allIds])),
     )
+  }
+
+  /** 前端操作 key → 后端 /api/actions 的 action key */
+  const ACTION_KEY_MAP: Record<BatchActionKey, BatchActionRequestKey> = {
+    garbled: 'garbled',
+    split: 'split-cue',
+    zh: 'zh-convert',
+    voiceprint: 'voiceprint',
+    scrape: 'scrape',
+    organize: 'organize',
+    duplicate: 'duplicate',
+    clean: 'clean',
+    convert: 'convert',
+    replace: 'replace',
+    index: 'index',
+    loudness: 'loudness',
+  }
+
+  /** 抽屉确认后提交：曲目路径 + 表单值 + 所选文件夹（清理用） */
+  const submitAction = async (
+    action: BatchActionKey,
+    values: Record<string, SettingValue>,
+  ): Promise<void> => {
+    if (submitting || actionRunning) return
+    const requestKey = ACTION_KEY_MAP[action]
+    const trackPaths = scopedTracks.map((track) => track.path)
+    const folderPaths = selectedFolders.map((folder) => folder.path)
+    setSubmitting(true)
+    try {
+      const result = await runBatchActionApi({
+        action: requestKey,
+        trackPaths,
+        demo: values.demo === true,
+        params: { ...values, folderPaths },
+      })
+      if (!result.started) {
+        toast.info(result.message ?? '操作未开始')
+        return
+      }
+      toast.success('批量操作已开始', {
+        description:
+          trackPaths.length > 0
+            ? `共 ${trackPaths.length} 首，可在本页底部查看进度`
+            : `共 ${folderPaths.length} 个目录`,
+      })
+      // 先立即显示「准备中」，避免首次轮询时序导致进度条不出现
+      const placeholder: CurrentRun = {
+        taskId: `action-${requestKey}`,
+        runId: result.runId ?? `pending-${Date.now()}`,
+        demo: values.demo === true,
+        trigger: 'manual',
+        subtaskIndex: 0,
+        subtask: null,
+        processed: 0,
+        total: trackPaths.length,
+        startedAt: new Date().toISOString(),
+        label: action,
+        actionKey: requestKey,
+      }
+      actionRunRef.current = placeholder
+      setActionRun(placeholder)
+      // 再用后端真实状态校正（若操作极快已结束，下一次轮询会拿到 null）
+      const run = await fetchActionCurrentRun().catch(() => null)
+      if (run) {
+        actionRunRef.current = run
+        setActionRun(run)
+      }
+    } catch (err) {
+      toast.error('批量操作启动失败', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const totalSize = useMemo(() => sumTrackSizeMb(allTracks), [allTracks])
@@ -297,19 +423,75 @@ export function LibraryWorkbenchPage() {
         </section>
       </div>
 
-      {hasSelection && !toolbarDismissed && (
+      {actionRun && <ActionRunCard run={actionRun} />}
+
+      {hasSelection && !toolbarDismissed && !actionRun && (
         <SelectionToolbar
           selectedTracks={scopedTracks}
           tracksSelected={tracksSelected}
           selectedFolders={selectedFolders}
-          onAction={(label) =>
-            toast.success(`已提交「${label}」`, {
-              description: `共 ${scopedTracks.length} 首音乐加入处理队列`,
-            })
-          }
+          onAction={(action, values) => void submitAction(action, values)}
           onClose={() => setToolbarDismissed(true)}
         />
       )}
+    </div>
+  )
+}
+
+/** 批量操作进度卡：与任务页进度条同一视觉语言，数据来自 /api/actions/current */
+function ActionRunCard({ run }: { run: CurrentRun }) {
+  const [elapsed, setElapsed] = useState(() => Date.now() - new Date(run.startedAt).getTime())
+
+  useEffect(() => {
+    const startedAt = new Date(run.startedAt).getTime()
+    const timer = window.setInterval(() => setElapsed(Date.now() - startedAt), 1000)
+    return () => window.clearInterval(timer)
+  }, [run.startedAt])
+
+  const total = run.total
+  const done = Math.min(run.processed, total)
+  const percent = total > 0 ? Math.round((done / total) * 100) : 0
+  const fallbackLabel = run.subtask ? subtaskLabel(run.subtask as SubtaskType) : '准备中'
+  const label = run.label ?? fallbackLabel
+  const seconds = Math.max(Math.floor(elapsed / 1000), 0)
+  const elapsedText =
+    seconds < 60
+      ? `${seconds} 秒`
+      : `${Math.floor(seconds / 60)} 分 ${String(seconds % 60).padStart(2, '0')} 秒`
+
+  return (
+    <div className="rounded-2xl border border-primary/25 bg-primary/[0.04] px-4 py-3.5 elevation-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <RefreshCw className="size-4 shrink-0 animate-spin text-primary" strokeWidth={2} />
+          <span className="truncate text-[13px] font-medium">
+            {label}
+            {run.demo && (
+              <span className="ml-2 rounded-full bg-surface-container px-1.5 py-px text-[10px] font-normal text-muted-foreground">
+                演练
+              </span>
+            )}
+          </span>
+        </div>
+        <span className="text-[11.5px] text-muted-foreground tabular-nums">
+          已用时 {elapsedText}
+        </span>
+      </div>
+      <div className="mt-2.5 flex items-center gap-2">
+        <span className="shrink-0 text-[12px] text-muted-foreground">{fallbackLabel}</span>
+        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-container">
+          <div
+            className={cn(
+              'h-full rounded-full bg-primary transition-[width] duration-500',
+              total === 0 && 'w-1/3 animate-pulse',
+            )}
+            style={total > 0 ? { width: `${percent}%` } : undefined}
+          />
+        </div>
+        <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">
+          {total > 0 ? `${done}/${total} · ${percent}%` : '处理中…'}
+        </span>
+      </div>
     </div>
   )
 }

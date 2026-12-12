@@ -96,11 +96,16 @@ export async function runBatchAction(req: RunActionRequest): Promise<RunActionRe
   if (actionRunning || actionCurrent) {
     return { ok: false, started: false, message: '已有批量操作在执行，请等待完成' }
   }
-  if (!Array.isArray(req.trackPaths) || req.trackPaths.length === 0) {
-    return { ok: true, started: false, message: '未选择任何曲目' }
-  }
   if (!(req.action in ACTION_LABELS)) {
     return { ok: true, started: false, message: `未知操作类型：${req.action}` }
+  }
+  // 「清理文件夹」可以只选目录、不选曲目（空目录里本来就没有音频）
+  const folderPaths =
+    req.action === 'clean' && Array.isArray(req.params?.folderPaths)
+      ? (req.params!.folderPaths as unknown[]).filter((p): p is string => typeof p === 'string')
+      : []
+  if (req.trackPaths.length === 0 && folderPaths.length === 0) {
+    return { ok: true, started: false, message: '未选择任何曲目或文件夹' }
   }
 
   const runId = genId('act')
@@ -110,7 +115,10 @@ export async function runBatchAction(req: RunActionRequest): Promise<RunActionRe
   const rootAbs = await resolveMusicRoot().catch(() => null)
   const trackPaths = buildTrackPathVariants(uniquePaths, rootAbs)
   const demo = req.demo ?? false
-  const label = `${ACTION_LABELS[req.action]} · ${uniquePaths.length} 首`
+  const label =
+    req.action === 'clean' && uniquePaths.length === 0
+      ? `${ACTION_LABELS[req.action]} · ${folderPaths.length} 个目录`
+      : `${ACTION_LABELS[req.action]} · ${uniquePaths.length} 首`
 
   actionCurrent = {
     taskId: `action-${req.action}`,

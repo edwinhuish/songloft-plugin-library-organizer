@@ -81,7 +81,8 @@ type SelectionToolbarProps = {
   selectedFolders: FolderNode[]
   /** 是否为用户显式勾选了曲目；false 表示「按文件夹」操作 */
   tracksSelected: boolean
-  onAction: (label: string) => void
+  /** 用户在抽屉中确认执行；values 为该操作的表单原始值 */
+  onAction: (action: BatchActionKey, values: Record<string, SettingValue>) => void
   onClose: () => void
 }
 
@@ -227,9 +228,9 @@ export function SelectionToolbar({
           }
           onCancel={() => setConfiguring(null)}
           confirm={activeAction.key === 'clean' ? buildCleanConfirmation : undefined}
-          onConfirm={() => {
+          onConfirm={(values) => {
             setConfiguring(null)
-            onAction(activeAction.label)
+            onAction(activeAction.key, values)
           }}
         />
       )}
