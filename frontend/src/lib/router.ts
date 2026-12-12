@@ -5,12 +5,14 @@
    ------------------------------------------------------------ */
 
 /** 顶层路由键，与 NAV_ITEMS 一一对应 */
-export type RouteKey = 'library' | 'tasks'
+export type RouteKey = 'library' | 'tasks' | 'logs' | 'settings'
 
 /** 路由键 → hash 中的路径部分 */
 const ROUTE_PATHS: Record<RouteKey, string> = {
   library: '/library',
   tasks: '/tasks',
+  logs: '/logs',
+  settings: '/settings',
 }
 
 /** 空 hash 或未知路径时的落地页 */

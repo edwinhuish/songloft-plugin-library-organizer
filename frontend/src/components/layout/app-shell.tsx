@@ -1,5 +1,16 @@
 import type { ReactNode } from 'react'
-import { CalendarClock, Check, Disc3, HardDrive, Library, Menu, Moon, Sun } from 'lucide-react'
+import {
+  CalendarClock,
+  Check,
+  Disc3,
+  HardDrive,
+  Library,
+  Menu,
+  Moon,
+  ScrollText,
+  Settings,
+  Sun,
+} from 'lucide-react'
 import { useTheme } from '@/components/theme-provider'
 import { Button } from '@/components/ui/button'
 import {
@@ -16,6 +27,8 @@ import { cn } from '@/lib/utils'
 const NAV_ITEMS: { key: RouteKey; label: string; hint: string; icon: typeof Library }[] = [
   { key: 'library', label: '曲库工作台', hint: '文件夹与曲目管理', icon: Library },
   { key: 'tasks', label: '刮削任务', hint: '按周期自动执行子任务', icon: CalendarClock },
+  { key: 'logs', label: '日志', hint: '操作记录与定时任务日志', icon: ScrollText },
+  { key: 'settings', label: '设置', hint: '检索源、声纹识别与版本信息', icon: Settings },
 ]
 
 type AppShellProps = {

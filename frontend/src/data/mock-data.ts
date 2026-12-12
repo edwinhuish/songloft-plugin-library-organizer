@@ -1526,3 +1526,198 @@ export const taskRunLogs: Record<string, TaskRunLog[]> = {
     },
   ],
 }
+
+/* ============================================================
+   操作日志：曲库工作台与刮削任务页每一次人工操作 / 系统事件的记录
+   ============================================================ */
+
+/** 操作日志的来源模块 */
+export type OperationSource = '曲库工作台' | '刮削任务' | '系统'
+
+export type ActivityLogEntry = {
+  id: string
+  /** 展示用时间，按新到旧排列 */
+  time: string
+  level: RunLogLevel
+  source: OperationSource
+  /** 操作摘要 */
+  message: string
+  /** 操作对象明细，如涉及的目录或失败原因 */
+  detail?: string
+}
+
+export const activityLogs: ActivityLogEntry[] = [
+  {
+    id: 'op-01',
+    time: '今天 21:32',
+    level: 'success',
+    source: '曲库工作台',
+    message: '批量刮削完成：已为 12 首曲目写入元数据与封面',
+    detail: '选中「待整理」及其子文件夹 · 数据源 QQ音乐 → 网易云音乐',
+  },
+  {
+    id: 'op-02',
+    time: '今天 21:30',
+    level: 'info',
+    source: '曲库工作台',
+    message: '发起批量刮削，共 12 首曲目',
+    detail: '/volume1/媒体库/音乐/待整理',
+  },
+  {
+    id: 'op-03',
+    time: '今天 20:58',
+    level: 'warn',
+    source: '曲库工作台',
+    message: '「雨下一整晚.flac」未移动：目标位置已存在同名文件',
+    detail: '/volume1/媒体库/音乐/华语流行/周杰伦 - 叶惠美',
+  },
+  {
+    id: 'op-04',
+    time: '今天 20:11',
+    level: 'success',
+    source: '曲库工作台',
+    message: '文件整理完成，23 首曲目按「专辑艺术家 / 专辑」归位',
+    detail: '/volume1/媒体库/音乐/待整理 → /volume1/媒体库/音乐',
+  },
+  {
+    id: 'op-05',
+    time: '今天 18:47',
+    level: 'info',
+    source: '曲库工作台',
+    message: '重建曲库索引（增量更新）',
+    detail: '新增 12 首，更新 3 首，耗时 41 秒',
+  },
+  {
+    id: 'op-06',
+    time: '今天 17:02',
+    level: 'success',
+    source: '刮削任务',
+    message: '手动触发「下载目录自动入库」',
+  },
+  {
+    id: 'op-07',
+    time: '今天 16:36',
+    level: 'error',
+    source: '刮削任务',
+    message: '任务「NAS 备份到移动硬盘」执行失败',
+    detail: '目标目录 /mnt/usb/Music 空间不足',
+  },
+  {
+    id: 'op-08',
+    time: '今天 15:20',
+    level: 'success',
+    source: '曲库工作台',
+    message: '修复 3 个乱码文件名',
+    detail: 'GBK → UTF-8',
+  },
+  {
+    id: 'op-09',
+    time: '昨天 23:41',
+    level: 'info',
+    source: '曲库工作台',
+    message: '创建文件夹「Live 2019」',
+    detail: '/volume1/媒体库/音乐/待整理/Live 2019',
+  },
+  {
+    id: 'op-10',
+    time: '昨天 22:15',
+    level: 'success',
+    source: '曲库工作台',
+    message: '格式转换完成：5 首 MP3 → FLAC',
+  },
+  {
+    id: 'op-11',
+    time: '昨天 21:03',
+    level: 'warn',
+    source: '系统',
+    message: '检测到插件新版本 0.2.0，可在「设置 → 关于」查看',
+  },
+  {
+    id: 'op-12',
+    time: '昨天 09:12',
+    level: 'info',
+    source: '系统',
+    message: '曲库根目录扫描完成，共发现 19 首曲目',
+    detail: '/volume1/媒体库/音乐',
+  },
+  {
+    id: 'op-13',
+    time: '12-09 14:26',
+    level: 'success',
+    source: '刮削任务',
+    message: '任务「新专辑匹配与简繁统一」定时触发成功',
+    detail: '每周一、周四 03:00',
+  },
+  {
+    id: 'op-14',
+    time: '12-09 14:02',
+    level: 'info',
+    source: '曲库工作台',
+    message: '删除 2 个空文件夹',
+    detail: '/volume1/媒体库/音乐/临时缓存',
+  },
+  {
+    id: 'op-15',
+    time: '12-08 10:11',
+    level: 'error',
+    source: '曲库工作台',
+    message: 'CUE 解析失败：「2019 红馆演唱会.cue」第 12 行 INDEX 超出音轨长度',
+  },
+]
+
+/* ============================================================
+   设置页：检索源、版本号、通用默认值
+   ============================================================ */
+
+/** 关于页展示的版本号：插件版本与 plugin.json 一致，服务端版本对齐最低宿主要求 */
+export const PLUGIN_VERSION = '0.1.0'
+export const SERVER_VERSION = '1.3.0'
+
+/** 网络检索源：全局可用的数据源清单，顺序即「联网检索」的查询顺序 */
+export type ScrapeSource = {
+  id: string
+  name: string
+  enabled: boolean
+}
+
+export const SCRAPE_SOURCES: ScrapeSource[] = [
+  { id: 'qq', name: 'QQ音乐', enabled: true },
+  { id: 'netease', name: '网易云音乐', enabled: true },
+  { id: 'kugou', name: '酷狗音乐', enabled: false },
+  { id: 'kuwo', name: '酷我音乐', enabled: false },
+  { id: 'migu', name: '咪咕音乐', enabled: false },
+  { id: 'itunes', name: 'iTunes', enabled: false },
+  { id: 'spotify', name: 'Spotify', enabled: true },
+  { id: 'musicbrainz', name: 'MusicBrainz', enabled: false },
+]
+
+/** 通用设置的表单 schema：影响任务创建与日志记录的默认行为 */
+export const GENERAL_SETTINGS: SettingField[] = [
+  {
+    kind: 'switch',
+    key: 'demoByDefault',
+    label: '新建任务默认开启演练模式',
+    hint: '演练模式只预览整理结果，不写入磁盘',
+    defaultValue: false,
+  },
+  {
+    kind: 'number',
+    key: 'logRetention',
+    label: '日志保留条数',
+    hint: '每类日志超过该条数后，最早的记录会被丢弃',
+    min: 100,
+    max: 100000,
+    suffix: '条',
+    defaultValue: 2000,
+  },
+  {
+    kind: 'number',
+    key: 'scrapeTimeout',
+    label: '单源检索超时',
+    hint: '超过该时长未响应时跳过当前数据源',
+    min: 3,
+    max: 60,
+    suffix: '秒',
+    defaultValue: 15,
+  },
+]

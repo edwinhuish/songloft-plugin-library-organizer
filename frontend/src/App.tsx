@@ -5,8 +5,10 @@ import { ThemeProvider, useTheme } from '@/components/theme-provider'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { parseHash, toHash } from '@/lib/router'
 import type { RouteKey } from '@/lib/router'
+import { ActivityLogPage } from '@/pages/activity-log'
 import { LibraryWorkbenchPage } from '@/pages/library-workbench'
 import { ScheduledTasksPage } from '@/pages/scheduled-tasks'
+import { SettingsPage } from '@/pages/settings'
 
 /** 订阅 hash 变化；浏览器前进 / 后退与手动改地址都会触发 */
 function subscribeHash(onChange: () => void) {
@@ -47,7 +49,10 @@ function AppContent() {
         mobileOpen={mobileOpen}
         onMobileOpenChange={setMobileOpen}
       >
-        {page === 'library' ? <LibraryWorkbenchPage /> : <ScheduledTasksPage />}
+        {page === 'library' && <LibraryWorkbenchPage />}
+        {page === 'tasks' && <ScheduledTasksPage />}
+        {page === 'logs' && <ActivityLogPage />}
+        {page === 'settings' && <SettingsPage />}
       </AppShell>
 
       <Toaster
