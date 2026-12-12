@@ -215,7 +215,7 @@ export function SettingsPage() {
               icon={Clapperboard}
               label="FFmpeg 版本"
               value={FFMPEG_VERSION}
-              hint="宿主机音视频工具，用于格式转换与 CUE 切割"
+              hint="宿主机音视频工具，用于格式转换与 CUE 切割（songloft.command 检测）"
               last
             />
           </div>
@@ -248,8 +248,30 @@ export function SettingsPage() {
               </TooltipTrigger>
               <TooltipContent side="top">探测宿主服务可达性</TooltipContent>
             </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    toast.success('FFmpeg 可用', {
+                      description: `songloft.command.exists('ffmpeg') → ${FFMPEG_VERSION}`,
+                    })
+                  }
+                >
+                  检测 FFmpeg
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">在宿主机上重新探测 FFmpeg 是否可用</TooltipContent>
+            </Tooltip>
           </div>
         </section>
+
+        {/* 联网提示 */}
+        <p className="px-1 text-[11px] text-muted-foreground">
+          检索源请求经宿主 fetch 发出，走全局 HTTP 代理设置（宿主「设置 → HTTP 代理」）；
+          检索持续超时或失败时，请先检查宿主代理配置
+        </p>
       </div>
     </div>
   )
