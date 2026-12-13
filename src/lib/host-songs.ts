@@ -44,7 +44,7 @@ export async function listAllHostSongs(): Promise<Song[]> {
       order: 'asc',
     })
     if (!Array.isArray(batch)) throw new Error('宿主 songs.list 返回了非数组结果')
-    if (batch.length === 0) break
+    if (batch.length === 0) return out
 
     const firstId = typeof batch[0]?.id === 'number' ? batch[0].id : null
     if (page > 0 && firstId !== null && firstId === previousFirstId) {
