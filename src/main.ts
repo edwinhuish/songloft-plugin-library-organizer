@@ -37,12 +37,12 @@ async function probeFfmpegVersion(): Promise<string> {
   }
 }
 
-/** 探测宿主服务版本（health 端点） */
+/** 探测宿主服务版本；/health 只有 status，版本在 /api/v1/version */
 async function probeServerVersion(): Promise<string> {
   try {
     const token = await songloft.plugin.getToken()
     const host = await songloft.plugin.getHostUrl()
-    const res = await fetch(`${host}/api/v1/health?access_token=${token}`, {
+    const res = await fetch(`${host}/api/v1/version?access_token=${token}`, {
       headers: { 'X-Fetch-Timeout-Ms': '5000' },
     })
     if (res.ok) {
