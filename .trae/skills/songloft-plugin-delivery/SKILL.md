@@ -23,6 +23,11 @@ description: 以真实 Songloft 宿主契约为准开发、审计并发布本插
 
 - `songs.list()` 返回的 `Song.file_path` 是宿主机绝对路径，不是 `music://` 相对路径。
 - `songs.organize()` / `organizePreview()` 的 `target_path` 必须是相对 `music_path` 的路径，且不能包含 `..`。
+- `organize` 成功时宿主会更新 `Song.FilePath`，不必再发扫描；但必须按请求 ID 核对 `status` 与返回的 `file_path`，不能把错误/缺失结果算成功。宿主数据库更新失败后的文件回滚错误会被忽略，异常时登记源/目标目录扫描并提示人工核对重复记录。
+- 宿主没有 `songs.scan/rescan` 桥接，但 `getHostUrl()+getToken()` 的插件 JWT 可调用主 API `POST /api/v1/scan`，body `{ paths: [绝对目录], reimport:false }`。200 仅代表受理，409 代表本次 paths 未入队；两者都不等于数据库同步完成。
+- 转码/CUE 后删源必须使用 `library-sync.ts` 的延迟删除：一组 `newPaths` 全部在重新 `songs.list()` 中确认后才能删除对应 `oldPath`，删后再请求扫描清理旧记录。扫描失败、部分入库、删除失败都保留源并持久化批次；设置页可重试。禁止转码成功后立即 `unlink` 源文件。
+- 响度同路径替换先把原文件移到唯一 `.bak`，再移新文件；第二步失败必须尝试把备份移回，回滚失败要报告备份绝对路径。不要用固定 `.tmp` 或依赖非原子覆盖。
+- `songs.list()` 空页必须直接返回；`break` 后落到最大页数异常会把空曲库误报为分页超限。
 - `songloft.command.exec()` 直接启动进程，不解析 `music://`。传给 ffmpeg、`mv`、`rm`、`rmdir`、`cat` 的必须是绝对路径。
 - `songloft.fs` 的 `music://` 才由宿主解析到音乐目录，可用于 `readdir` / `readFile`，但仍受 fs 权限和大小限制。
 - 优先调用 `songs.localLibrary({ includeTracks: false })` 读取真实 `{ root }`；该方法可能不在当前 SDK 类型声明中，用局部交叉类型并兼容老宿主。失败时才回退到歌曲路径公共目录启发式，空曲库时允许为 `null`。
@@ -71,10 +76,14 @@ npm run build
 cd dist/_build && ../../node_modules/.bin/songloft-plugin validate
 node .trae/skills/songloft-plugin-delivery/scripts/smoke-host.cjs
 node .trae/skills/songloft-plugin-delivery/scripts/test-copy-files.cjs
+node .trae/skills/songloft-plugin-delivery/scripts/test-library-sync.cjs
+node .trae/skills/songloft-plugin-delivery/scripts/test-loudness-rollback.cjs
 ```
 
 - 冒烟脚本在 Node `vm` 中加载真实构建产物并模拟宿主桥接，覆盖请求体 UTF-8 解码、静态路由顺序、任务 CRUD、设置/凭据保存、批量操作启动、歌词回调与完整歌曲分页；它不执行真实 ffmpeg，也不写真实曲库。修改路由或请求解析后必须运行。
 - 复制测试转译真实 `copy-files.ts`，用虚拟 `cp`/PowerShell 验证路径边界、同名策略和失败计数，不执行真实文件复制。复制不得经 `fs.readFile/writeFile` 中转整首音乐（10MB 限制），源/目标目录重叠必须拒绝。
+- 同步故障注入覆盖扫描 500、空歌曲页、只入库部分 CUE 新轨、全部确认后删整轨/CUE、删除失败、二次清理扫描、JWT/目录参数和 organize 路径不一致。修改移动、删除、转码或 CUE 后必须运行。
+- 响度回滚测试覆盖备份失败、新文件移入失败、备份恢复成功/失败、备份删除失败；不执行真实 ffmpeg。
 
 - 根目录 `npm run validate` 只检查根 `plugin.json`；构建工具把 `entryHash` / `zipHash` 写入 `dist/_build/plugin.json`，因此以实际打包目录的校验结果为准，除非工具链以后修复该行为。
 - 检查 zip 内包含最新 hash 的前端资源、`main.js` 和非空 `entryHash` / `zipHash`，且不含 `.env`。
