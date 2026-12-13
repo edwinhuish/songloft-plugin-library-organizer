@@ -11,6 +11,13 @@ import { formatFromFilename } from './types'
 const MAX_DIRS = 50_000
 
 /**
+ * 音乐根下由宿主内部使用的目录，不属于用户曲库，扫描时跳过。
+ * attachments 是宿主缓存封面等附件的内容寻址目录（顶层即上万个子目录），
+ * 遍历它会阻塞插件 VM 数十秒，导致设置页/工作台所有接口排队超时。
+ */
+const SKIP_TOP_DIRS = new Set(['attachments', '.@#local'])
+
+/**
  * 扫描结果短缓存：工作台会并发请求 tree + tracks，bootstrap 也可能紧接着扫描。
  * 合并同一时刻的扫描 Promise，并在 5 秒内复用结果，避免重复递归整个音乐树。
  * 文件操作/整理完成后调用 invalidateScanCache()。
@@ -27,11 +34,15 @@ export function getOrScanLibrary(
 ): Promise<ScanResult> {
   const now = Date.now()
   if (scanCache && now - scanCache.at < SCAN_TTL_MS) return scanCache.promise
-  const promise = scanLibrary(hostSongs).catch((err) => {
-    // 失败不缓存，下一次请求可立即重试
-    if (scanCache?.promise === promise) scanCache = null
-    throw err
-  })
+  // 延后一个 tick 再开始扫描：请求先拿到响应，扫描在 VM 空闲时执行，
+  // 避免同一 VM 上排队的设置页请求被整棵目录树遍历阻塞
+  const promise = new Promise((resolve) => setTimeout(resolve, 0))
+    .then(() => scanLibrary(hostSongs))
+    .catch((err) => {
+      // 失败不缓存，下一次请求可立即重试
+      if (scanCache?.promise === promise) scanCache = null
+      throw err
+    })
   scanCache = { at: now, promise }
   return promise
 }
@@ -46,6 +57,8 @@ type ScanEntry = {
 async function walk(rootRel: string, out: ScanEntry[]): Promise<void> {
   const queue: string[] = [rootRel]
   const visited = new Set<string>()
+  // 只在顶层过滤宿主内部目录：用户子目录里同名的文件夹照常扫描
+  const topLevel = rootRel === ''
   while (queue.length > 0) {
     const dirRel = queue.shift()!
     if (visited.has(dirRel)) continue
@@ -60,11 +73,13 @@ async function walk(rootRel: string, out: ScanEntry[]): Promise<void> {
     for (const e of entries) {
       // 防止异常名称拼出 .. 路径；宿主 fs 也会做穿越校验，这里提前跳过
       if (!e.name || e.name === '.' || e.name === '..' || e.name.includes('/')) continue
+      if (topLevel && e.isDir && SKIP_TOP_DIRS.has(e.name)) continue
       const childRel = dirRel === '' ? e.name : `${dirRel}/${e.name}`
       out.push({ relPath: childRel, name: e.name, isDir: e.isDir })
       if (e.isDir) queue.push(childRel)
     }
-    // 每处理完一个目录让出 VM（await readdir 本身也会让出）
+    // 让出 VM：宿主按请求 FIFO 派发到同一 VM，长循环必须留出空档，
+    // 否则设置页的配置读取会排在整个扫描之后（实测等待十余秒）。
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
   }
 }
