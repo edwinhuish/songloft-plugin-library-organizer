@@ -24,6 +24,7 @@ import {
   toAbsolutePath,
   toLibraryRelative,
 } from './music-root'
+import { validateOrganizeResults } from './organize-result'
 import { acquireRunLock, releaseRunLock } from './run-lock'
 import { invalidateScanCache } from './scanner'
 import { genId } from './storage'
@@ -852,6 +853,7 @@ async function runStandaloneAction(
       progress(0)
       let renamed = 0
       let tagUpdated = 0
+      let renameFailed = 0
       const hostSongs = await listAllHostSongs()
       // 绝对路径为键，同时保留 music:// 形式的键以兼容相对路径选择
       const byPath = new Map<string, Song>()
@@ -880,15 +882,25 @@ async function runStandaloneAction(
               renamed++
             } else if (song && isSafeLibraryRelative(relTarget)) {
               try {
-                const results = await songloft.songs.organize([
-                  { id: song.id, target_path: relTarget },
-                ])
-                if (results[0]?.status === 'ok') renamed++
+                const requested = [{ id: song.id, target_path: relTarget }]
+                const results = await songloft.songs.organize(requested)
+                const summary = validateOrganizeResults(
+                  requested,
+                  new Map([[song.id, song]]),
+                  results,
+                  rootAbs,
+                )
+                if (summary.ok > 0) renamed++
                 else {
-                  log(
-                    'warn',
-                    `重命名失败：${filename}（${results[0]?.error ?? results[0]?.status ?? '未知原因'}）`,
-                  )
+                  renameFailed++
+                  log('error', `重命名失败：${filename}（${summary.errors[0] ?? '未知原因'}）`)
+                  if (summary.verifyDirectories.length > 0) {
+                    await recordLibraryChanges({
+                      directories: summary.verifyDirectories,
+                      musicRoot: rootAbs,
+                      message: '文本替换重命名异常，等待扫描核对',
+                    })
+                  }
                 }
               } catch (err) {
                 log(
@@ -904,6 +916,11 @@ async function runStandaloneAction(
                 } else {
                   await renameMusicFile(absIn, absOut, rootAbs)
                   renamed++
+                  await recordLibraryChanges({
+                    directories: [pathDirname(absOut)],
+                    musicRoot: rootAbs,
+                    message: '未入库文件已重命名，等待宿主扫描',
+                  })
                   log('info', `已重命名（未入库文件）：${filename} → ${newStem}${ext}`)
                 }
               } catch (err) {
@@ -945,8 +962,8 @@ async function runStandaloneAction(
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
       }
       log(
-        'success',
-        `替换完成：${renamed} 处文件名，${tagUpdated} 处标签${demo ? '（演练，未写入）' : ''}`,
+        renameFailed > 0 ? 'warn' : 'success',
+        `替换完成：${renamed} 处文件名，${tagUpdated} 处标签${renameFailed > 0 ? `，${renameFailed} 次重命名失败` : ''}${demo ? '（演练，未写入）' : ''}`,
       )
       break
     }

@@ -24,6 +24,7 @@ import {
   toAbsolutePath,
   toLibraryRelative,
 } from './music-root'
+import { validateOrganizeResults } from './organize-result'
 import { scanLibrary } from './scanner'
 import { runScrapeSubtask } from './scrape-task'
 import type { PerSourceOptionsMap } from './scrape-task'
@@ -254,20 +255,34 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
       return { entries }
     }
     const results = await songloft.songs.organize(items)
-    let moved = 0
-    let skipped = 0
-    const errors: string[] = []
-    for (const r of results) {
-      if (r.status === 'ok') moved++
-      else if (r.status === 'skip') skipped++
-      else if (r.error) errors.push(`${r.id}: ${r.error}`)
-    }
+    const songsById = new Map(locals.map((song) => [song.id, song]))
+    const summary = validateOrganizeResults(items, songsById, results, rootAbs)
     entries.push(
-      entry('success', 'organize', `整理完成：${moved} 移动，${skipped} 跳过（CUE/冲突）`),
+      entry(
+        summary.failed > 0 ? 'warn' : 'success',
+        'organize',
+        `整理完成：${summary.ok} 成功，${summary.skipped} 跳过，${summary.failed} 失败/待核对`,
+      ),
     )
-    for (const e of errors.slice(0, 5)) entries.push(entry('warn', 'organize', `错误：${e}`))
+    for (const e of summary.errors.slice(0, 8)) entries.push(entry('warn', 'organize', e))
+    if (summary.verifyDirectories.length > 0) {
+      const batch = await recordLibraryChanges({
+        directories: summary.verifyDirectories,
+        musicRoot: rootAbs,
+        message: '部分整理结果异常，等待宿主扫描核对源路径与目标路径',
+      })
+      entries.push(
+        entry(
+          batch.status === 'error' ? 'error' : 'info',
+          'organize',
+          batch.status === 'error'
+            ? `异常路径扫描通知失败：${batch.lastError ?? batch.message}`
+            : '已请求扫描异常项的源目录与目标目录；请在设置页查看同步状态',
+        ),
+      )
+    }
     ctx.reportProgress({ processed: results.length })
-    return { entries }
+    return { entries, failed: summary.failed > 0 && summary.ok === 0 }
   } catch (err) {
     return {
       entries: [
@@ -677,16 +692,27 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
       }
     } else {
       try {
-        const results = await songloft.songs.organize(
-          renameItems.map((r) => ({ id: r.id, target_path: r.target_path })),
+        const requested = renameItems.map((r) => ({ id: r.id, target_path: r.target_path }))
+        const results = await songloft.songs.organize(requested)
+        const songsById = new Map(locals.map((song) => [song.id, song]))
+        const summary = validateOrganizeResults(requested, songsById, results, rootAbs)
+        entries.push(
+          entry(
+            summary.failed > 0 ? 'warn' : 'success',
+            'garbled',
+            `文件名还原：${summary.ok} 成功，${summary.skipped} 跳过，${summary.failed} 失败`,
+          ),
         )
-        let renamed = 0
-        let skipped = 0
-        for (const r of results) {
-          if (r.status === 'ok') renamed++
-          else skipped++
+        for (const error of summary.errors.slice(0, 5)) {
+          entries.push(entry('warn', 'garbled', error))
         }
-        entries.push(entry('success', 'garbled', `文件名还原：${renamed} 成功，${skipped} 跳过`))
+        if (summary.verifyDirectories.length > 0) {
+          await recordLibraryChanges({
+            directories: summary.verifyDirectories,
+            musicRoot: rootAbs,
+            message: '乱码文件名还原存在异常，等待扫描核对',
+          })
+        }
       } catch (err) {
         return {
           entries: [
@@ -795,16 +821,27 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
       return { entries }
     }
     try {
-      const results = await songloft.songs.organize(
-        renameItems.map((r) => ({ id: r.id, target_path: r.target_path })),
+      const requested = renameItems.map((r) => ({ id: r.id, target_path: r.target_path }))
+      const results = await songloft.songs.organize(requested)
+      const songsById = new Map(locals.map((song) => [song.id, song]))
+      const summary = validateOrganizeResults(requested, songsById, results, rootAbs)
+      entries.push(
+        entry(
+          summary.failed > 0 ? 'warn' : 'success',
+          'zh-convert',
+          `文件名转换：${summary.ok} 成功，${summary.skipped} 跳过，${summary.failed} 失败`,
+        ),
       )
-      let renamed = 0
-      let skipped = 0
-      for (const r of results) {
-        if (r.status === 'ok') renamed++
-        else skipped++
+      for (const error of summary.errors.slice(0, 5)) {
+        entries.push(entry('warn', 'zh-convert', error))
       }
-      entries.push(entry('success', 'zh-convert', `文件名转换：${renamed} 成功，${skipped} 跳过`))
+      if (summary.verifyDirectories.length > 0) {
+        await recordLibraryChanges({
+          directories: summary.verifyDirectories,
+          musicRoot: rootAbs,
+          message: '简繁文件名转换存在异常，等待扫描核对',
+        })
+      }
     } catch (err) {
       return {
         entries: [
