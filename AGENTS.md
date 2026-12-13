@@ -41,7 +41,7 @@
 | 类别 | 选型 | 版本 | 备注 |
 | --- | --- | --- | --- |
 | 框架 | React | 19.2 | 函数组件 + Hooks，路由为自建 hash 实现 |
-| 构建 | Vite | 7.1 | `@vitejs/plugin-react`，`base: './'` |
+| 构建 | Vite | 7.1 | `@vitejs/plugin-react`，`base: './'` + `transformIndexHtml` 后置钩子把产物引用改写为 `static/assets/`（经宿主免认证 `/static/*` 路由加载） |
 | 语言 | TypeScript | 5.9 | `strict` + `noUnusedLocals` + `noUnusedParameters` |
 | 样式 | Tailwind CSS | 4.1 | 通过 `@tailwindcss/vite`，**无 `tailwind.config.*`** |
 | 组件基元 | shadcn/ui (new-york) + Radix | — | 源码在 `frontend/src/components/ui/` |
@@ -443,7 +443,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 ### 4.19 `lib/router.ts`（自建 hash 路由）
 
-插件以静态产物加载（`base: './'`，宿主内无服务端 rewrite），因此用 hash 表达当前页面，**不引入第三方路由库**。
+插件以静态产物加载（宿主注入 `<base href="…/api/v1/jsplugin/{entryPath}/">`，无服务端 rewrite），因此用 hash 表达当前页面，**不引入第三方路由库**。
 
 | 导出 | 作用 |
 | --- | --- |
@@ -757,7 +757,7 @@ pnpm release minor    # 直接指定类型或版本号
 | `npm run lint` 报 `Only export components` | 同文件导出了非组件值 | 已有约定在根配置 `allowExportNames` 放行；新工具函数放 `lib/`，勿改规则 |
 | 根目录执行 `npx eslint` 找不到 `@eslint/js` | 依赖装在了 `frontend/` 而非根 | 在仓库根 `pnpm add -D -w` 安装；配置与依赖都归属根目录 |
 | 修改后页面无变化 | Vite HMR 失联或端口被占 | 查看控制台是否 `[vite] server connection lost`；重启 `npm run dev:frontend` |
-| 构建后 `static/` 为空或路径 404 | `vite.config.ts` 的 `base` 必须为 `'./'`（插件以相对路径加载） | 保持 `base: './'`，勿改为 `'/'` |
+| 构建后页面加载 401 | 产物资源引用缺少 `static/` 前缀，落到宿主需 JWT 的 API catch-all | 保持 `frontend/vite.config.ts` 的 `prefixStaticAssets` 钩子把 `./assets/` 改写为 `static/assets/`；勿直接改 `base`（非 `'./'`/`'/'` 的 base 会被 Vite 归一化成根绝对路径） |
 | 插件加载失败 / 清单校验不通过 | `plugin.json` 哈希或 `entryPath` 与实际产物不符 | 跑 `npm run validate`；哈希由 `songloft-plugin build` 生成，勿手填 |
 | 前端请求接口 404 | 前端目前**未接**后端，仅有 mock | 期望行为；如需接入，先确认 `src/main.ts` 已实现对应路由并同步改 mock 层 |
 | 刮削任务刷新后丢失/异常 | `localStorage['media-library-tasks']` 内容非法 | `loadTasks()` 会回退 `initialTasks`；排查时清空该 key 即可复位 |
