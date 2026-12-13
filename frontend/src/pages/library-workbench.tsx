@@ -200,7 +200,7 @@ export function LibraryWorkbenchPage() {
         .catch(() => {})
         .finally(() => setLoadingDirs((prev) => prev.filter((id) => id !== node.id)))
     },
-    [relPaths, treeState],
+    [relPaths],
   )
 
   /**
