@@ -18,12 +18,57 @@ const prefixStaticAssets: Plugin = {
   },
 }
 
+// 宿主注入的 theme.css / components.css 是未分层（unlayered）CSS，含全局 reset
+// （`* { margin:0; padding:0 }` 等）。CSS 规范规定 unlayered 规则永远压过任何
+// @layer 内的规则——Tailwind 的 utilities 全在 @layer 里，会被宿主 reset 整体压掉，
+// 表现为卡片/圆角/内边距/配色丢失。此钩子把插件产物 CSS 的 @layer 包装解开，
+// 使其同为 unlayered：插件 CSS 在宿主注入之后加载且类选择器特异性更高，稳定胜出。
+// 解开 CSS 中所有顶层 @layer 块：去掉 `@layer xxx{` 前缀及其匹配的 `}`，
+// 将层内规则提升为 unlayered（含嵌套 @layer 与 @media 内的层也一并处理）。
+// 只做括号配对与文本搬移，不改写规则本身。
+function unwrapCssLayers(css: string): string {
+  let out = css
+  // 反复处理直到没有 @layer 块（处理嵌套层）
+  for (;;) {
+    const start = out.search(/@layer [a-z][a-z0-9, -]*\{/)
+    if (start === -1) return out
+    const braceOpen = out.indexOf('{', start)
+    // 括号配对找到匹配的闭括号
+    let depth = 0
+    let end = -1
+    for (let i = braceOpen; i < out.length; i++) {
+      if (out[i] === '{') depth++
+      else if (out[i] === '}') {
+        depth--
+        if (depth === 0) {
+          end = i
+          break
+        }
+      }
+    }
+    if (end === -1) return out // 不完整，交给浏览器报错
+    const inner = out.slice(braceOpen + 1, end)
+    out = out.slice(0, start) + inner + out.slice(end + 1)
+  }
+}
+
+const unwrapCssPlugin: Plugin = {
+  name: 'songloft-unwrap-css-layers',
+  generateBundle(_opts, bundle) {
+    for (const file of Object.values(bundle)) {
+      if (file.type === 'asset' && file.fileName.endsWith('.css')) {
+        file.source = unwrapCssLayers(String(file.source))
+      }
+    }
+  },
+}
+
 export default defineConfig({
   base: './',
   // 环境变量统一放仓库根目录的 .env，前后端共用一份配置入口
   envDir: resolve(__dirname, '..'),
   envPrefix: 'VITE_',
-  plugins: [react(), tailwindcss(), prefixStaticAssets],
+  plugins: [react(), tailwindcss(), prefixStaticAssets, unwrapCssPlugin],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
