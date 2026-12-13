@@ -92,7 +92,9 @@ export function validateOrganizeResults(
 
     failed++
     const detail = result.error || result.status || '未知原因'
-    errors.push(`歌曲 ${item.id}：${detail}`)
+    errors.push(
+      `歌曲 ${item.id}：${detail}（宿主可能已尝试回滚但未成功；已登记源/目标目录扫描，请核对歌曲路径与是否有重复记录）`,
+    )
     // move file / update database 失败时，源和目标都可能存在副本或残留。
     if (song?.file_path) verifyDirectories.add(pathDirname(song.file_path))
     if (rootAbs) verifyDirectories.add(pathDirname(toAbsolutePath(item.target_path, rootAbs)))
