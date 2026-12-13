@@ -5,8 +5,9 @@
    - path：相对宿主进程 cwd（/app）的音乐目录名，如 "music" = /app/music。
      music:// URI 的根就是这个目录本身（music://A-Lin = /app/music/A-Lin）。
    - exclude_dirs：目录名黑名单，任意层级命中即跳过
-   - exclude_paths：相对音乐目录（/app/music）的相对路径，一致即忽略，
-     如 "music/attachments" 表示 /app/music/music/attachments。
+   - exclude_paths：相对宿主 cwd（/app）的相对路径，一致即忽略，
+     如 "music/@eaDir" = /app/music/@eaDir = music://@eaDir。
+     剥掉首段音乐目录名后与 music:// 根相对路径同口径（toRelative）。
    - auto_create_exclude_dirs：仅「创建歌单」场景排除，列目录/扫描曲库不适用。
    ============================================================ */
 

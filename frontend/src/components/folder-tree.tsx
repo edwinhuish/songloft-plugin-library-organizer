@@ -78,17 +78,21 @@ export function FolderTree({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-        <TreeNode
-          node={root}
-          depth={0}
-          tracks={tracks}
-          selected={selected}
-          expanded={expanded}
-          onToggle={onToggle}
-          onToggleExpand={toggleExpand}
-          onExpand={onExpand}
-          loading={loading}
-        />
+        {/* 不渲染「音乐」聚合根：根的一级子目录（downloads/favorite/music）直接作为顶层 */}
+        {(root.children ?? []).map((child) => (
+          <TreeNode
+            key={child.id}
+            node={child}
+            depth={0}
+            tracks={tracks}
+            selected={selected}
+            expanded={expanded}
+            onToggle={onToggle}
+            onToggleExpand={toggleExpand}
+            onExpand={onExpand}
+            loading={loading}
+          />
+        ))}
       </div>
 
       <div className="border-t border-outline-variant/50 px-4 py-3">

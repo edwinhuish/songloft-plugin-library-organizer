@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType } from 'react'
-import { FileWarning, FolderSearch, HardDrive, ListMusic, RefreshCw, Search, X } from 'lucide-react'
+import { FileWarning, FolderSearch, HardDrive, RefreshCw, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { FolderTree } from '@/components/folder-tree'
 import { SelectionToolbar } from '@/components/selection-toolbar'
@@ -484,10 +484,6 @@ export function LibraryWorkbenchPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <StatChip
-            icon={ListMusic}
-            label={tracksLoaded ? `${allTracks.length} 首` : '未加载曲目'}
-          />
           <StatChip icon={FolderSearch} label={`${Math.max(folders.length - 1, 0)} 个文件夹`} />
           <StatChip
             icon={HardDrive}

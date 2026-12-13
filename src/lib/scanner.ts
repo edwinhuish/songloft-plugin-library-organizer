@@ -69,12 +69,12 @@ type HostSongLike = {
 
 /** 单层目录读取：返回直接子项（相对路径），供目录树逐层懒加载 */
 export async function listMusicDir(dirRel: string): Promise<ScanEntry[]> {
-  const excludes = await getHostScanExcludes()
-  const entries = (await readDirOnce(dirRel)) ?? []
+  // readdir 与排除配置并行拉取：树首屏不必串行等两次宿主往返
+  const [excludes, entries] = await Promise.all([getHostScanExcludes(), readDirOnce(dirRel)])
   // 宿主排除规则匹配：exclude_paths 形如 "music/@eaDir"，首段是音乐目录名，
   // 剥掉后相对 music:// 根与 fullRel 同口径；exclude_dirs 是纯目录名黑名单。
   const out: ScanEntry[] = []
-  for (const e of entries) {
+  for (const e of entries ?? []) {
     // 防止异常名称拼出 .. 路径；宿主 fs 也会做穿越校验，这里提前跳过
     if (!isSafeEntryName(e.name)) continue
     if (SKIP_DIRS.has(e.name)) continue
