@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   CalendarClock,
+  ChevronDown,
+  ChevronRight,
   Download,
   FileWarning,
+  Folder,
+  Layers3,
+  List,
+  Play,
   RefreshCw,
   ScrollText,
   Search,
@@ -22,26 +28,16 @@ import {
 } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { subtaskLabel } from '@/data/mock-data'
-import type { ActivityLogEntry, RunLogLevel, SubtaskType } from '@/data/mock-data'
+import type { ActivityLogEntry, RunLogLevel } from '@/data/mock-data'
 import { clearActivityLogsApi, clearTaskLogs, fetchActivityLogs, fetchTaskLogs } from '@/lib/api'
 import type { TaskLogRun } from '@/lib/api'
+import { buildOperationGroups, buildTaskGroups, filterLogGroups } from '@/lib/log-grouping'
+import type { LogGroup, LogRow, LogRunGroup } from '@/lib/log-grouping'
 import { cn } from '@/lib/utils'
 
 /** 日志页的两个分区 */
 type LogSection = 'operation' | 'schedule'
-
-/** 分区统一后的日志行：操作日志与定时任务日志共用一套渲染 */
-type LogRow = {
-  id: string
-  time: string
-  level: RunLogLevel
-  /** 来源模块（操作日志）或所属任务名（定时任务日志） */
-  origin: string
-  /** 子任务名，仅定时任务日志有 */
-  subtask?: SubtaskType
-  message: string
-  detail?: string
-}
+type ViewMode = 'grouped' | 'timeline'
 
 const SECTION_META: Record<LogSection, { label: string; hint: string }> = {
   operation: { label: '操作日志', hint: '曲库工作台的人工操作与系统事件' },
@@ -50,6 +46,9 @@ const SECTION_META: Record<LogSection, { label: string; hint: string }> = {
 
 export function ActivityLogPage() {
   const [section, setSection] = useState<LogSection>('operation')
+  const [viewMode, setViewMode] = useState<ViewMode>('grouped')
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
+  const [collapsedRuns, setCollapsedRuns] = useState<Set<string>>(new Set())
   const [query, setQuery] = useState('')
   const [levels, setLevels] = useState<RunLogLevel[]>([])
   const [cleared, setCleared] = useState(false)
@@ -67,6 +66,8 @@ export function ActivityLogPage() {
     setRenderedSection(section)
     setQuery('')
     setLevels([])
+    // 清空状态按分区隔离；切回来时不误显示「已清空」。
+    setCleared(false)
   }
 
   // 挂载时拉取后端操作日志与任务日志（await 之后的 setState，不在 effect 同步体内）
@@ -95,45 +96,23 @@ export function ActivityLogPage() {
 
   const loading = remoteLogs === null || remoteTaskRuns === null
 
-  /** 定时任务日志：把所有任务的运行批次摊平成行，按时间倒序 */
-  const scheduleRows = useMemo(() => {
-    const rows: LogRow[] = []
-    for (const run of remoteTaskRuns ?? []) {
-      for (const entry of run.entries) {
-        rows.push({
-          id: `${run.id}-${entry.time}-${entry.message}`,
-          time: `${run.startedAt} ${entry.time}`,
-          level: entry.level,
-          origin: run.taskName,
-          subtask: entry.subtask,
-          message: entry.message,
-        })
-      }
-    }
-    return rows
-  }, [remoteTaskRuns])
-
-  const rows = useMemo<LogRow[]>(() => {
+  const groups = useMemo<LogGroup[]>(() => {
     if (cleared) return []
-    const source: LogRow[] =
-      section === 'operation' ? (remoteLogs ?? []).map((entry) => toRow(entry)) : scheduleRows
-    return source
-  }, [section, scheduleRows, cleared, remoteLogs])
+    return section === 'operation'
+      ? buildOperationGroups(remoteLogs ?? [])
+      : buildTaskGroups(remoteTaskRuns ?? [])
+  }, [cleared, section, remoteLogs, remoteTaskRuns])
 
-  const keyword = query.trim().toLowerCase()
-  const visible = rows.filter((row) => {
-    if (levels.length > 0 && !levels.includes(row.level)) return false
-    if (!keyword) return true
-    return (
-      row.message.toLowerCase().includes(keyword) ||
-      row.origin.toLowerCase().includes(keyword) ||
-      row.time.toLowerCase().includes(keyword) ||
-      (row.detail ?? '').toLowerCase().includes(keyword) ||
-      (row.subtask ? subtaskLabel(row.subtask).toLowerCase().includes(keyword) : false)
-    )
-  })
-
-  const filtering = levels.length > 0 || keyword.length > 0
+  const filtered = useMemo(
+    () => filterLogGroups(groups, { query, levels }),
+    [groups, query, levels],
+  )
+  const rows = useMemo(
+    () => groups.flatMap((group) => group.runs.flatMap((run) => run.rows)),
+    [groups],
+  )
+  const visible = filtered.rows
+  const filtering = levels.length > 0 || query.trim().length > 0
   const resetFilters = () => {
     setQuery('')
     setLevels([])
@@ -146,9 +125,19 @@ export function ActivityLogPage() {
   }
 
   const exportLogs = () => {
-    const lines = visible.map(
-      (row) => `[${row.time}] [${LEVEL_META[row.level].label}] [${row.origin}] ${row.message}`,
-    )
+    const lines: string[] = []
+    for (const group of filtered.groups) {
+      lines.push(`# ${group.title}（${group.subtitle}）`)
+      for (const run of group.runs) {
+        lines.push(`## ${run.title} · ${run.time}${run.duration ? ` · ${run.duration}` : ''}`)
+        for (const row of run.rows) {
+          lines.push(
+            `[${row.time}] [${LEVEL_META[row.level].label}] [${row.origin}] ${row.message}`,
+          )
+          if (row.detail) lines.push(row.detail)
+        }
+      }
+    }
     const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
@@ -170,6 +159,22 @@ export function ActivityLogPage() {
   }
 
   const levelCount = (level: RunLogLevel) => rows.filter((row) => row.level === level).length
+  const toggleSet = (setter: React.Dispatch<React.SetStateAction<Set<string>>>, key: string) => {
+    setter((previous) => {
+      const next = new Set(previous)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+  const allGroupKeys = filtered.groups.map((group) => group.key)
+  const allRunKeys = filtered.groups.flatMap((group) => group.runs.map((run) => run.key))
+  const allCollapsed =
+    allGroupKeys.length > 0 && allGroupKeys.every((key) => collapsedGroups.has(key))
+  const setAllCollapsed = (collapsed: boolean) => {
+    setCollapsedGroups(collapsed ? new Set(allGroupKeys) : new Set())
+    if (collapsed) setCollapsedRuns(new Set(allRunKeys))
+  }
 
   return (
     <div className="h-full overflow-y-auto">
@@ -260,6 +265,46 @@ export function ActivityLogPage() {
             )}
           </div>
 
+          <div
+            className="flex rounded-lg border border-outline-variant/60 p-0.5"
+            role="group"
+            aria-label="日志显示方式"
+          >
+            <button
+              type="button"
+              aria-pressed={viewMode === 'grouped'}
+              onClick={() => setViewMode('grouped')}
+              className={cn(
+                'flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40',
+                viewMode === 'grouped'
+                  ? 'bg-surface-container font-medium text-foreground'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Layers3 className="size-3.5" />按{section === 'operation' ? '操作' : '任务'}聚合
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'timeline'}
+              onClick={() => setViewMode('timeline')}
+              className={cn(
+                'flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40',
+                viewMode === 'timeline'
+                  ? 'bg-surface-container font-medium text-foreground'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <List className="size-3.5" />
+              时间平铺
+            </button>
+          </div>
+
+          {viewMode === 'grouped' && filtered.groups.length > 0 && (
+            <Button variant="ghost" size="sm" onClick={() => setAllCollapsed(!allCollapsed)}>
+              {allCollapsed ? '全部展开' : '全部折叠'}
+            </Button>
+          )}
+
           <div className="flex flex-wrap items-center gap-1" role="group" aria-label="按级别筛选">
             {LEVEL_ORDER.map((level) => {
               const { Icon, label } = LEVEL_META[level]
@@ -318,16 +363,33 @@ export function ActivityLogPage() {
                 </Button>
               )}
             </div>
-          ) : (
+          ) : viewMode === 'timeline' ? (
             visible.map((row, index) => (
               <LogItem key={row.id} row={row} last={index === visible.length - 1} />
             ))
+          ) : (
+            <div className="divide-y divide-outline-variant/35">
+              {filtered.groups.map((group) => (
+                <LogGroupSection
+                  key={group.key}
+                  group={group}
+                  operation={section === 'operation'}
+                  filtering={filtering}
+                  collapsed={collapsedGroups.has(group.key)}
+                  collapsedRuns={collapsedRuns}
+                  onToggleGroup={() => toggleSet(setCollapsedGroups, group.key)}
+                  onToggleRun={(key) => toggleSet(setCollapsedRuns, key)}
+                />
+              ))}
+            </div>
           )}
         </div>
 
         <p className="px-1 text-[11px] text-muted-foreground">
-          {filtering ? `筛选出 ${visible.length} / ${rows.length} 条` : `共 ${rows.length} 条`} ·
-          日志已持久化到插件数据目录（JSONL），超出保留条数自动轮转
+          {filtering
+            ? `筛选出 ${filtered.runCount} 个批次、${visible.length} / ${rows.length} 条`
+            : `共 ${groups.length} 个${section === 'operation' ? '操作' : '任务'}、${filtered.runCount} 个批次、${rows.length} 条`}{' '}
+          · 日志已持久化到插件数据目录（JSONL），超出保留条数自动轮转
         </p>
       </div>
 
@@ -357,24 +419,188 @@ export function ActivityLogPage() {
   )
 }
 
-/** 操作日志 → 统一行结构 */
-function toRow(entry: ActivityLogEntry): LogRow {
-  return {
-    id: entry.id,
-    time: entry.time,
-    level: entry.level,
-    origin: entry.source,
-    message: entry.message,
-    detail: entry.detail,
-  }
+function LogGroupSection({
+  group,
+  operation,
+  filtering,
+  collapsed,
+  collapsedRuns,
+  onToggleGroup,
+  onToggleRun,
+}: {
+  group: LogGroup
+  operation: boolean
+  filtering: boolean
+  collapsed: boolean
+  collapsedRuns: Set<string>
+  onToggleGroup: () => void
+  onToggleRun: (key: string) => void
+}) {
+  const groupOpen = filtering || !collapsed
+  const latest = group.runs[0]
+  return (
+    <section>
+      <button
+        type="button"
+        onClick={onToggleGroup}
+        aria-expanded={groupOpen}
+        className="flex w-full cursor-pointer items-center gap-3 bg-surface-low px-4 py-3 text-left transition-colors hover:bg-state-hover focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/40"
+      >
+        {groupOpen ? (
+          <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+        ) : (
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+        )}
+        <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-container text-muted-foreground">
+          {operation ? <Play className="size-3.5" /> : <Folder className="size-4" />}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="truncate text-[13px] font-medium">{group.title}</span>
+            <span className="rounded-full bg-surface-container px-2 py-0.5 text-[10.5px] text-muted-foreground tabular-nums">
+              {group.subtitle}
+            </span>
+            {group.errorCount > 0 && (
+              <span className="text-[10.5px] font-medium text-error">{group.errorCount} 错误</span>
+            )}
+            {group.warnCount > 0 && (
+              <span className="text-[10.5px] font-medium text-[var(--warning)]">
+                {group.warnCount} 警告
+              </span>
+            )}
+          </span>
+          <span className="mt-0.5 block truncate font-mono text-[10.5px] text-muted-foreground">
+            最近：{latest?.time}
+          </span>
+        </span>
+      </button>
+
+      {groupOpen && (
+        <div className="border-t border-outline-variant/25">
+          {group.runs.map((run, runIndex) => (
+            <LogRunSection
+              key={run.key}
+              run={run}
+              operation={operation}
+              filtering={filtering}
+              defaultOpen={runIndex === 0}
+              collapsed={collapsedRuns.has(run.key)}
+              onToggle={() => onToggleRun(run.key)}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  )
 }
 
-function LogItem({ row, last }: { row: LogRow; last: boolean }) {
+const RUN_STATUS_META: Record<string, { label: string; className: string }> = {
+  success: { label: '成功', className: 'text-primary' },
+  failed: { label: '失败', className: 'text-error' },
+  running: { label: '执行中', className: 'text-foreground' },
+}
+
+function LogRunSection({
+  run,
+  operation,
+  filtering,
+  defaultOpen,
+  collapsed,
+  onToggle,
+}: {
+  run: LogRunGroup
+  operation: boolean
+  filtering: boolean
+  defaultOpen: boolean
+  collapsed: boolean
+  onToggle: () => void
+}) {
+  // 未手动折叠时，每组最近一次执行默认展开；筛选时全部展开命中批次。
+  const open = filtering || (!collapsed && defaultOpen) || (!collapsed && run.rows.length <= 3)
+  const status = run.status ? RUN_STATUS_META[run.status] : null
+  return (
+    <div className="border-b border-outline-variant/25 last:border-b-0">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full cursor-pointer items-start gap-2.5 px-5 py-2.5 text-left transition-colors hover:bg-state-hover focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/40"
+      >
+        {open ? (
+          <ChevronDown className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+        ) : (
+          <ChevronRight className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="text-[12px] font-medium text-foreground/85">
+              {operation ? run.title : `${run.title} · ${run.time}`}
+            </span>
+            {status && (
+              <span className={cn('text-[10.5px] font-medium', status.className)}>
+                {status.label}
+              </span>
+            )}
+            {run.demo && (
+              <span className="rounded bg-secondary-container px-1.5 py-px text-[10px] text-on-secondary-container">
+                演练
+              </span>
+            )}
+            {run.duration && (
+              <span className="text-[10.5px] text-muted-foreground">{run.duration}</span>
+            )}
+            {run.errorCount > 0 && (
+              <span className="text-[10.5px] text-error">{run.errorCount} 错误</span>
+            )}
+            {run.warnCount > 0 && (
+              <span className="text-[10.5px] text-[var(--warning)]">{run.warnCount} 警告</span>
+            )}
+            <span className="text-[10.5px] text-muted-foreground tabular-nums">
+              {run.rows.length} 行
+            </span>
+          </span>
+          {operation && (
+            <span className="mt-0.5 block font-mono text-[10px] text-muted-foreground">
+              {run.time}
+            </span>
+          )}
+        </span>
+      </button>
+      {open && (
+        <div className="bg-surface-lowest/60">
+          {run.rows.map((row, index) => (
+            <LogItem
+              key={row.id}
+              row={row}
+              last={index === run.rows.length - 1}
+              nested
+              hideSummary={row.isSummary === true && run.entryCount > 0}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function LogItem({
+  row,
+  last,
+  nested = false,
+  hideSummary = false,
+}: {
+  row: LogRow
+  last: boolean
+  nested?: boolean
+  hideSummary?: boolean
+}) {
   const { Icon, className, label } = LEVEL_META[row.level]
+  if (hideSummary) return null
   return (
     <div
       className={cn(
         'flex gap-3 px-4 py-3 transition-colors hover:bg-state-hover',
+        nested && 'py-2.5 pl-8',
         !last && 'border-b border-outline-variant/35',
       )}
     >
@@ -386,7 +612,7 @@ function LogItem({ row, last }: { row: LogRow; last: boolean }) {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-            {row.time}
+            {row.displayTime ?? row.time}
           </span>
           <span className="rounded-md bg-surface-container px-1.5 py-px text-[10.5px] text-muted-foreground">
             {row.origin}
