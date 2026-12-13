@@ -59,9 +59,9 @@ export function AppShell({
               <Disc3 className="size-[18px]" strokeWidth={1.9} />
             </span>
             <div className="min-w-0 leading-tight">
-              <p className="truncate text-[13.5px] font-medium">曲库管理台</p>
+              <p className="truncate text-[13.5px] font-medium">曲库管理</p>
               <p className="truncate text-[10px] tracking-wide text-muted-foreground uppercase">
-                Media Library
+                Music Library
               </p>
             </div>
           </div>
