@@ -4,13 +4,28 @@
    ============================================================ */
 
 import { HEARTBEAT_MS, enqueueRun } from './executor'
+import { processPendingLibrarySync } from './library-sync'
 import { logActivity } from './logger'
 import { isTaskDue } from './schedule-due'
 import { getTasks, setTasks } from './storage'
 
 let timerId: ReturnType<typeof setInterval> | null = null
+let syncRunning = false
 
 async function tick(): Promise<void> {
+  // 同步核对会全量读取歌曲并执行延迟删除，避免上一轮未结束时重入。
+  if (!syncRunning) {
+    syncRunning = true
+    try {
+      await processPendingLibrarySync()
+    } catch (err) {
+      songloft.log.warn(
+        `library sync tick failed: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    } finally {
+      syncRunning = false
+    }
+  }
   try {
     const tasks = await getTasks()
     const now = new Date()

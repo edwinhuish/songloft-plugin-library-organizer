@@ -3,7 +3,7 @@
    子任务 split-cue 与批量操作 /api/actions 共用本模块
    ============================================================ */
 
-import { musicFileExists, readMusicTextFile, removeMusicFile } from './music-root'
+import { musicFileExists, readMusicTextFile } from './music-root'
 
 /** CUE 文件中的一条音轨 */
 export type CueTrack = {
@@ -125,8 +125,8 @@ export type SplitCueOptions = {
   outputFormat: string
   /** 轨间淡入淡出毫秒数；0 表示不加 */
   fadeMs: number
-  /** 全部轨成功后是否删除整轨 */
-  deleteSource: boolean
+  /** 保留字段：实际删除由宿主数据库确认后的延迟同步流程执行 */
+  deleteSource?: boolean
 }
 
 export type SplitCueOutcome = {
@@ -135,6 +135,10 @@ export type SplitCueOutcome = {
   count: number
   /** 输出文件名列表（相对整轨所在目录） */
   outputs: string[]
+  /** 全部轨成功时的绝对输出路径，供入库确认使用 */
+  outputAbsPaths?: string[]
+  /** 全部轨成功后可延迟删除的源文件（整轨 + CUE） */
+  sourcePaths?: string[]
   message?: string
 }
 
@@ -231,12 +235,13 @@ export async function splitCueFile(
     outputAbsPaths.push(outAbs)
   }
 
-  // 全部成功且要求删源时才删除整轨与 CUE；逐个确认输出存在后才执行
-  if (options.deleteSource && outputAbsPaths.length === sheet.tracks.length) {
-    for (const f of [audioAbs, cueAbsPath]) {
-      await removeMusicFile(f, rootAbs)
-    }
+  // 只返回待删源清单，不在此处直接删除。调用方必须等宿主扫描确认
+  // 所有新轨已入库后再删，避免扫描失败或部分入库导致整轨不可恢复。
+  return {
+    ok: true,
+    count: outputs.length,
+    outputs,
+    outputAbsPaths,
+    sourcePaths: options.deleteSource ? [audioAbs, cueAbsPath] : [],
   }
-
-  return { ok: true, count: outputs.length, outputs }
 }

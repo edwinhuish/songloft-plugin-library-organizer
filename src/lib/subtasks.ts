@@ -11,6 +11,7 @@ import { splitCueFile } from './cue'
 import { repairGarbledText } from './garbled'
 import { listAllHostSongs } from './host-songs'
 import { writeCacheManifest, writeLibraryIndex } from './library-index'
+import { recordLibraryChanges } from './library-sync'
 import { normalizeFileLoudness, parseLoudnessSettings } from './loudness'
 import {
   isSafeLibraryRelative,
@@ -19,6 +20,7 @@ import {
   resolveTaskDirectory,
   normalizePath,
   pathBasename,
+  pathDirname,
   toAbsolutePath,
   toLibraryRelative,
 } from './music-root'
@@ -346,11 +348,24 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
 
   let okCount = 0
   let totalTracks = 0
+  let deferredDeleteCount = 0
+  const syncDirectories = new Set<string>()
+  const deferredDeletes: { newPaths: string[]; oldPath: string }[] = []
   for (let i = 0; i < cues.length; i++) {
-    const outcome = await splitCueFile(toAbsolutePath(cues[i].rel, rootAbs), options, rootAbs)
+    const cueAbs = toAbsolutePath(cues[i].rel, rootAbs)
+    const outcome = await splitCueFile(cueAbs, options, rootAbs)
     if (outcome.ok) {
       okCount += 1
       totalTracks += outcome.count
+      syncDirectories.add(pathDirname(cueAbs))
+      const outputPaths = outcome.outputAbsPaths ?? []
+      const sources = outcome.sourcePaths ?? []
+      if (sources.length > 0 && outputPaths.length > 0) {
+        for (const oldPath of sources) {
+          deferredDeletes.push({ newPaths: outputPaths, oldPath })
+        }
+        deferredDeleteCount += sources.length
+      }
       entries.push(entry('success', 'split-cue', `${cues[i].name}：切出 ${outcome.count} 轨`))
     } else {
       entries.push(entry('error', 'split-cue', `${cues[i].name}：${outcome.message ?? '切割失败'}`))
@@ -359,13 +374,43 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
   }
 
+  let syncMessage = ''
+  if (syncDirectories.size > 0) {
+    try {
+      const batch = await recordLibraryChanges({
+        directories: [...syncDirectories],
+        musicRoot: rootAbs,
+        deferredDeletes,
+        message: 'CUE 已切分，等待宿主扫描新轨',
+      })
+      syncMessage =
+        deferredDeleteCount > 0
+          ? `；已请求扫描，${deferredDeleteCount} 个源文件将在全部新轨确认入库后才删除（${batch.status}）`
+          : '；已请求宿主扫描新轨'
+      if (batch.status === 'error') {
+        entries.push(
+          entry('error', 'split-cue', `宿主扫描通知失败：${batch.lastError ?? batch.message}`),
+        )
+      }
+    } catch (err) {
+      syncMessage = '；扫描同步登记失败，请手动扫描；源文件未删除'
+      entries.push(
+        entry(
+          'error',
+          'split-cue',
+          `扫描同步登记失败：${err instanceof Error ? err.message : String(err)}`,
+        ),
+      )
+    }
+  }
+
   return {
     entries: [
       ...entries,
       entry(
         okCount === cues.length ? 'success' : 'warn',
         'split-cue',
-        `切割完成：${okCount}/${cues.length} 个 CUE 成功，共 ${totalTracks} 轨${options.deleteSource ? '（成功项的整轨与 CUE 已删除）' : ''}`,
+        `切割完成：${okCount}/${cues.length} 个 CUE 成功，共 ${totalTracks} 轨${syncMessage}`,
       ),
     ],
     failed: okCount === 0 && cues.length > 0,

@@ -6,6 +6,7 @@
 
 import type { Song } from '@songloft/plugin-sdk'
 import { listAllHostSongs } from './host-songs'
+import { recordLibraryChanges } from './library-sync'
 import { logActivity } from './logger'
 import {
   buildTrackPathVariants,
@@ -673,6 +674,8 @@ async function runStandaloneAction(
       let converted = 0
       let failed = 0
       let skipped = 0
+      const syncDirectories = new Set<string>()
+      const deferredDeletes: { newPaths: string[]; oldPath: string }[] = []
       for (let i = 0; i < list.length; i++) {
         const absIn = toAbsolutePath(list[i], rootAbs)
         const src = extOf(absIn)
@@ -709,18 +712,25 @@ async function runStandaloneAction(
           )
           if (run.exitCode === 0 && (await musicFileExists(absOut, rootAbs))) {
             converted++
+            syncDirectories.add(pathDirname(absOut))
             if (deleteSource) {
-              try {
-                await removeMusicFile(absIn, rootAbs)
-              } catch (err) {
-                log(
-                  'warn',
-                  `已转换但源文件删除失败：${name}（${err instanceof Error ? err.message : String(err)}）`,
-                )
-              }
+              // 不立即删源：宿主扫描确认新路径入库后再由同步模块删除。
+              deferredDeletes.push({ newPaths: [absOut], oldPath: absIn })
+              log('info', `已转换：${name}；源文件将在新文件确认入库后删除`)
             }
           } else {
             failed++
+            // ffmpeg 失败可能留下 0 字节或不完整输出，不能让后续扫描当成正式曲目。
+            if (await musicFileExists(absOut, rootAbs)) {
+              try {
+                await removeMusicFile(absOut, rootAbs)
+              } catch (cleanupErr) {
+                log(
+                  'warn',
+                  `转换失败且残缺输出清理失败：${absOut}（${cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)}）`,
+                )
+              }
+            }
             const hint = run.stderr.trim().split('\n').slice(-1)[0]?.slice(0, 160)
             log('error', `转换失败：${name}${hint ? `（${hint}）` : ''}`)
           }
@@ -728,11 +738,34 @@ async function runStandaloneAction(
         progress(i + 1)
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
       }
+      let syncSuffix = ''
+      if (!demo && syncDirectories.size > 0) {
+        try {
+          const batch = await recordLibraryChanges({
+            directories: [...syncDirectories],
+            musicRoot: rootAbs,
+            deferredDeletes,
+            message: '转换输出已生成，等待宿主扫描入库',
+          })
+          syncSuffix =
+            deferredDeletes.length > 0
+              ? `；已请求扫描，${deferredDeletes.length} 个源文件将在新文件确认入库后删除`
+              : '；已请求宿主扫描新文件'
+          if (batch.status === 'error') {
+            log('error', `宿主扫描通知失败：${batch.lastError ?? batch.message}`)
+            failed++
+          }
+        } catch (err) {
+          syncSuffix = '；扫描同步登记失败，请手动扫描；未删除源文件'
+          log('error', `扫描同步登记失败：${err instanceof Error ? err.message : String(err)}`)
+          failed++
+        }
+      }
       log(
         failed > 0 ? 'warn' : 'success',
         demo
           ? `演练完成：${total} 首中 ${total - skipped} 首可转换`
-          : `转换完成：${converted} 已转，${skipped} 已是目标格式跳过${failed > 0 ? `，${failed} 失败` : ''}`,
+          : `转换完成：${converted} 已转，${skipped} 已是目标格式跳过${failed > 0 ? `，${failed} 失败` : ''}${syncSuffix}`,
       )
       break
     }

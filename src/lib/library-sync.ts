@@ -1,0 +1,318 @@
+/* ============================================================
+   文件变更 → Songloft 数据库同步
+
+   宿主没有 songs.scan 桥接，但插件 JWT 可调用主 API：
+   POST /api/v1/scan { paths, reimport:false }。
+
+   重要边界：
+   - HTTP 200/409 只表示扫描已启动或已有扫描，不表示数据库完成；
+   - 新文件可能因宿主 10 秒稳定性规则被跳过；
+   - 只有重新 list 并确认路径后，才允许执行延迟删源；
+   - 所有未完成批次持久化，宿主重启后仍可重试。
+   ============================================================ */
+
+import { listAllHostSongs } from './host-songs'
+import { normalizePath, removeMusicFile, resolveMusicRoot } from './music-root'
+import { isRunLocked } from './run-lock'
+import { genId, getLibrarySyncBatches, setLibrarySyncBatches } from './storage'
+import type { LibrarySyncBatch, PendingSourceDeletion } from './storage'
+
+const SCAN_TIMEOUT_MS = 10_000
+/** 自动确认最多等待约 15 分钟；之后保留批次并在设置页提示手动重试 */
+const AUTO_VERIFY_MAX_ATTEMPTS = 30
+const ERROR_RETRY_MS = 5 * 60 * 1000
+
+function nowIso(): string {
+  return new Date().toISOString()
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/** 目录去重并剔除互为父子的路径，避免一次提交大量重复扫描起点 */
+export function compactScanDirectories(directories: string[]): string[] {
+  const normalized = [
+    ...new Set(
+      directories
+        .filter((dir): dir is string => typeof dir === 'string' && dir.trim().length > 0)
+        .map((dir) => normalizePath(dir).replace(/\/+$/, '')),
+    ),
+  ]
+  return normalized
+    .filter((dir) => !normalized.some((other) => other !== dir && dir.startsWith(`${other}/`)))
+    .sort()
+}
+
+async function updateBatch(id: string, patch: Partial<LibrarySyncBatch>): Promise<void> {
+  const batches = await getLibrarySyncBatches()
+  const index = batches.findIndex((batch) => batch.id === id)
+  if (index < 0) return
+  batches[index] = { ...batches[index], ...patch, updatedAt: nowIso() }
+  await setLibrarySyncBatches(batches)
+}
+
+export type LibraryChangeRequest = {
+  directories: string[]
+  /** 延迟删源时必须提供真实音乐根，避免把绝对路径错误转成 music:// 相对路径 */
+  musicRoot?: string | null
+  /** 需要等新路径入库后才删除的旧文件 */
+  deferredDeletes?: PendingSourceDeletion[]
+  message?: string
+}
+
+/** 登记一次文件系统变更并立即尝试请求扫描；失败不影响已完成的文件操作 */
+export async function recordLibraryChanges(req: LibraryChangeRequest): Promise<LibrarySyncBatch> {
+  const directories = compactScanDirectories(req.directories)
+  const deferredDeletes = req.deferredDeletes ?? []
+  let musicRoot = req.musicRoot ?? null
+  if (deferredDeletes.length > 0 && !musicRoot) musicRoot = await resolveMusicRoot()
+  if (deferredDeletes.length > 0 && !musicRoot) {
+    throw new Error('延迟删源需要可确认的音乐根；未登记删除，源文件已保留')
+  }
+  const now = nowIso()
+  const batch: LibrarySyncBatch = {
+    id: genId('sync'),
+    createdAt: now,
+    updatedAt: now,
+    directories,
+    musicRoot,
+    status: 'pending',
+    scanRequested: false,
+    message: req.message ?? '文件已变更，等待通知宿主扫描',
+    deferredDeletes,
+    confirmedDeletes: 0,
+    attempts: 0,
+  }
+  const batches = await getLibrarySyncBatches()
+  batches.push(batch)
+  await setLibrarySyncBatches(batches)
+  return requestScan(batch.id)
+}
+
+/** 调用宿主主 API 请求目录级增量扫描；不会 reimport 或重置手动元数据 */
+export async function requestScan(id: string): Promise<LibrarySyncBatch> {
+  const batches = await getLibrarySyncBatches()
+  const batch = batches.find((item) => item.id === id)
+  if (!batch) throw new Error('同步批次不存在')
+
+  await updateBatch(id, {
+    attempts: batch.attempts + 1,
+    status: 'pending',
+    message: '正在通知宿主扫描受影响目录',
+  })
+
+  try {
+    const [token, host] = await Promise.all([
+      songloft.plugin.getToken(),
+      songloft.plugin.getHostUrl(),
+    ])
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    const timer = controller ? setTimeout(() => controller.abort(), SCAN_TIMEOUT_MS) : null
+    let res: Response
+    try {
+      res = await fetch(`${host}/api/v1/scan`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          'X-Fetch-Timeout-Ms': String(SCAN_TIMEOUT_MS),
+        },
+        body: JSON.stringify({
+          paths: batch.directories.length > 0 ? batch.directories : undefined,
+          reimport: false,
+        }),
+        ...(controller ? { signal: controller.signal } : {}),
+      })
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+
+    // 409：宿主已有扫描在运行。视为扫描覆盖机会，保留待确认状态；
+    // 若当前扫描不含这些目录，后续路径核对仍会失败并可由用户重试。
+    if (res.status === 409 || res.ok) {
+      return await updateAndReturn(id, {
+        status: 'waiting',
+        scanRequested: true,
+        scanRequestedAt: nowIso(),
+        lastError: undefined,
+        message:
+          res.status === 409
+            ? '宿主已有扫描运行；等待核对路径，若未覆盖本目录可稍后重试'
+            : '宿主已受理目录扫描；等待数据库路径确认（新文件可能延迟约 10 秒）',
+      })
+    }
+
+    let detail = ''
+    try {
+      const body = (await res.json()) as { message?: string; error?: string }
+      detail = body.message || body.error || ''
+    } catch {
+      // 非 JSON 错误响应不需要展开正文
+    }
+    throw new Error(`宿主扫描接口返回 ${res.status}${detail ? `：${detail}` : ''}`)
+  } catch (err) {
+    const message = errorMessage(err)
+    return await updateAndReturn(id, {
+      status: 'error',
+      lastError: message,
+      message: '自动通知宿主扫描失败；文件仍保留，可在设置页重试',
+    })
+  }
+}
+
+async function updateAndReturn(
+  id: string,
+  patch: Partial<LibrarySyncBatch>,
+): Promise<LibrarySyncBatch> {
+  await updateBatch(id, patch)
+  const batches = await getLibrarySyncBatches()
+  const batch = batches.find((item) => item.id === id)
+  if (!batch) throw new Error('同步批次在更新后丢失')
+  return batch
+}
+
+/**
+ * 核对新路径是否已进入宿主数据库，并执行已确认的延迟删源。
+ * 没有 deferredDeletes 的批次也可通过核对旧路径消失来判断同步完成；
+ * 但为避免全库扫描代价，普通批次只要求扫描已受理，不主动全量 list。
+ */
+export async function verifyBatch(id: string, force = false): Promise<LibrarySyncBatch> {
+  const batches = await getLibrarySyncBatches()
+  const batch = batches.find((item) => item.id === id)
+  if (!batch) throw new Error('同步批次不存在')
+  if (batch.status === 'done') return batch
+
+  const pending = batch.deferredDeletes ?? []
+  if (pending.length === 0) {
+    if (batch.scanRequested) {
+      return await updateAndReturn(id, {
+        status: 'done',
+        lastError: undefined,
+        message: '宿主扫描已受理；数据库更新以宿主扫描结果为准',
+      })
+    }
+    return force ? await requestScan(id) : batch
+  }
+
+  // 延迟删除与后续文件改写共用写锁；不能在另一个任务处理同批文件时插入删除。
+  if (isRunLocked()) return batch
+
+  const verifyAttempts = batch.verifyAttempts ?? 0
+  if (!force && verifyAttempts >= AUTO_VERIFY_MAX_ATTEMPTS) {
+    return await updateAndReturn(id, {
+      status: 'error',
+      message: '多次等待后仍未确认新文件入库；为保护旧文件，源文件未删除，请手动扫描后重试',
+    })
+  }
+
+  try {
+    const songs = await listAllHostSongs()
+    const byPath = new Set(songs.map((song) => normalizePath(song.file_path)))
+    const stillPending: PendingSourceDeletion[] = []
+    let confirmed = batch.confirmedDeletes ?? 0
+    const failures: string[] = []
+
+    const rootAbs = batch.musicRoot ?? (await resolveMusicRoot())
+    if (!rootAbs) throw new Error('无法确认音乐根，为保护旧文件，本次未执行延迟删除')
+
+    for (const item of pending) {
+      const allNewPathsConfirmed =
+        Array.isArray(item.newPaths) &&
+        item.newPaths.length > 0 &&
+        item.newPaths.every((newPath) => byPath.has(normalizePath(newPath)))
+      if (!allNewPathsConfirmed) {
+        stillPending.push(item)
+        continue
+      }
+      try {
+        await removeMusicFile(item.oldPath, rootAbs)
+        confirmed++
+      } catch (err) {
+        // 新文件已入库，但旧文件删除失败：保留待删除项，下次只重试删除。
+        stillPending.push(item)
+        failures.push(errorMessage(err))
+      }
+    }
+
+    if (stillPending.length === 0) {
+      // 旧文件已删除，必须再扫一次以清理宿主数据库中的旧路径。
+      const rescanned = await requestScan(id)
+      return await updateAndReturn(id, {
+        status: rescanned.status === 'error' ? 'error' : 'done',
+        deferredDeletes: [],
+        confirmedDeletes: confirmed,
+        verifyAttempts: verifyAttempts + 1,
+        lastError: rescanned.lastError,
+        message:
+          rescanned.status === 'error'
+            ? '新文件已确认且旧文件已删除，但旧路径清理扫描通知失败；请手动扫描'
+            : `新文件均已确认入库，旧文件已清理（共确认 ${confirmed} 项）；已再次请求扫描移除旧记录`,
+      })
+    }
+
+    return await updateAndReturn(id, {
+      status: failures.length > 0 ? 'error' : 'waiting',
+      deferredDeletes: stillPending,
+      confirmedDeletes: confirmed,
+      verifyAttempts: verifyAttempts + 1,
+      lastError: failures[0],
+      message:
+        failures.length > 0
+          ? '部分新文件已入库，但旧文件删除失败；旧文件仍保留，可重试'
+          : `等待 ${stillPending.length} 个新路径被宿主扫描入库；旧文件尚未删除`,
+    })
+  } catch (err) {
+    return await updateAndReturn(id, {
+      status: 'error',
+      lastError: errorMessage(err),
+      message: '核对宿主歌曲路径失败；为保护旧文件，本次未删除源文件',
+    })
+  }
+}
+
+/** 心跳：优先重试失败扫描，再核对等待中的延迟删源 */
+export async function processPendingLibrarySync(): Promise<void> {
+  const batches = await getLibrarySyncBatches()
+  for (const batch of batches) {
+    if (batch.status === 'done') continue
+    try {
+      if (!batch.scanRequested) {
+        await requestScan(batch.id)
+      } else if (batch.status === 'error') {
+        const last = Date.parse(batch.updatedAt)
+        if (Number.isFinite(last) && Date.now() - last < ERROR_RETRY_MS) continue
+        await requestScan(batch.id)
+      } else if (batch.status === 'waiting') {
+        await verifyBatch(batch.id)
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    } catch (err) {
+      songloft.log.warn(
+        `library sync ${batch.id} failed: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+  }
+}
+
+export async function retryLibrarySync(id: string): Promise<LibrarySyncBatch> {
+  const requested = await requestScan(id)
+  if (requested.status === 'waiting' && (requested.deferredDeletes?.length ?? 0) > 0) {
+    return verifyBatch(id, true)
+  }
+  return requested
+}
+
+export async function getSyncSummary(): Promise<{
+  pending: number
+  failed: number
+  deferredDeletes: number
+}> {
+  const batches = await getLibrarySyncBatches()
+  const active = batches.filter((batch) => batch.status !== 'done')
+  return {
+    pending: active.filter((batch) => batch.status !== 'error').length,
+    failed: active.filter((batch) => batch.status === 'error').length,
+    deferredDeletes: active.reduce((sum, batch) => sum + (batch.deferredDeletes?.length ?? 0), 0),
+  }
+}

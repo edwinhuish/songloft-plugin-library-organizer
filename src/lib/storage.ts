@@ -27,6 +27,7 @@ export const STORAGE_KEYS = {
   sourceOptions: 'settings/source-options',
   tasks: 'tasks/definitions',
   runHistory: 'tasks/run-history',
+  librarySync: 'library/sync-batches',
 } as const
 
 /** 任务定义的形状校验（storage 里的旧数据可能不完整） */
@@ -211,6 +212,61 @@ export async function getRunHistory(): Promise<RunHistory> {
 
 export async function setRunHistory(value: RunHistory): Promise<void> {
   await writeJson(STORAGE_KEYS.runHistory, value)
+}
+
+/* ---------- 曲库变更同步批次 ---------- */
+
+export type LibrarySyncStatus = 'pending' | 'scanning' | 'waiting' | 'done' | 'error'
+
+export type PendingSourceDeletion = {
+  /** 删除前必须全部已经入库的新文件绝对路径（CUE 整轨对应多轨） */
+  newPaths: string[]
+  /** 所有 newPaths 确认后才允许删除的旧文件绝对路径 */
+  oldPath: string
+}
+
+export type LibrarySyncBatch = {
+  id: string
+  createdAt: string
+  updatedAt: string
+  /** 受影响目录的宿主机绝对路径；为空表示必须全库扫描 */
+  directories: string[]
+  /** 延迟删源时用于安全校验 music:// 的真实音乐根 */
+  musicRoot?: string | null
+  status: LibrarySyncStatus
+  /** 已请求/已受理扫描，不代表数据库已经完成 */
+  scanRequested: boolean
+  scanRequestedAt?: string
+  message: string
+  /** 新路径入库确认后才删源；源文件会一直保留到确认成功 */
+  deferredDeletes?: PendingSourceDeletion[]
+  /** 已确认并删除的数量 */
+  confirmedDeletes?: number
+  attempts: number
+  /** 路径核对次数（与扫描请求次数分开） */
+  verifyAttempts?: number
+  lastError?: string
+}
+
+const MAX_SYNC_BATCHES = 100
+
+export async function getLibrarySyncBatches(): Promise<LibrarySyncBatch[]> {
+  const raw = await readJson<LibrarySyncBatch[]>(STORAGE_KEYS.librarySync, [])
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((item) => item && typeof item.id === 'string' && Array.isArray(item.directories))
+    .map((item) => ({
+      ...item,
+      attempts: typeof item.attempts === 'number' ? item.attempts : 0,
+      scanRequested: item.scanRequested === true,
+      status: item.status ?? 'pending',
+      message: typeof item.message === 'string' ? item.message : '',
+    }))
+}
+
+export async function setLibrarySyncBatches(value: LibrarySyncBatch[]): Promise<void> {
+  // 已完成批次也只保留最近 100 条，避免 storage 无限增长。
+  await writeJson(STORAGE_KEYS.librarySync, value.slice(-MAX_SYNC_BATCHES))
 }
 
 /** 追加一条运行摘要到对应任务的历史（保留最近 50 条） */
