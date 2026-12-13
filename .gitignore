@@ -6,3 +6,6 @@ dist/
 .env
 .env.local
 .env.*.local
+
+# 编辑器/代理的本地配置与技能定义，不入库
+.trae/

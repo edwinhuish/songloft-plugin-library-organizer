@@ -76,6 +76,7 @@
 .
 ├── src/main.ts                  # 插件后端入口（QuickJS）
 ├── plugin.json                  # 插件清单：权限、入口、版本、哈希
+├── scripts/                     # 可执行验证脚本（冒烟 / 故障注入，无框架依赖）
 ├── eslint.config.mjs            # ESLint 9 flat config（全仓库，含前后端）
 ├── .prettierrc.json             # Prettier 规则
 ├── .prettierignore
@@ -573,9 +574,16 @@ cp .env.example .env             # 开发期环境变量（.env 不入库）
 | 格式化写入 | `npm run format` | 仓库根 |
 | 格式化校验 | `npm run format:check` | 仓库根 |
 | **提交前全量门禁** | `npm run verify` | 仓库根（format:check → lint → typecheck） |
+| 宿主桥接冒烟 | `npm run build && node scripts/smoke-host.cjs` | 仓库根（读 `dist/_build/main.js`） |
+| 复制子任务测试 | `node scripts/test-copy-files.cjs` | 仓库根 |
+| 同步/延迟删源测试 | `node scripts/test-library-sync.cjs` | 仓库根 |
+| 响度回滚测试 | `node scripts/test-loudness-rollback.cjs` | 仓库根 |
+| 日志聚合测试 | `node scripts/test-log-grouping.cjs` | 仓库根 |
 | 单页生产预览 | `cd frontend && npm run preview` | `frontend/` |
 
 > 前端开发服务器端口默认 5173。lint / format / typecheck 只在仓库根执行，`frontend/` 内无对应脚本。
+> `scripts/` 下是可执行的验证脚本，属于项目资产，会入库；改路由、请求解析、复制/移动/删除/CUE、响度替换或日志聚合后必须运行对应脚本。
+> **`.trae/` 不入库**（已在 `.gitignore`）：它只存放编辑器/代理的本地配置与技能定义。需要长期共享的项目知识写进本文件或 `docs/`，不要放进 `.trae/`。
 
 ### 5.3 提交前门禁（pre-commit 强制）
 
