@@ -17,12 +17,14 @@
     "format:check": "prettier --check \"{src,frontend/src}/**/*.{ts,tsx,css}\"",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p frontend/tsconfig.app.json --noEmit",
     "verify": "npm run --silent format:check && npm run --silent lint && npm run --silent typecheck",
+    "release": "bumpp",
     "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@songloft/plugin-builder": "^2.28.0",
     "@songloft/plugin-sdk": "^2.28.0",
+    "bumpp": "^12.3.0",
     "eslint": "^9.39.4",
     "eslint-import-resolver-typescript": "^4.4.6",
     "eslint-plugin-import": "^2.32.0",
