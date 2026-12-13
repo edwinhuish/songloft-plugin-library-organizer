@@ -78,12 +78,14 @@ node .trae/skills/songloft-plugin-delivery/scripts/smoke-host.cjs
 node .trae/skills/songloft-plugin-delivery/scripts/test-copy-files.cjs
 node .trae/skills/songloft-plugin-delivery/scripts/test-library-sync.cjs
 node .trae/skills/songloft-plugin-delivery/scripts/test-loudness-rollback.cjs
+node .trae/skills/songloft-plugin-delivery/scripts/test-log-grouping.cjs
 ```
 
 - 冒烟脚本在 Node `vm` 中加载真实构建产物并模拟宿主桥接，覆盖请求体 UTF-8 解码、静态路由顺序、任务 CRUD、设置/凭据保存、批量操作启动、歌词回调与完整歌曲分页；它不执行真实 ffmpeg，也不写真实曲库。修改路由或请求解析后必须运行。
 - 复制测试转译真实 `copy-files.ts`，用虚拟 `cp`/PowerShell 验证路径边界、同名策略和失败计数，不执行真实文件复制。复制不得经 `fs.readFile/writeFile` 中转整首音乐（10MB 限制），源/目标目录重叠必须拒绝。
 - 同步故障注入覆盖扫描 500、空歌曲页、只入库部分 CUE 新轨、全部确认后删整轨/CUE、删除失败、二次清理扫描、JWT/目录参数和 organize 路径不一致。修改移动、删除、转码或 CUE 后必须运行。
 - 响度回滚测试覆盖备份失败、新文件移入失败、备份恢复成功/失败、备份删除失败；不执行真实 ffmpeg。
+- 日志页默认按「操作类型 → 单次执行」「任务 → 每次运行」聚合，同时保留时间平铺。新操作日志写入 `runId/groupId/groupLabel/action/taskId/entries`；旧 JSONL 无这些字段时按来源和消息兼容归组，不能要求迁移历史日志。级别筛选后只保留命中行，搜索组名/任务名应保留对应运行上下文。
 
 - 根目录 `npm run validate` 只检查根 `plugin.json`；构建工具把 `entryHash` / `zipHash` 写入 `dist/_build/plugin.json`，因此以实际打包目录的校验结果为准，除非工具链以后修复该行为。
 - 检查 zip 内包含最新 hash 的前端资源、`main.js` 和非空 `entryHash` / `zipHash`，且不含 `.env`。
