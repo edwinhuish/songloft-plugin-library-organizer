@@ -597,8 +597,8 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
     {
       kind: 'switch',
       key: 'deleteSource',
-      label: '切割后删除整轨',
-      hint: '校验全部音轨成功后才删除',
+      label: '新轨入库后删除整轨与 CUE',
+      hint: '全部新轨被宿主扫描确认后才删；扫描失败或部分入库时保留源文件',
     },
   ],
   voiceprint: [

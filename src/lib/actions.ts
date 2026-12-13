@@ -636,11 +636,35 @@ async function runStandaloneAction(
       if (toolUnsupported) {
         log('error', '删空目录需要宿主机提供 rmdir（Windows 回退 cmd），本次未完整执行')
       }
+      let syncSuffix = ''
+      if (!demo && (removedDirs > 0 || removedFiles > 0)) {
+        // 被删除的根目录不能再作为扫描起点；提交其父目录，仍在的根目录由宿主递归扫描。
+        const scanDirs = roots.map((rel) => {
+          const abs = toAbsolutePath(rel, rootAbs)
+          return pathDirname(abs) || abs
+        })
+        try {
+          const batch = await recordLibraryChanges({
+            directories: scanDirs,
+            musicRoot: rootAbs,
+            message: '清理操作已删除文件或目录，等待宿主扫描移除旧记录',
+          })
+          syncSuffix =
+            batch.status === 'error'
+              ? '；宿主扫描通知失败，请手动扫描'
+              : '；已请求宿主扫描以移除旧路径记录'
+          if (batch.status === 'error')
+            log('error', `扫描通知失败：${batch.lastError ?? batch.message}`)
+        } catch (err) {
+          syncSuffix = '；扫描同步登记失败，请手动扫描'
+          log('error', `扫描同步登记失败：${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
       log(
         hasFailure ? 'warn' : removedDirs > 0 ? 'success' : 'info',
         demo
           ? `演练：将删除 ${removedFiles} 个非音频文件、尝试清理 ${removedDirs} 个空目录，未实际写入`
-          : `清理完成：删除 ${removedDirs} 个目录${removeNonMusic ? `、${removedFiles} 个非音频文件` : ''}，${skippedNotEmpty} 个非空目录跳过${hasFailure ? `，${failedDirs + failedFiles} 项失败` : ''}`,
+          : `清理完成：删除 ${removedDirs} 个目录${removeNonMusic ? `、${removedFiles} 个非音频文件` : ''}，${skippedNotEmpty} 个非空目录跳过${hasFailure ? `，${failedDirs + failedFiles} 项失败` : ''}${syncSuffix}`,
       )
       break
     }

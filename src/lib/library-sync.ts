@@ -32,6 +32,12 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** Windows 路径大小写不敏感；POSIX 保留大小写 */
+function pathCompareKey(path: string): string {
+  const normalized = normalizePath(path).replace(/\/+$/, '')
+  return /^[A-Za-z]:\//.test(normalized) ? normalized.toLowerCase() : normalized
+}
+
 /** 目录去重并剔除互为父子的路径，避免一次提交大量重复扫描起点 */
 export function compactScanDirectories(directories: string[]): string[] {
   const normalized = [
@@ -217,7 +223,7 @@ export async function verifyBatch(id: string, force = false): Promise<LibrarySyn
 
   try {
     const songs = await listAllHostSongs()
-    const byPath = new Set(songs.map((song) => normalizePath(song.file_path)))
+    const byPath = new Set(songs.map((song) => pathCompareKey(song.file_path)))
     const stillPending: PendingSourceDeletion[] = []
     let confirmed = batch.confirmedDeletes ?? 0
     const failures: string[] = []
@@ -229,7 +235,7 @@ export async function verifyBatch(id: string, force = false): Promise<LibrarySyn
       const allNewPathsConfirmed =
         Array.isArray(item.newPaths) &&
         item.newPaths.length > 0 &&
-        item.newPaths.every((newPath) => byPath.has(normalizePath(newPath)))
+        item.newPaths.every((newPath) => byPath.has(pathCompareKey(newPath)))
       if (!allNewPathsConfirmed) {
         stillPending.push(item)
         continue
@@ -247,16 +253,17 @@ export async function verifyBatch(id: string, force = false): Promise<LibrarySyn
     if (stillPending.length === 0) {
       // 旧文件已删除，必须再扫一次以清理宿主数据库中的旧路径。
       const rescanned = await requestScan(id)
+      const cleanupAccepted = rescanned.scanRequested && !rescanned.scanDeferred
       return await updateAndReturn(id, {
-        status: rescanned.status === 'error' ? 'error' : 'done',
+        status: cleanupAccepted ? 'done' : rescanned.status === 'error' ? 'error' : 'waiting',
+        // 旧文件已删除，不再保留删除项；但清理扫描未受理时继续重试请求。
         deferredDeletes: [],
         confirmedDeletes: confirmed,
         verifyAttempts: verifyAttempts + 1,
         lastError: rescanned.lastError,
-        message:
-          rescanned.status === 'error'
-            ? '新文件已确认且旧文件已删除，但旧路径清理扫描通知失败；请手动扫描'
-            : `新文件均已确认入库，旧文件已清理（共确认 ${confirmed} 项）；已再次请求扫描移除旧记录`,
+        message: cleanupAccepted
+          ? `新文件均已确认入库，旧文件已清理（共确认 ${confirmed} 项）；已再次请求扫描移除旧记录`
+          : '旧文件已删除，但旧路径清理扫描尚未受理；将继续重试，可在设置页手动重试',
       })
     }
 
