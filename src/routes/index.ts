@@ -677,7 +677,16 @@ route('POST', '/api/tasks', async (req) => {
   const tasks = await getTasks()
   tasks.push(task)
   await setTasks(tasks)
-  await logActivity({ level: 'info', source: '刮削任务', message: `创建任务「${task.name}」` })
+  await logActivity({
+    level: 'info',
+    source: '刮削任务',
+    runId: `task-create:${task.id}:${Date.now()}`,
+    groupId: `task:${task.id}`,
+    groupLabel: task.name,
+    action: 'create',
+    taskId: task.id,
+    message: `创建任务「${task.name}」`,
+  })
   return jsonResponse({ task }, 201)
 })
 
@@ -708,6 +717,11 @@ route('PUT', '/api/tasks/:id', async (req) => {
   await logActivity({
     level: 'info',
     source: '刮削任务',
+    runId: `task-update:${tasks[idx].id}:${Date.now()}`,
+    groupId: `task:${tasks[idx].id}`,
+    groupLabel: tasks[idx].name,
+    action: 'update',
+    taskId: tasks[idx].id,
     message: `更新任务「${tasks[idx].name}」`,
   })
   return jsonResponse({ task: tasks[idx] })
@@ -721,7 +735,16 @@ route('DELETE', '/api/tasks/:id', async (req) => {
   if (idx < 0) return jsonResponse({ error: 'task not found' }, 404)
   const [removed] = tasks.splice(idx, 1)
   await setTasks(tasks)
-  await logActivity({ level: 'info', source: '刮削任务', message: `删除任务「${removed.name}」` })
+  await logActivity({
+    level: 'info',
+    source: '刮削任务',
+    runId: `task-delete:${removed.id}:${Date.now()}`,
+    groupId: `task:${removed.id}`,
+    groupLabel: removed.name,
+    action: 'delete',
+    taskId: removed.id,
+    message: `删除任务「${removed.name}」`,
+  })
   return jsonResponse({ success: true })
 })
 

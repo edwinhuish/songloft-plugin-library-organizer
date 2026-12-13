@@ -1593,6 +1593,12 @@ export type ActivityLogEntry = {
   message: string
   /** 操作对象明细，如涉及的目录或失败原因 */
   detail?: string
+  runId?: string
+  groupId?: string
+  groupLabel?: string
+  action?: string
+  taskId?: string
+  entries?: RunLogEntry[]
 }
 
 export const activityLogs: ActivityLogEntry[] = [

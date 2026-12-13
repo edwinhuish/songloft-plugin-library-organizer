@@ -366,6 +366,17 @@ export type ActivityLogEntry = {
   source: '曲库工作台' | '刮削任务' | '系统'
   message: string
   detail?: string
+  /** 同一次执行的所有摘要共用 runId；旧日志可能缺失 */
+  runId?: string
+  /** 聚合键：操作类型或任务 id */
+  groupId?: string
+  /** 聚合展示名，如「批量转换」「任务：夜间整理」 */
+  groupLabel?: string
+  /** 曲库工作台操作 key，或任务相关事件的 task/trigger 类型 */
+  action?: string
+  taskId?: string
+  /** 本次执行的结构化逐条结果；旧日志只有 detail 文本 */
+  entries?: RunLogEntry[]
 }
 
 /** 任务运行日志条目（日志页 · 定时任务分区 / 运行弹窗） */

@@ -43,6 +43,11 @@ async function tick(): Promise<void> {
       await logActivity({
         level: 'info',
         source: '刮削任务',
+        runId: `schedule:${task.id}:${now.toISOString()}`,
+        groupId: `task:${task.id}`,
+        groupLabel: task.name,
+        action: 'schedule-trigger',
+        taskId: task.id,
         message: `定时触发任务「${task.name}」`,
       })
     }

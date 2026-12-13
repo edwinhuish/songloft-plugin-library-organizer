@@ -253,6 +253,11 @@ async function executeAction(
     await logActivity({
       level: failed ? 'error' : 'success',
       source: '曲库工作台',
+      runId,
+      groupId: `action:${req.action}`,
+      groupLabel: ACTION_LABELS[req.action],
+      action: req.action,
+      entries: entries.slice(-1200),
       message: failed
         ? `批量操作失败：${ACTION_LABELS[req.action]}（${trackCount} 首）`
         : `批量操作完成：${ACTION_LABELS[req.action]}（${trackCount} 首）`,

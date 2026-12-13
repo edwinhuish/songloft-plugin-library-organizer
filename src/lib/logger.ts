@@ -70,6 +70,12 @@ export type ActivityLogInput = {
   source: '曲库工作台' | '刮削任务' | '系统'
   message: string
   detail?: string
+  runId?: string
+  groupId?: string
+  groupLabel?: string
+  action?: string
+  taskId?: string
+  entries?: RunLogEntry[]
 }
 
 export async function logActivity(input: ActivityLogInput): Promise<void> {
@@ -80,6 +86,12 @@ export async function logActivity(input: ActivityLogInput): Promise<void> {
     source: input.source,
     message: input.message,
     ...(input.detail !== undefined ? { detail: input.detail } : {}),
+    ...(input.runId !== undefined ? { runId: input.runId } : {}),
+    ...(input.groupId !== undefined ? { groupId: input.groupId } : {}),
+    ...(input.groupLabel !== undefined ? { groupLabel: input.groupLabel } : {}),
+    ...(input.action !== undefined ? { action: input.action } : {}),
+    ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
+    ...(input.entries !== undefined ? { entries: input.entries } : {}),
   }
   await appendLine(ACTIVITY_FILE, entry)
 }
