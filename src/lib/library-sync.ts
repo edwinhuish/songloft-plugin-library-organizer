@@ -21,6 +21,8 @@ const SCAN_TIMEOUT_MS = 10_000
 /** 自动确认最多等待约 15 分钟；之后保留批次并在设置页提示手动重试 */
 const AUTO_VERIFY_MAX_ATTEMPTS = 30
 const ERROR_RETRY_MS = 5 * 60 * 1000
+const WAIT_VERIFY_MS = 60 * 1000
+const SCAN_DEFER_RETRY_MS = 2 * 60 * 1000
 
 function nowIso(): string {
   return new Date().toISOString()
@@ -128,18 +130,25 @@ export async function requestScan(id: string): Promise<LibrarySyncBatch> {
       if (timer) clearTimeout(timer)
     }
 
-    // 409：宿主已有扫描在运行。视为扫描覆盖机会，保留待确认状态；
-    // 若当前扫描不含这些目录，后续路径核对仍会失败并可由用户重试。
-    if (res.status === 409 || res.ok) {
+    // 409：宿主已有扫描在运行，本次 paths 并未入队。不能把它当成
+    // 已受理；保留批次并由心跳重新请求，延迟删源也不会提前执行。
+    if (res.status === 409) {
+      return await updateAndReturn(id, {
+        status: 'waiting',
+        scanRequested: false,
+        scanDeferred: true,
+        lastError: undefined,
+        message: '宿主已有扫描运行，本次目录扫描未受理；稍后会自动重试，旧文件继续保留',
+      })
+    }
+    if (res.ok) {
       return await updateAndReturn(id, {
         status: 'waiting',
         scanRequested: true,
+        scanDeferred: false,
         scanRequestedAt: nowIso(),
         lastError: undefined,
-        message:
-          res.status === 409
-            ? '宿主已有扫描运行；等待核对路径，若未覆盖本目录可稍后重试'
-            : '宿主已受理目录扫描；等待数据库路径确认（新文件可能延迟约 10 秒）',
+        message: '宿主已受理目录扫描；等待数据库路径确认（新文件可能延迟约 10 秒）',
       })
     }
 
@@ -185,7 +194,7 @@ export async function verifyBatch(id: string, force = false): Promise<LibrarySyn
 
   const pending = batch.deferredDeletes ?? []
   if (pending.length === 0) {
-    if (batch.scanRequested) {
+    if (batch.scanRequested && !batch.scanDeferred) {
       return await updateAndReturn(id, {
         status: 'done',
         lastError: undefined,
@@ -274,16 +283,21 @@ export async function verifyBatch(id: string, force = false): Promise<LibrarySyn
 /** 心跳：优先重试失败扫描，再核对等待中的延迟删源 */
 export async function processPendingLibrarySync(): Promise<void> {
   const batches = await getLibrarySyncBatches()
+  let verified = 0
   for (const batch of batches) {
     if (batch.status === 'done') continue
     try {
+      const age = Date.now() - Date.parse(batch.updatedAt)
       if (!batch.scanRequested) {
+        if (batch.scanDeferred && Number.isFinite(age) && age < SCAN_DEFER_RETRY_MS) continue
         await requestScan(batch.id)
       } else if (batch.status === 'error') {
-        const last = Date.parse(batch.updatedAt)
-        if (Number.isFinite(last) && Date.now() - last < ERROR_RETRY_MS) continue
+        if (Number.isFinite(age) && age < ERROR_RETRY_MS) continue
         await requestScan(batch.id)
       } else if (batch.status === 'waiting') {
+        if (verified >= 3) continue
+        if (Number.isFinite(age) && age < WAIT_VERIFY_MS) continue
+        verified++
         await verifyBatch(batch.id)
       }
       await new Promise<void>((resolve) => setTimeout(resolve, 0))

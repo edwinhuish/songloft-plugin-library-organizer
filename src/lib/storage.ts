@@ -236,6 +236,8 @@ export type LibrarySyncBatch = {
   status: LibrarySyncStatus
   /** 已请求/已受理扫描，不代表数据库已经完成 */
   scanRequested: boolean
+  /** 409 表示别的扫描正在运行，本次目录请求未被受理，需要稍后重试 */
+  scanDeferred?: boolean
   scanRequestedAt?: string
   message: string
   /** 新路径入库确认后才删源；源文件会一直保留到确认成功 */
