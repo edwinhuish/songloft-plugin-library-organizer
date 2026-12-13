@@ -10,6 +10,7 @@ import type { BatchActionKey, RunActionRequest } from '../lib/actions'
 import { enqueueRun, getCurrentRun } from '../lib/executor'
 import { utf8BytesToString } from '../lib/garbled'
 import { listAllHostSongs } from '../lib/host-songs'
+import { retryLibrarySync } from '../lib/library-sync'
 import {
   clearActivityLogs,
   initLogger,
@@ -21,6 +22,7 @@ import { resolveMusicRoot } from '../lib/music-root'
 import { getOrScanLibrary } from '../lib/scanner'
 import { startScheduler } from '../lib/scheduler'
 import { SCRAPE_SOURCE_DEFS, findSourceDefById } from '../lib/scrape-sources'
+import { getLibrarySyncBatches } from '../lib/storage'
 import {
   genId,
   getAcoustIdKey,
@@ -246,6 +248,10 @@ route('GET', '/api/bootstrap', async () => {
     sources,
     credentials,
     acoustidKey: acoustidKey ?? '',
+    librarySync: (await getLibrarySyncBatches())
+      .filter((batch) => batch.status !== 'done')
+      .slice(-10)
+      .reverse(),
     // 每源基础配置（超时/重试/缓存）；声纹以 'voiceprint' 为键同表
     sourceOptions,
     // 源元信息：前端据此标注「免配置 / 需凭据」，避免前端硬编码一份清单
@@ -267,6 +273,14 @@ route('GET', '/api/library/tracks', async () => {
 
 route('GET', '/api/settings', async () => {
   return jsonResponse(await getGeneralSettings())
+})
+
+route('POST', '/api/library/sync/:id/retry', async (req) => {
+  const match = req.path.match(/^\/api\/library\/sync\/([^/]+)\/retry$/)
+  const id = match ? decodeURIComponent(match[1]) : ''
+  if (!id) return jsonResponse({ error: '缺少同步批次 ID' }, 400)
+  const batch = await retryLibrarySync(id)
+  return jsonResponse({ batch })
 })
 
 route('PUT', '/api/settings', async (req) => {

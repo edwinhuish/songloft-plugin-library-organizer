@@ -148,6 +148,31 @@ export type BootstrapResponse = {
   sourceOptions?: Record<string, SourceOptions>
   /** 源元信息（requires 为空即免凭据；后端注册表推导，前端不硬编码） */
   sourceMeta?: SourceMeta[]
+  /** 未完成的文件变更同步批次（扫描通知/延迟删源） */
+  librarySync?: LibrarySyncBatch[]
+}
+
+export type LibrarySyncBatch = {
+  id: string
+  createdAt: string
+  updatedAt: string
+  directories: string[]
+  status: 'pending' | 'scanning' | 'waiting' | 'done' | 'error'
+  scanRequested: boolean
+  message: string
+  deferredDeletes?: { newPaths: string[]; oldPath: string }[]
+  confirmedDeletes?: number
+  attempts: number
+  lastError?: string
+}
+
+export async function retryLibrarySyncApi(id: string): Promise<LibrarySyncBatch> {
+  const data = await request<{ batch: LibrarySyncBatch }>(
+    'POST',
+    `/api/library/sync/${encodeURIComponent(id)}/retry`,
+    {},
+  )
+  return data.batch
 }
 
 export type SourceCredentials = {

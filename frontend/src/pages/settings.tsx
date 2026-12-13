@@ -8,6 +8,7 @@ import {
   Info,
   KeyRound,
   Music2,
+  RefreshCw,
   Server,
   Settings2,
   Sparkles,
@@ -28,6 +29,7 @@ import {
   saveCredentialsApi,
   saveSettingsApi,
   saveSourceOptionsApi,
+  retryLibrarySyncApi,
   testAcoustIdKeyApi,
   testSourceApi,
 } from '@/lib/api'
@@ -212,6 +214,7 @@ export function SettingsPage() {
   const [general, setGeneral] = useState<GeneralSettings>(loadGeneral)
   /** bootstrap 返回的真实数据（版本号/曲库统计/源清单） */
   const [remote, setRemote] = useState<BootstrapResponse | null>(null)
+  const [retryingSyncId, setRetryingSyncId] = useState<string | null>(null)
   /** bootstrap 是否已加载完成（用于区分「加载中」与「加载失败」） */
   const [bootstrapped, setBootstrapped] = useState(false)
   /** 单源连通性测试状态（key=源 id） */
@@ -487,6 +490,76 @@ export function SettingsPage() {
             </div>
           )}
         </section>
+
+        {/* 文件变更后的宿主扫描 / 延迟删源 */}
+        {apiMode === 'host' && (remote?.librarySync?.length ?? 0) > 0 && (
+          <section className="flex flex-col gap-2.5">
+            <SectionTitle
+              icon={RefreshCw}
+              title="曲库同步待处理"
+              hint="扫描受理不等于数据库已更新；源文件只会在新路径确认入库后删除"
+            />
+            <div className="flex flex-col gap-2">
+              {remote?.librarySync?.map((batch) => (
+                <div
+                  key={batch.id}
+                  className="rounded-2xl border border-outline-variant/50 bg-surface-lowest p-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[12.5px] font-medium text-foreground">{batch.message}</p>
+                      <p className="mt-1 break-all text-[11px] text-muted-foreground">
+                        {batch.directories.join('、') || '整个音乐库'}
+                        {(batch.deferredDeletes?.length ?? 0) > 0
+                          ? ` · ${batch.deferredDeletes?.length} 个旧文件等待确认后删除`
+                          : ''}
+                      </p>
+                      {batch.lastError && (
+                        <p className="mt-1 break-all text-[11px] text-error">{batch.lastError}</p>
+                      )}
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={retryingSyncId === batch.id}
+                      onClick={async () => {
+                        setRetryingSyncId(batch.id)
+                        try {
+                          const next = await retryLibrarySyncApi(batch.id)
+                          setRemote((current) =>
+                            current
+                              ? {
+                                  ...current,
+                                  librarySync: (current.librarySync ?? [])
+                                    .filter((item) => item.id !== next.id)
+                                    .concat(next.status === 'done' ? [] : [next]),
+                                }
+                              : current,
+                          )
+                          toast.success(
+                            next.status === 'error' ? '同步仍失败，请查看原因' : '已重新请求同步',
+                            { description: next.message },
+                          )
+                        } catch (err) {
+                          toast.error('重试失败', {
+                            description: err instanceof Error ? err.message : String(err),
+                          })
+                        } finally {
+                          setRetryingSyncId(null)
+                        }
+                      }}
+                    >
+                      <RefreshCw
+                        className={cn('h-3.5 w-3.5', retryingSyncId === batch.id && 'animate-spin')}
+                      />
+                      立即重试
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* 网络检索源（含声纹识别） */}
         <section className="flex flex-col gap-2.5">
