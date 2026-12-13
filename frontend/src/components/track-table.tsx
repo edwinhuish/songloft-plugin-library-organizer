@@ -23,7 +23,7 @@ type TrackTableProps = {
   selectedIds: string[]
   onToggle: (id: string) => void
   onToggleAll: () => void
-  /** 固定控制栏/抽屉上沿的视口坐标；null 表示没有悬浮层 */
+  /** 控制栏本体的上沿视口坐标；null 表示没有悬浮层。仅 md 及以上用于末尾占位 */
   overlayTop?: number | null
 }
 
@@ -44,10 +44,12 @@ export function TrackTable({
     if (!scroller || !spacer) return
 
     const updateInset = () => {
+      // 手机视图页面整体滚动，底部留白由页面根容器承担，表格内不再加占位
+      const desktop = window.matchMedia('(min-width: 768px)').matches
       const viewportBottom = scroller.getBoundingClientRect().bottom
       // 额外留 8px，让最后一首与悬浮层之间有一点呼吸空间
       const nextInset =
-        overlayTop === null || overlayTop === undefined
+        !desktop || overlayTop === null || overlayTop === undefined
           ? 0
           : Math.max(0, Math.ceil(viewportBottom - overlayTop + 8))
       if (nextInset === previousInsetRef.current) return
@@ -69,11 +71,15 @@ export function TrackTable({
     const observer = new ResizeObserver(updateInset)
     observer.observe(scroller)
     window.addEventListener('resize', updateInset)
+    // 跨越 md 断点时占位策略切换（桌面表内占位 / 手机页面留白），需要重算
+    const mediaQuery = window.matchMedia('(min-width: 768px)')
+    mediaQuery.addEventListener('change', updateInset)
     // 移动端页面自身滚动时，表格相对固定浮层的位置也会变化
     document.addEventListener('scroll', updateInset, true)
     return () => {
       observer.disconnect()
       window.removeEventListener('resize', updateInset)
+      mediaQuery.removeEventListener('change', updateInset)
       document.removeEventListener('scroll', updateInset, true)
     }
   }, [overlayTop, tracks.length])

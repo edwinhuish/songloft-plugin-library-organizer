@@ -49,11 +49,21 @@ export function LibraryWorkbenchPage() {
   }>({ owner: [], ids: [] })
   /** 控制栏是否被用户手动收起；选择变化时自动恢复显示 */
   const [toolbarDismissed, setToolbarDismissed] = useState(false)
-  /** 悬浮控制栏/抽屉的顶部视口坐标；null 表示无遮挡 */
+  /** 控制栏本体的顶部视口坐标；null 表示无遮挡 */
   const [toolbarOverlayTop, setToolbarOverlayTop] = useState<number | null>(null)
   // 保持回调引用稳定，避免浮层测量 effect 因页面重渲染而反复解绑
   const handleToolbarOverlayTopChange = useCallback((top: number | null) => {
     setToolbarOverlayTop((prev) => (prev === top ? prev : top))
+  }, [])
+  /** md 及以上列表在固定面板内滚动，手机视图则是整页滚动，底部留白策略不同 */
+  const [isDesktop, setIsDesktop] = useState(() => window.matchMedia('(min-width: 768px)').matches)
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(min-width: 768px)')
+    const sync = () => setIsDesktop(mediaQuery.matches)
+    sync()
+    mediaQuery.addEventListener('change', sync)
+    return () => mediaQuery.removeEventListener('change', sync)
   }, [])
   /** 当前批量操作运行态；非 null 时轮询进度并禁用重复提交 */
   const [actionRun, setActionRun] = useState<CurrentRun | null>(null)
@@ -334,6 +344,12 @@ export function LibraryWorkbenchPage() {
         ? selectedFolders[0].path
         : '结果取并集，包含全部子文件夹'
 
+  // 手机视图整页滚动：页面末尾留白代替表格内占位，保证最后一首能滚出控制栏
+  const mobileBottomGap =
+    isDesktop || toolbarOverlayTop === null
+      ? null
+      : Math.max(16, Math.ceil(window.innerHeight - toolbarOverlayTop + 8))
+
   return (
     <div
       className={cn(
@@ -368,7 +384,7 @@ export function LibraryWorkbenchPage() {
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
+      <div className="flex flex-col gap-4 md:min-h-0 md:flex-1 md:flex-row">
         {/* 文件夹面板 */}
         <aside className="flex max-h-[46vh] shrink-0 flex-col overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1 md:max-h-none md:w-[280px] lg:w-[320px]">
           <FolderTree
@@ -383,7 +399,7 @@ export function LibraryWorkbenchPage() {
         </aside>
 
         {/* 音乐列表 */}
-        <section className="flex min-h-[58vh] flex-1 flex-col overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1 md:min-h-0">
+        <section className="flex flex-col overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1 md:min-h-0 md:flex-1">
           <div className="flex flex-wrap items-center gap-3 border-b border-outline-variant/50 px-4 py-3">
             <div className="min-w-0 flex-1">
               <h2 className="truncate text-[14px] font-medium">{headerTitle}</h2>
@@ -448,6 +464,11 @@ export function LibraryWorkbenchPage() {
       </div>
 
       {actionRun && <ActionRunCard run={actionRun} />}
+
+      {/* 手机视图：控制栏 fixed 不参与布局，用真实块级留白撑开页面可滚动范围 */}
+      {mobileBottomGap !== null && (
+        <div aria-hidden="true" className="shrink-0" style={{ height: mobileBottomGap }} />
+      )}
 
       {hasSelection && !toolbarDismissed && !actionRun && (
         <SelectionToolbar
