@@ -118,7 +118,8 @@ export type BootstrapResponse = {
   pluginVersion: string
   serverVersion: string
   ffmpegVersion: string
-  stats: {
+  /** 曲库统计（后端拆分后 bootstrap 不再返回；设置页经 fetchLibraryStats 单独拉取） */
+  stats?: {
     trackCount: number
     albumCount: number
     artistCount: number
@@ -309,6 +310,13 @@ export type LibraryTracksResponse = {
 export async function fetchBootstrap(): Promise<BootstrapResponse> {
   if (apiMode === 'mock') return mockBootstrap()
   return request<BootstrapResponse>('GET', '/api/bootstrap')
+}
+
+/** 曲库统计（bootstrap 拆分后单独拉取，失败只影响统计卡） */
+export async function fetchLibraryStats(): Promise<BootstrapResponse['stats']> {
+  if (apiMode === 'mock') return (await mockBootstrap()).stats
+  const data = await request<{ stats: BootstrapResponse['stats'] }>('GET', '/api/stats')
+  return data.stats
 }
 
 /** mock 模式下的 bootstrap：由演示曲库即时汇总，形状与后端返回保持一致 */

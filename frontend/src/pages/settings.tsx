@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ComponentType } from 'react'
 import {
   Clapperboard,
@@ -25,6 +25,7 @@ import type { ScrapeSource, SettingValue, SubtaskSettings } from '@/data/mock-da
 import {
   apiMode,
   fetchBootstrap,
+  fetchLibraryStats,
   saveAcoustIdKeyApi,
   saveCredentialsApi,
   saveSettingsApi,
@@ -215,13 +216,14 @@ export function SettingsPage() {
   /** bootstrap 返回的真实数据（版本号/曲库统计/源清单） */
   const [remote, setRemote] = useState<BootstrapResponse | null>(null)
   const [retryingSyncId, setRetryingSyncId] = useState<string | null>(null)
-  /** bootstrap 是否已加载完成（用于区分「加载中」与「加载失败」） */
-  const [bootstrapped, setBootstrapped] = useState(false)
   /** 单源连通性测试状态（key=源 id） */
   const [testing, setTesting] = useState<Record<string, boolean>>({})
   const [testResults, setTestResults] = useState<Record<string, SourceTestResult>>({})
   /** AcoustID client key（声纹反查歌名歌手用；必填，防抖保存） */
   const [acoustidKey, setAcoustidKey] = useState('')
+  // 曲库统计独立拉取：bootstrap 只回配置与版本，统计失败只影响统计卡
+  const [statsState, setStatsState] = useState<ReturnType<typeof buildStats>>(null)
+  const [statsLoaded, setStatsLoaded] = useState(false)
   /** AcoustID 密钥测试状态与最近一次结论 */
   const [acoustidTesting, setAcoustidTesting] = useState(false)
   const [acoustidResult, setAcoustidResult] = useState<AcoustIdTestResult | null>(null)
@@ -254,13 +256,11 @@ export function SettingsPage() {
                 : 0.8,
           })
         }
-        setBootstrapped(true)
       })
       .catch((err: unknown) => {
         if (cancelled) return
-        setBootstrapped(true)
         toast.error('无法连接插件后端', {
-          description: err instanceof Error ? err.message : '曲库统计与版本信息暂不可用',
+          description: err instanceof Error ? err.message : '检索源与设置暂不可用',
         })
       })
     return () => {
@@ -268,7 +268,25 @@ export function SettingsPage() {
     }
   }, [])
 
-  const stats = useMemo(() => buildStats(remote?.stats ?? null), [remote])
+  // 曲库统计单独拉取：不阻塞检索源渲染，失败只影响统计卡
+  useEffect(() => {
+    let cancelled = false
+    fetchLibraryStats()
+      .then((data) => {
+        if (cancelled) return
+        setStatsState(buildStats(data))
+        setStatsLoaded(true)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setStatsLoaded(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const stats = statsLoaded ? statsState : null
 
   /** 某源缺失的必需凭据字段（空数组 = 可直接启用） */
   const missingFields = (sourceId: string): string[] =>
@@ -486,7 +504,7 @@ export function SettingsPage() {
             </>
           ) : (
             <div className="rounded-2xl border border-outline-variant/50 bg-surface-lowest p-6 text-center text-[12.5px] text-muted-foreground elevation-1">
-              {bootstrapped ? '曲库统计加载失败，请检查插件后端连接' : '正在汇总曲库统计…'}
+              {statsLoaded ? '曲库统计加载失败，请检查插件后端连接' : '正在汇总曲库统计…'}
             </div>
           )}
         </section>
@@ -1669,7 +1687,7 @@ function VersionRow({
         <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{hint}</p>
       </div>
       <span className="rounded-full bg-secondary px-3 py-1 font-mono text-[12px] text-secondary-foreground tabular-nums">
-        v{value}
+        {value === '读取中…' ? value : `v${value}`}
       </span>
     </div>
   )

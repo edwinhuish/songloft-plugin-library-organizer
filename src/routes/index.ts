@@ -228,22 +228,16 @@ route('GET', '/api/bootstrap', async () => {
     getAcoustIdKey(),
     getSourceOptionsMap(),
   ])
-  const hostSongs = await fetchHostSongs()
-  const { tree, tracks } = await getOrScanLibrary(hostSongs)
-  const stats = buildLibraryStats(
-    tracks,
-    countFolders(tree),
-    tree.path === 'music://' ? null : tree.path,
-  )
   const [ffmpegVersion, serverVersion] = await Promise.all([
     deps.probeFfmpegVersion(),
     deps.probeServerVersion(),
   ])
+  // 不做曲库扫描：设置页首屏只需配置与版本信息；统计由前端另行请求 /api/stats，
+  // 避免冷启动全库扫描超时把 sources 一起拖死
   return jsonResponse({
     pluginVersion: pluginVersion(),
     serverVersion,
     ffmpegVersion,
-    stats,
     settings,
     sources,
     credentials,
@@ -257,6 +251,17 @@ route('GET', '/api/bootstrap', async () => {
     // 源元信息：前端据此标注「免配置 / 需凭据」，避免前端硬编码一份清单
     sourceMeta: SCRAPE_SOURCE_DEFS.map((def) => ({ id: def.id, requires: def.requires ?? [] })),
   })
+})
+
+route('GET', '/api/stats', async () => {
+  const hostSongs = await fetchHostSongs()
+  const { tree, tracks } = await getOrScanLibrary(hostSongs)
+  const stats = buildLibraryStats(
+    tracks,
+    countFolders(tree),
+    tree.path === 'music://' ? null : tree.path,
+  )
+  return jsonResponse({ stats })
 })
 
 route('GET', '/api/library/tree', async () => {

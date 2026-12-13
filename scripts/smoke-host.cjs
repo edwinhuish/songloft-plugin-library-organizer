@@ -155,11 +155,18 @@ function check(name, cond, extra) {
 
   r = await call('GET', '/api/bootstrap')
   check(
-    'bootstrap 200 + stats size from host',
+    'bootstrap 200 without blocking scan (no stats)',
+    r.status === 200 && r.json?.stats === undefined && Array.isArray(r.json?.sources),
+    JSON.stringify({ status: r.status, keys: Object.keys(r.json ?? {}) }),
+  )
+  check('bootstrap sources array', Array.isArray(r.json?.sources), r.json?.sources)
+
+  r = await call('GET', '/api/stats')
+  check(
+    'stats endpoint scans library and reports size',
     r.status === 200 && r.json?.stats?.totalSizeBytes === 4_000_000,
     JSON.stringify(r.json?.stats ?? r),
   )
-  check('bootstrap sources array', Array.isArray(r.json?.sources), r.json?.sources)
   check(
     'songs.list complete pagination beyond 1000',
     songListCalls.some((call) => call.offset === 1000 && call.limit === 1000),
