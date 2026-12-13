@@ -148,14 +148,7 @@ export function TrackTable({
                   )}
                 </span>
                 <div className="min-w-0">
-                  <p className="flex items-center gap-1.5 truncate font-medium">
-                    <span className="truncate">{track.title}</span>
-                    {track.garbled && (
-                      <span className="shrink-0 rounded-full bg-destructive/12 px-1.5 py-px text-[10px] font-normal text-destructive">
-                        乱码
-                      </span>
-                    )}
-                  </p>
+                  <p className="truncate font-medium">{track.title}</p>
                   <p className="mt-0.5 truncate text-[11.5px] text-muted-foreground">
                     {track.artist}
                   </p>

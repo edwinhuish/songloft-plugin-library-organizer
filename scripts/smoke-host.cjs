@@ -10,9 +10,7 @@ const root = path.resolve(__dirname, '../')
 const code = fs.readFileSync(path.join(root, 'dist/_build/main.js'), 'utf8')
 
 const storage = new Map()
-const files = new Map([
-  ['music://Album/01.mp3', 'fake-audio'],
-])
+const files = new Map([['music://Album/01.mp3', 'fake-audio']])
 const songs = [
   {
     id: 1,
@@ -75,8 +73,18 @@ const fsMock = {
   writeFile: async (p, content) => void files.set(p, String(content)),
   appendFile: async (p, content) => void files.set(p, (files.get(p) ?? '') + content),
   readdir: async (p) => {
-    if (p === 'music://') return [{ name: 'Album', isDir: true }]
+    // Album / Downloads 是空目录（无子目录），Series 有多级子目录，
+    // 用来验证目录树预读出的 hasChildren（决定是否显示展开箭头）
+    if (p === 'music://')
+      return [
+        { name: 'Album', isDir: true },
+        { name: 'Downloads', isDir: true },
+        { name: 'Series', isDir: true },
+      ]
     if (p === 'music://Album') return [{ name: '01.mp3', isDir: false }]
+    if (p === 'music://Downloads') return []
+    if (p === 'music://Series') return [{ name: 'Vol 1', isDir: true }]
+    if (p === 'music://Series/Vol 1') return [{ name: '02.mp3', isDir: false }]
     return []
   },
   mkdir: async () => {},
@@ -109,7 +117,11 @@ sandbox.songloft = {
       return songs.slice(offset, offset + limit)
     },
     getById: async (id) => songs.find((s) => s.id === id) ?? null,
-    update: async (id, patch) => Object.assign(songs.find((s) => s.id === id), patch),
+    update: async (id, patch) =>
+      Object.assign(
+        songs.find((s) => s.id === id),
+        patch,
+      ),
     organize: async () => [{ id: 1, status: 'ok' }],
     localLibrary: async () => ({ root: '/music' }),
   },
@@ -174,10 +186,56 @@ function check(name, cond, extra) {
   )
 
   r = await call('GET', '/api/library/tracks')
-  check('tracks 200 (empty disk okay)', r.status === 200 && Array.isArray(r.json.tracks), r)
+  check(
+    'tracks without dirs returns empty list (no full-library scan)',
+    r.status === 200 && r.json.tracks.length === 0,
+    r,
+  )
+
+  r = await call('GET', '/api/library/tracks?dirs=Album')
+  check(
+    'tracks scans only requested directory',
+    r.status === 200 && r.json.tracks.length === 1 && r.json.tracks[0].format === 'MP3',
+    r,
+  )
+
+  r = await call('GET', '/api/library/tree')
+  const treeChildren = r.json?.tree?.children ?? []
+  check(
+    'tree lists only top-level dirs',
+    r.status === 200 &&
+      treeChildren.length === 3 &&
+      treeChildren[0].name === 'Album' &&
+      treeChildren[2].name === 'Series',
+    r,
+  )
+  check(
+    'tree marks empty dirs as hasChildren=false (no expand arrow)',
+    treeChildren.find((c) => c.name === 'Album')?.hasChildren === false &&
+      treeChildren.find((c) => c.name === 'Downloads')?.hasChildren === false &&
+      treeChildren.find((c) => c.name === 'Series')?.hasChildren === true,
+    treeChildren.map((c) => `${c.name}:${c.hasChildren}`),
+  )
+
+  r = await call('GET', '/api/library/dirs?path=Series')
+  check(
+    'dirs preloads next level hasChildren',
+    r.status === 200 && r.json.dirs.length === 1 && r.json.dirs[0].hasChildren === false,
+    r.json?.dirs,
+  )
+
+  r = await call('GET', '/api/library/dirs?path=Album')
+  check('dirs lists children of one level', r.status === 200 && Array.isArray(r.json.dirs), r)
+
+  r = await call('GET', '/api/library/dirs?path=../etc')
+  check('dirs rejects traversal', r.status === 400, r)
 
   r = await call('POST', '/api/actions', { action: 'garbled', trackPaths: [] })
-  check('actions empty selection returns started=false', r.status === 200 && r.json.started === false, r)
+  check(
+    'actions empty selection returns started=false',
+    r.status === 200 && r.json.started === false,
+    r,
+  )
 
   r = await call('POST', '/api/actions', { action: 'nope', trackPaths: ['/music/a.mp3'] })
   check('actions unknown key rejected gracefully', r.status === 200 && r.json.started === false, r)

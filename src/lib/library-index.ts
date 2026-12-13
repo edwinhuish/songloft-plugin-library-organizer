@@ -24,7 +24,6 @@ export type LibraryIndex = {
     path: string
     hostSongId: number | null
     orphan: boolean
-    garbled: boolean
   }>
 }
 
@@ -52,7 +51,6 @@ function toIndexTracks(tracks: LibraryTrack[], musicRoot: string): LibraryIndex[
     path: toLibraryRelative(t.path, musicRoot || null) ?? t.path.split(/[/\\]/).pop() ?? t.path,
     hostSongId: t.hostSongId,
     orphan: t.orphan ?? false,
-    garbled: t.garbled ?? false,
   }))
 }
 
@@ -96,7 +94,6 @@ export async function writeLibraryIndex(
           path: `music://${t.path}`,
           hostSongId: t.hostSongId,
           ...(t.orphan ? { orphan: true } : {}),
-          ...(t.garbled ? { garbled: true } : {}),
         })),
       ]
     }

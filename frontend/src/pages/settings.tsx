@@ -269,20 +269,24 @@ export function SettingsPage() {
   }, [])
 
   // 曲库统计单独拉取：不阻塞检索源渲染，失败只影响统计卡
+  // 统计需要完整曲库，因此延后到设置页首屏渲染之后再发起，避免与配置读取抢同一 VM
   useEffect(() => {
     let cancelled = false
-    fetchLibraryStats()
-      .then((data) => {
-        if (cancelled) return
-        setStatsState(buildStats(data))
-        setStatsLoaded(true)
-      })
-      .catch(() => {
-        if (cancelled) return
-        setStatsLoaded(true)
-      })
+    const timer = window.setTimeout(() => {
+      fetchLibraryStats()
+        .then((data) => {
+          if (cancelled) return
+          setStatsState(buildStats(data))
+          setStatsLoaded(true)
+        })
+        .catch(() => {
+          if (cancelled) return
+          setStatsLoaded(true)
+        })
+    }, 1200)
     return () => {
       cancelled = true
+      window.clearTimeout(timer)
     }
   }, [])
 
@@ -484,9 +488,6 @@ export function SettingsPage() {
                     <span className="mx-1.5">·</span>
                     待整理{' '}
                     <span className="tabular-nums text-foreground/85">{stats.inboxCount}</span>
-                    <span className="mx-1.5">·</span>
-                    乱码文件{' '}
-                    <span className="tabular-nums text-foreground/85">{stats.garbledCount}</span>
                   </p>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5">
@@ -1602,7 +1603,6 @@ function buildStats(remoteStats: BootstrapResponse['stats'] | null) {
     artistCount: remoteStats.artistCount,
     folderCount: remoteStats.folderCount,
     inboxCount: remoteStats.orphanCount,
-    garbledCount: remoteStats.garbledCount,
     formatBreakdown: Object.entries(remoteStats.formatCounts).sort((a, b) => b[1] - a[1]),
     totalSize:
       remoteStats.totalSizeBytes > 0

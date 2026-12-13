@@ -74,8 +74,6 @@ export type LibraryTrack = {
   path: string
   /** 宿主歌曲 id（仅已入库歌曲有；未入库文件为 null） */
   hostSongId: number | null
-  /** 文件名疑似乱码（双重编码特征） */
-  garbled?: boolean
   /** 未入库：磁盘上存在但宿主 songs 里没有 */
   orphan?: boolean
 }
@@ -85,6 +83,8 @@ export type FolderNode = {
   name: string
   /** 绝对路径 */
   path: string
+  /** 是否还有子目录（懒加载时预读下一层得出）；undefined 表示未知 */
+  hasChildren?: boolean
   children?: FolderNode[]
 }
 
@@ -96,7 +96,6 @@ export type LibraryStats = {
   totalSizeBytes: number
   folderCount: number
   orphanCount: number
-  garbledCount: number
   formatCounts: Record<AudioFormat, number>
   musicPath: string | null
 }

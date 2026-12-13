@@ -12,6 +12,8 @@ export type FolderNode = {
   name: string
   /** 完整路径，用于计算「选中文件夹及其所有子文件夹」 */
   path: string
+  /** 是否还有子目录（后端预读一层得出）；undefined 表示未知，按保守策略显示箭头 */
+  hasChildren?: boolean
   children?: FolderNode[]
 }
 
@@ -31,8 +33,6 @@ export type Track = {
   path: string
   /** 宿主歌曲 id（未入库文件为 null） */
   hostSongId?: number | null
-  /** 文件名疑似乱码 */
-  garbled?: boolean
   /** 磁盘上存在但宿主曲库里没有 */
   orphan?: boolean
 }

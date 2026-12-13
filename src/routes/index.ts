@@ -18,8 +18,8 @@ import {
   readActivityLogs,
   readTaskRuns,
 } from '../lib/logger'
-import { resolveMusicRoot } from '../lib/music-root'
-import { getOrScanLibrary } from '../lib/scanner'
+import { resolveMusicRoot, isSafeLibraryRelative } from '../lib/music-root'
+import { folderId, getOrScanLibrary, listMusicDir, scanTracksIn } from '../lib/scanner'
 import { startScheduler } from '../lib/scheduler'
 import { SCRAPE_SOURCE_DEFS, findSourceDefById } from '../lib/scrape-sources'
 import { getLibrarySyncBatches } from '../lib/storage'
@@ -42,6 +42,7 @@ import {
 } from '../lib/storage'
 import { NETEASE_LYRIC_FORMATS } from '../lib/types'
 import type {
+  FolderNode,
   GeneralSettings,
   LibraryStats,
   ItunesCustomOptions,
@@ -144,7 +145,6 @@ async function fetchHostSongs(): Promise<HostSong[]> {
 export function buildLibraryStats(
   tracks: {
     format: string
-    garbled?: boolean
     orphan?: boolean
     artist: string
     album: string
@@ -156,14 +156,12 @@ export function buildLibraryStats(
   const formatCounts: Record<string, number> = {}
   const artists = new Set<string>()
   const albums = new Set<string>()
-  let garbledCount = 0
   let orphanCount = 0
   let totalSizeBytes = 0
   for (const t of tracks) {
     formatCounts[t.format] = (formatCounts[t.format] ?? 0) + 1
     if (t.artist && t.artist !== '未知艺术家') artists.add(t.artist)
     if (t.album && t.album !== '未知专辑') albums.add(t.album)
-    if (t.garbled) garbledCount++
     if (t.orphan) orphanCount++
     if (typeof t.sizeBytes === 'number' && Number.isFinite(t.sizeBytes)) {
       totalSizeBytes += t.sizeBytes
@@ -176,7 +174,6 @@ export function buildLibraryStats(
     totalSizeBytes,
     folderCount,
     orphanCount,
-    garbledCount,
     formatCounts: formatCounts as LibraryStats['formatCounts'],
     musicPath,
   }
@@ -264,15 +261,58 @@ route('GET', '/api/stats', async () => {
   return jsonResponse({ stats })
 })
 
-route('GET', '/api/library/tree', async () => {
-  const hostSongs = await fetchHostSongs()
-  const { tree, tracks } = await getOrScanLibrary(hostSongs)
-  return jsonResponse({ tree, trackCount: tracks.length, musicPath: await resolveMusicRoot() })
+/**
+ * 目录树按层懒加载：只 readdir 一层，前端展开哪个目录再请求哪个。
+ * 完整递归遍历 music:// 需要遍历数万个目录，是全库扫描耗时的主要来源。
+ * 每层顺带预读一层子目录（hasChildren），让前端能隐藏空目录的展开箭头。
+ */
+route('GET', '/api/library/dirs', async (req) => {
+  const url = parseUrl(req)
+  const rel = url.searchParams.get('path') ?? ''
+  const musicRoot = await resolveMusicRoot()
+  if (!isSafeLibraryRelative(rel)) return jsonResponse({ error: '目录路径非法' }, 400)
+  const entries = await listMusicDir(rel)
+  const dirs = entries
+    .filter((e) => e.isDir)
+    .map((e) => ({
+      id: folderId(e.relPath),
+      name: e.name,
+      path: musicRoot ? `${musicRoot}/${e.relPath}` : `music://${e.relPath}`,
+      relPath: e.relPath,
+      hasChildren: e.hasChildren,
+    }))
+  return jsonResponse({ dirs, musicPath: musicRoot })
 })
 
-route('GET', '/api/library/tracks', async () => {
+route('GET', '/api/library/tree', async () => {
+  const musicRoot = await resolveMusicRoot()
+  // 只列根目录下的一级子目录：首屏立即返回，其余层级由 /api/library/dirs 按需加载
+  const dirs = (await listMusicDir('')).filter((e) => e.isDir)
+  const tree: FolderNode = {
+    id: 'root',
+    name: musicRoot ? musicRoot.split('/').pop() || '音乐' : '音乐',
+    path: musicRoot ?? 'music://',
+    children: dirs.map((e) => ({
+      id: folderId(e.relPath),
+      name: e.name,
+      path: musicRoot ? `${musicRoot}/${e.relPath}` : `music://${e.relPath}`,
+      hasChildren: e.hasChildren,
+      children: [],
+    })),
+  }
+  return jsonResponse({ tree, musicPath: musicRoot })
+})
+
+/** 曲目清单：只扫描请求的目录（含子目录）；未指定目录时返回空清单 */
+route('GET', '/api/library/tracks', async (req) => {
+  const url = parseUrl(req)
+  const rels = (url.searchParams.get('dirs') ?? '')
+    .split(',')
+    .map((rel) => rel.trim())
+    .filter((rel) => rel !== '')
+  if (rels.length === 0) return jsonResponse({ tracks: [], total: 0 })
   const hostSongs = await fetchHostSongs()
-  const { tracks } = await getOrScanLibrary(hostSongs)
+  const tracks = await scanTracksIn(hostSongs, rels)
   return jsonResponse({ tracks, total: tracks.length })
 })
 

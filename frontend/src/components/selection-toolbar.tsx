@@ -108,10 +108,7 @@ export function SelectionToolbar({
   }
   /** 每个操作的禁用原因；null 表示可用 */
   const disabledReason = useMemo<Record<ActionKey, string | null>>(() => {
-    const formats = new Set(selectedTracks.map((track) => track.format))
-    const hasCue = formats.has('CUE')
     const audioOnly = selectedTracks.every((track) => track.format !== 'CUE')
-    const garbledCount = selectedTracks.filter((track) => track.garbled).length
     const totalSize = selectedTracks.reduce((sum, track) => sum + parseSizeToMb(track.size), 0)
 
     /**
@@ -128,12 +125,15 @@ export function SelectionToolbar({
       // 清理不做任何前置检测：是否有可清理目录由执行时遍历得出，按钮恒定可用
       clean: null,
       convert: requireTracks(audioOnly ? null : 'CUE 是索引文件，请先切割音轨再转换'),
-      split: hasCue ? null : '需选中 .cue 分轨文件',
+      // CUE 分割与乱码修复不在选择时预判：是否有可处理的 .cue / 乱码文件名
+      // 由执行时遍历目标目录逐项检测，避免对上千首选中项逐一扫描
+      split: requireTracks(),
       replace: requireTracks(),
       index: totalSize > 4096 ? '单次索引上限 4 GB，请减少选中数量' : null,
       duplicate: requireTracks(selectedCount >= 2 ? null : '至少选择 2 首音乐才能比对'),
       zh: requireTracks(),
-      garbled: garbledCount > 0 ? null : '选中项未检测到乱码文件名',
+      // 乱码修复不做预判：是否存在可修复的文件名由执行时逐曲目检测
+      garbled: requireTracks(),
       loudness: requireTracks(audioOnly ? null : 'CUE 索引文件不支持响度分析'),
       close: null,
     }

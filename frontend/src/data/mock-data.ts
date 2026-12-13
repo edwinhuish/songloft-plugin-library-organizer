@@ -288,7 +288,6 @@ export const tracks: Track[] = [
     bitrate: '320 kbps',
     folderId: 'inbox',
     path: `${LIBRARY_ROOT}/待整理/Ã¤Â¸Â­æ–‡æ­Œæ›².mp3`,
-    garbled: true,
   },
   {
     id: 't18',

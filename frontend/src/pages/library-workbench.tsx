@@ -11,18 +11,13 @@ import { BATCH_ACTION_SETTINGS, subtaskLabel } from '@/data/mock-data'
 import type { BatchActionKey, SettingValue, SubtaskType } from '@/data/mock-data'
 import {
   fetchActionCurrentRun,
+  fetchLibraryDirs,
   fetchLibraryTracks,
   fetchLibraryTree,
   runBatchActionApi,
 } from '@/lib/api'
 import type { BatchActionRequestKey, CurrentRun } from '@/lib/api'
-import {
-  collectFolderIds,
-  findFolder,
-  flattenFolders,
-  sumTrackSizeMb,
-  tracksUnderFolders,
-} from '@/lib/library'
+import { collectFolderIds, findFolder, flattenFolders, sumTrackSizeMb } from '@/lib/library'
 import { invalidateFolderPaths } from '@/lib/use-folder-paths'
 import { cn } from '@/lib/utils'
 
@@ -31,17 +26,47 @@ const EMPTY_TREE: FolderNode = { id: '', name: '', path: '', children: [] }
 /** 稳定的空曲目列表，避免 useMemo 依赖每次渲染都变 */
 const NO_TRACKS: Track[] = []
 
-/** 一次扫描的结果：按请求批次号区分「加载中」与「已就绪」 */
-type LibraryState =
+/** 绝对路径 → 相对曲库根的路径（后端按相对路径扫描） */
+function relOf(path: string, musicPath: string | null): string {
+  if (!musicPath) return path.startsWith('music://') ? path.slice('music://'.length) : path
+  return path.startsWith(`${musicPath}/`) ? path.slice(musicPath.length + 1) : path
+}
+
+/** 把懒加载到的子目录挂到指定节点上（不可变更新，保留其它分支引用） */
+function fillChildren(root: FolderNode, id: string, children: FolderNode[]): FolderNode {
+  if (root.id === id) return { ...root, children }
+  if (!root.children || root.children.length === 0) return root
+  return { ...root, children: root.children.map((child) => fillChildren(child, id, children)) }
+}
+
+/** 去掉被其它选中目录包含的路径：后端按目录递归扫描，父目录已覆盖子目录 */
+function topLevelRelPaths(selectedIds: string[], relPaths: Record<string, string>): string[] {
+  const picked = selectedIds.map((id) => relPaths[id]).filter((rel) => rel !== undefined)
+  return picked.filter(
+    (rel) => !picked.some((other) => other !== rel && rel.startsWith(`${other}/`)),
+  )
+}
+
+/** 目录树首屏：只加载根与一级子目录；reloadKey 表示这批结果对应的重载批次 */
+type TreeState =
   | { key: number; status: 'loading' }
-  | { key: number; status: 'ready'; tree: FolderNode; tracks: Track[] }
+  | { key: number; status: 'ready'; tree: FolderNode; musicPath: string | null }
   | { key: number; status: 'error'; error: string }
+
+/** 已勾选目录下的曲目清单（按请求批次号区分「加载中」与「已就绪」） */
+type TracksState =
+  | { key: string; status: 'ready'; tracks: Track[] }
+  | { key: string; status: 'error'; error: string }
 
 export function LibraryWorkbenchPage() {
   const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([])
-  const [library, setLibrary] = useState<LibraryState>({ key: 0, status: 'loading' })
+  const [treeState, setTreeState] = useState<TreeState>({ key: 0, status: 'loading' })
   const [reloadKey, setReloadKey] = useState(0)
   const [query, setQuery] = useState('')
+  /** 目录 id → 相对曲库根的路径（曲目接口按相对路径扫描） */
+  const [relPaths, setRelPaths] = useState<Record<string, string>>({})
+  /** 正在按需加载子目录的目录 id */
+  const [loadingDirs, setLoadingDirs] = useState<string[]>([])
   /** 曲目多选，绑定在产生它的文件夹集合上 */
   const [trackSelection, setTrackSelection] = useState<{
     owner: string[]
@@ -112,37 +137,112 @@ export function LibraryWorkbenchPage() {
   }, [actionRunning])
 
   // loading 由「结果批次 ≠ 当前请求批次」推导，effect 内只负责异步回填结果
-  const pending = library.key !== reloadKey
-  const loading = library.status === 'loading' || pending
-  const tree = library.status === 'ready' ? library.tree : EMPTY_TREE
-  const allTracks = library.status === 'ready' ? library.tracks : NO_TRACKS
-  const error = library.status === 'error' ? library.error : null
+  const tree = treeState.status === 'ready' ? treeState.tree : EMPTY_TREE
+  const treeError = treeState.status === 'error' ? treeState.error : null
 
-  // 文件夹树与曲目清单都来自后端扫描结果，两个接口并发拉取
+  // 首屏只拉一级目录树：不再递归整个 music:// 根，工作台立即可用
   useEffect(() => {
     let alive = true
-    Promise.all([fetchLibraryTree(), fetchLibraryTracks()])
-      .then(([treeRes, tracksRes]) => {
+    fetchLibraryTree()
+      .then((res) => {
         if (!alive) return
-        setLibrary({
-          key: reloadKey,
-          status: 'ready',
-          tree: treeRes.tree,
-          tracks: tracksRes.tracks,
-        })
+        const paths: Record<string, string> = {}
+        const collect = (node: FolderNode, rel: string) => {
+          paths[node.id] = rel
+          for (const child of node.children ?? []) collect(child, relOf(child.path, res.musicPath))
+        }
+        collect(res.tree, '')
+        setRelPaths(paths)
+        setTreeState({ key: reloadKey, status: 'ready', tree: res.tree, musicPath: res.musicPath })
       })
       .catch((err: unknown) => {
         if (!alive) return
-        setLibrary({
+        setTreeState({
           key: reloadKey,
           status: 'error',
-          error: err instanceof Error ? err.message : '曲库扫描失败',
+          error: err instanceof Error ? err.message : '曲库目录读取失败',
         })
       })
     return () => {
       alive = false
     }
   }, [reloadKey])
+
+  /** 展开目录时按需加载其子目录，结果合并进树（同 id 节点只补一次） */
+  const loadDirs = useCallback(
+    (node: FolderNode) => {
+      if (node.children && node.children.length > 0) return
+      const rel =
+        relPaths[node.id] ??
+        relOf(node.path, treeState.status === 'ready' ? treeState.musicPath : null)
+      setLoadingDirs((prev) => (prev.includes(node.id) ? prev : [...prev, node.id]))
+      fetchLibraryDirs(rel)
+        .then((res) => {
+          setRelPaths((prev) => {
+            const next = { ...prev }
+            for (const dir of res.dirs) next[dir.id] = dir.relPath
+            return next
+          })
+          setTreeState((prev) => {
+            if (prev.status !== 'ready') return prev
+            return {
+              ...prev,
+              tree: fillChildren(
+                prev.tree,
+                node.id,
+                res.dirs.map((dir) => ({
+                  id: dir.id,
+                  name: dir.name,
+                  path: dir.path,
+                  hasChildren: dir.hasChildren,
+                  children: [],
+                })),
+              ),
+            }
+          })
+        })
+        .catch(() => {})
+        .finally(() => setLoadingDirs((prev) => prev.filter((id) => id !== node.id)))
+    },
+    [relPaths, treeState],
+  )
+
+  /**
+   * 曲目只在勾选了目录时才扫描：请求批次由「选中的相对路径」派生，
+   * 选择未变时不重复扫描，选择变化时立即进入加载态。
+   */
+  const tracksKey = useMemo(
+    () => topLevelRelPaths(selectedFolderIds, relPaths).sort().join('|'),
+    [selectedFolderIds, relPaths],
+  )
+  const [tracks, setTracks] = useState<TracksState>({ key: '', status: 'ready', tracks: [] })
+  // 结果批次与请求批次不一致即为加载中，effect 内无需同步 setState
+  const tracksLoaded = tracks.key === tracksKey && tracks.status === 'ready'
+  const loading = tracksKey !== '' && tracks.key !== tracksKey
+
+  useEffect(() => {
+    if (!tracksKey) return
+    let alive = true
+    const rels = tracksKey.split('|')
+    fetchLibraryTracks(rels)
+      .then((res) => {
+        if (alive) setTracks({ key: tracksKey, status: 'ready', tracks: res.tracks })
+      })
+      .catch((err: unknown) => {
+        if (!alive) return
+        setTracks({
+          key: tracksKey,
+          status: 'error',
+          error: err instanceof Error ? err.message : '曲目扫描失败',
+        })
+      })
+    return () => {
+      alive = false
+    }
+  }, [tracksKey])
+
+  const allTracks = tracksLoaded ? tracks.tracks : NO_TRACKS
+  const error = tracks.key === tracksKey && tracks.status === 'error' ? tracks.error : null
 
   // 曲目选择绑定在产生它的文件夹集合上：文件夹变化即在渲染期失效，避免「选了却看不到」
   const selectedTrackIds = useMemo(
@@ -153,10 +253,8 @@ export function LibraryWorkbenchPage() {
     setTrackSelection({ owner: selectedFolderIds, ids: updater(selectedTrackIds) })
   }
 
-  const visibleTracks = useMemo(
-    () => tracksUnderFolders(tree, allTracks, selectedFolderIds),
-    [tree, allTracks, selectedFolderIds],
-  )
+  // 曲目清单已按选中目录扫描，无需再按 folderId 过滤
+  const visibleTracks = allTracks
 
   const filteredTracks = useMemo(() => {
     const keyword = query.trim().toLowerCase()
@@ -205,7 +303,8 @@ export function LibraryWorkbenchPage() {
   const toggleFolder = (id: string) => {
     const target = findFolder(tree, id)
     if (!target) return
-    const subtreeIds = collectFolderIds(target)
+    // 未加载子目录的节点只切换自身：目录树是懒加载的，此刻拿不到完整子树
+    const subtreeIds = target.children?.length ? collectFolderIds(target) : [id]
     setSelectedFolderIds((prev) => {
       const isSelected = prev.includes(id)
       if (isSelected) return prev.filter((item) => !subtreeIds.includes(item))
@@ -214,6 +313,7 @@ export function LibraryWorkbenchPage() {
   }
 
   const selectAllFolders = () => {
+    // 只选已加载到树上的目录：未展开的目录由后端在父目录扫描时一并覆盖
     setSelectedFolderIds(flattenFolders(tree).map((folder) => folder.id))
   }
 
@@ -365,7 +465,10 @@ export function LibraryWorkbenchPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <StatChip icon={ListMusic} label={`${allTracks.length} 首`} />
+          <StatChip
+            icon={ListMusic}
+            label={tracksLoaded ? `${allTracks.length} 首` : '未加载曲目'}
+          />
           <StatChip icon={FolderSearch} label={`${Math.max(folders.length - 1, 0)} 个文件夹`} />
           <StatChip
             icon={HardDrive}
@@ -395,6 +498,8 @@ export function LibraryWorkbenchPage() {
             onSelectAll={selectAllFolders}
             onClear={() => setSelectedFolderIds([])}
             effectiveCount={selectedFolders.length}
+            onExpand={loadDirs}
+            loadingIds={loadingDirs}
           />
         </aside>
 
@@ -431,8 +536,11 @@ export function LibraryWorkbenchPage() {
 
           {loading ? (
             <LoadingState />
-          ) : error ? (
-            <ErrorState message={error} onRetry={() => setReloadKey((key) => key + 1)} />
+          ) : error || treeError ? (
+            <ErrorState
+              message={error ?? treeError ?? ''}
+              onRetry={() => setReloadKey((key) => key + 1)}
+            />
           ) : filteredTracks.length > 0 ? (
             <TrackTable
               tracks={filteredTracks}
@@ -571,7 +679,7 @@ function LoadingState() {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-16 text-center">
       <RefreshCw className="size-6 animate-spin text-muted-foreground" strokeWidth={1.6} />
-      <p className="text-[12.5px] text-muted-foreground">正在扫描曲库…</p>
+      <p className="text-[12.5px] text-muted-foreground">正在扫描选中文件夹…</p>{' '}
     </div>
   )
 }

@@ -126,7 +126,6 @@ export type BootstrapResponse = {
     totalSizeBytes: number
     folderCount: number
     orphanCount: number
-    garbledCount: number
     formatCounts: Record<string, number>
     musicPath: string | null
   }
@@ -297,6 +296,18 @@ export type LibraryTreeResponse = {
   musicPath: string | null
 }
 
+/** GET /api/library/dirs 响应：某目录的直接子目录（hasChildren 由后端预读一层得出） */
+export type LibraryDirsResponse = {
+  dirs: Array<{
+    id: string
+    name: string
+    path: string
+    relPath: string
+    hasChildren?: boolean
+  }>
+  musicPath: string | null
+}
+
 /** GET /api/library/tracks 响应 */
 export type LibraryTracksResponse = {
   tracks: Track[]
@@ -327,12 +338,10 @@ async function mockBootstrap(): Promise<BootstrapResponse> {
   const formatCounts: Record<string, number> = {}
   const artists = new Set<string>()
   const albums = new Set<string>()
-  let garbledCount = 0
   for (const track of tracks) {
     formatCounts[track.format] = (formatCounts[track.format] ?? 0) + 1
     if (track.artist && track.artist !== '未知艺术家') artists.add(track.artist)
     if (track.album && track.album !== '未知专辑') albums.add(track.album)
-    if (track.garbled) garbledCount++
   }
   return {
     pluginVersion: PLUGIN_VERSION,
@@ -346,7 +355,6 @@ async function mockBootstrap(): Promise<BootstrapResponse> {
       totalSizeBytes: 0,
       folderCount: Math.max(flattenFolders(folderTree).length - 1, 0),
       orphanCount: 0,
-      garbledCount,
       formatCounts,
       musicPath: folderTree.path,
     },
@@ -367,7 +375,7 @@ async function mockBootstrap(): Promise<BootstrapResponse> {
   }
 }
 
-/** 曲库文件夹树 + 曲目总数 + 根目录绝对路径 */
+/** 曲库文件夹树 + 根目录绝对路径（只含一级子目录，其余层级按需加载） */
 export async function fetchLibraryTree(): Promise<LibraryTreeResponse> {
   if (apiMode === 'mock') {
     const { folderTree, tracks } = await import('@/data/mock-data')
@@ -376,13 +384,53 @@ export async function fetchLibraryTree(): Promise<LibraryTreeResponse> {
   return request<LibraryTreeResponse>('GET', '/api/library/tree')
 }
 
-/** 曲库全部曲目（扁平清单，含未入库文件） */
-export async function fetchLibraryTracks(): Promise<LibraryTracksResponse> {
+/** 某目录的直接子目录（目录树逐层展开时调用，避免整棵树一次性递归） */
+export async function fetchLibraryDirs(relPath: string): Promise<LibraryDirsResponse> {
+  if (apiMode === 'mock') {
+    const { folderTree } = await import('@/data/mock-data')
+    const node = flattenMockFolder(folderTree, relPath)
+    const dirs = (node?.children ?? []).map((child) => ({
+      id: child.id,
+      name: child.name,
+      path: child.path,
+      relPath: toMockRelPath(child.path, folderTree.path),
+      hasChildren: (child.children?.length ?? 0) > 0,
+    }))
+    return { dirs, musicPath: folderTree.path }
+  }
+  const search = new URLSearchParams()
+  if (relPath) search.set('path', relPath)
+  const query = search.toString()
+  return request<LibraryDirsResponse>('GET', `/api/library/dirs${query ? `?${query}` : ''}`)
+}
+
+/** 只扫描指定目录（含子目录）下的曲目；未勾选任何目录时前端不会调用 */
+export async function fetchLibraryTracks(relPaths: string[]): Promise<LibraryTracksResponse> {
   if (apiMode === 'mock') {
     const { tracks } = await import('@/data/mock-data')
+    if (relPaths.length === 0) return { tracks: [], total: 0 }
     return { tracks, total: tracks.length }
   }
-  return request<LibraryTracksResponse>('GET', '/api/library/tracks')
+  const search = new URLSearchParams()
+  if (relPaths.length > 0) search.set('dirs', relPaths.join(','))
+  const query = search.toString()
+  return request<LibraryTracksResponse>('GET', `/api/library/tracks${query ? `?${query}` : ''}`)
+}
+
+/** mock 模式下按绝对路径在演示树中定位目录节点 */
+function flattenMockFolder(node: FolderNode, relPath: string): FolderNode | null {
+  if (toMockRelPath(node.path, '') === relPath) return node
+  for (const child of node.children ?? []) {
+    const hit = flattenMockFolder(child, relPath)
+    if (hit) return hit
+  }
+  return null
+}
+
+/** 绝对路径 → 相对曲库根的路径（演示数据与后端同口径） */
+function toMockRelPath(path: string, rootPath: string): string {
+  if (!rootPath) return path
+  return path.startsWith(`${rootPath}/`) ? path.slice(rootPath.length + 1) : path
 }
 
 export async function fetchActivityLogs(params?: {
