@@ -1196,18 +1196,22 @@ export function SettingsPage() {
                             (credentials[source.id]?.[field as keyof SourceCredentials] as
                               string | undefined) ?? ''
                           const filled = value.trim() !== ''
+                          const isQqOptionalCookie =
+                            source.id === 'qq' && field === 'cookie' && optional && !filled
                           return (
                             <label key={field} className="flex flex-col gap-1">
                               <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                                 {meta.label}
                                 <span
-                                  className={
+                                  className={cn(
+                                    isQqOptionalCookie &&
+                                      'rounded-full bg-primary-container/60 px-1.5 py-px text-[10px] font-medium text-on-primary-container',
                                     filled
                                       ? 'text-primary'
                                       : optional
                                         ? 'text-muted-foreground/80'
-                                        : 'text-destructive'
-                                  }
+                                        : 'text-destructive',
+                                  )}
                                 >
                                   {filled ? '已填写' : optional ? '选填' : '必填'}
                                 </span>
