@@ -1,13 +1,13 @@
 /* ============================================================
-   宿主扫描配置读取：music_path 的排除目录/排除路径
+   宿主扫描配置读取：music_path 的目录值与排除规则
 
    宿主自身的曲库扫描会跳过 music_path 配置里的 exclude_dirs /
    exclude_paths（@eaDir、#recycle、downloads 等）。插件此前只写死了
    attachments 与 .@#local，其余排除目录仍会被递归遍历，既慢又会把
    宿主的回收站/缩略图目录当成用户曲库展示出来。
 
-   这里通过宿主主 API GET /api/v1/configs/music_path 读取同一份配置，
-   失败时静默回退（老宿主没有该路由 / 无权限），不影响正常扫描。
+   这里通过宿主主 API 读取同一份配置，同时用它确定音乐根目录本身
+   （配置里的 path 可能就是 "music" 这种相对目录名），失败时静默回退。
    ============================================================ */
 
 /** 排除规则缓存：宿主配置改动不频繁，避免每次 readdir 都打一次宿主 API */
@@ -26,8 +26,14 @@ export type HostScanExcludes = {
   relPaths: string[]
 }
 
-/** 缓存 Promise 而非结果：并发 readdir 时只发一次宿主请求 */
-let cache: { at: number; promise: Promise<HostScanExcludes> } | null = null
+type HostMusicPath = {
+  /** 宿主配置的 music_path；相对形式（如 "music"）原样返回 */
+  path: string | null
+  excludes: HostScanExcludes
+}
+
+/** 缓存 Promise 而非结果：并发 readdir 与音乐根推导共用同一次宿主请求 */
+let cache: { at: number; promise: Promise<HostMusicPath> } | null = null
 
 function toStringList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
@@ -49,38 +55,35 @@ function toRelative(raw: string, rootNames: string[]): string {
   return rel.replace(/^\/+|\/+$/g, '')
 }
 
-/** 可能出现在排除路径前缀里的音乐根目录名 */
-function rootNameCandidates(configPath: unknown, musicRoot: string | null): string[] {
-  const names: string[] = []
-  if (typeof configPath === 'string' && configPath.trim() !== '') {
-    names.push(configPath.trim().replace(/^\/+|\/+$/g, ''))
-  }
-  if (musicRoot) {
-    const tail = musicRoot.replace(/\/+$/, '').split('/').pop()
-    if (tail) names.push(tail)
-  }
-  return names
+/** 可能出现在排除路径前缀里的音乐根目录名（宿主配置 "music/downloads" 的首段） */
+function rootNameCandidates(configPath: unknown): string[] {
+  if (typeof configPath !== 'string' || configPath.trim() === '') return []
+  const path = configPath.trim().replace(/\/+$/, '')
+  return [path, path.split('/').pop() ?? ''].filter((name) => name !== '')
 }
 
-async function fetchHostScanExcludes(musicRoot: string | null): Promise<HostScanExcludes> {
-  const value: HostScanExcludes = { dirNames: new Set(), relPaths: [] }
+async function fetchHostMusicPath(): Promise<HostMusicPath> {
+  const value: HostMusicPath = { path: null, excludes: { dirNames: new Set(), relPaths: [] } }
   try {
     const [token, host] = await Promise.all([
       songloft.plugin.getToken(),
       songloft.plugin.getHostUrl(),
     ])
-    const res = await fetch(`${host}/api/v1/configs/music_path`, {
+    const res = await fetch(`${host}/api/v1/settings/music-path`, {
       headers: { Authorization: `Bearer ${token}` },
     })
     if (!res.ok) return value
     const body = (await res.json()) as HostMusicPathConfig | { value?: HostMusicPathConfig }
     // 宿主可能直接返回配置对象，也可能包一层 { key, value }
     const config = (body as { value?: HostMusicPathConfig }).value ?? (body as HostMusicPathConfig)
-    for (const name of toStringList(config.exclude_dirs)) value.dirNames.add(name)
-    const rootNames = rootNameCandidates(config.path, musicRoot)
+    if (typeof config.path === 'string' && config.path.trim() !== '') {
+      value.path = config.path.trim().replace(/\/+$/, '')
+    }
+    for (const name of toStringList(config.exclude_dirs)) value.excludes.dirNames.add(name)
+    const rootNames = rootNameCandidates(config.path)
     for (const raw of toStringList(config.exclude_paths)) {
       const rel = toRelative(raw, rootNames)
-      if (rel) value.relPaths.push(rel)
+      if (rel) value.excludes.relPaths.push(rel)
     }
   } catch {
     // 读取失败按「无额外排除」处理：宁可多扫一点，也不要漏掉用户曲库
@@ -88,12 +91,21 @@ async function fetchHostScanExcludes(musicRoot: string | null): Promise<HostScan
   return value
 }
 
-export function getHostScanExcludes(musicRoot: string | null): Promise<HostScanExcludes> {
+function loadHostMusicPath(): Promise<HostMusicPath> {
   const now = Date.now()
   if (cache && now - cache.at < CONFIG_TTL_MS) return cache.promise
-  const promise = fetchHostScanExcludes(musicRoot)
+  const promise = fetchHostMusicPath()
   cache = { at: now, promise }
   return promise
+}
+
+/** 宿主配置的音乐根；未配置或读取失败时为 null */
+export async function getHostMusicPath(): Promise<string | null> {
+  return (await loadHostMusicPath()).path
+}
+
+export async function getHostScanExcludes(): Promise<HostScanExcludes> {
+  return (await loadHostMusicPath()).excludes
 }
 
 /** 相对路径是否命中宿主的排除规则（目录名任意层级匹配 + 路径前缀匹配） */

@@ -9,6 +9,7 @@
    ============================================================ */
 
 import type { Song } from '@songloft/plugin-sdk'
+import { getHostMusicPath, invalidateHostScanExcludes } from './host-scan-config'
 
 let cachedRoot: string | null = null
 
@@ -175,11 +176,27 @@ export function dedupeTrackPaths(paths: string[]): string[] {
 }
 
 /**
- * 优先走宿主 localLibrary 拿真实 music_path（SDK 类型声明暂未包含该方法）；
- * 老版本宿主不支持时回退到「已入库歌曲公共目录前缀」启发式。
+ * 音乐根目录推导，优先级：
+ * 1. 宿主设置接口 GET /api/v1/settings/music-path 的 path（权威值）
+ * 2. 宿主 localLibrary 桥接（部分版本提供）
+ * 3. 「已入库歌曲公共目录前缀」启发式（老宿主兜底）
+ *
+ * 宿主的 path 可能是相对目录名（如 "music"），此时歌曲 file_path 也是
+ * 同一相对形式（music/Album/a.mp3），必须原样采用，不能拼成绝对路径，
+ * 否则与 song.file_path 对不上。
  */
 export async function resolveMusicRoot(): Promise<string | null> {
   if (cachedRoot) return cachedRoot
+
+  try {
+    const hostPath = await getHostMusicPath()
+    if (hostPath) {
+      cachedRoot = hostPath
+      return cachedRoot
+    }
+  } catch {
+    // 老宿主无此路由 / 未配置音乐目录，继续往下尝试
+  }
 
   try {
     const songsApi = songloft.songs as typeof songloft.songs & {
@@ -188,7 +205,7 @@ export async function resolveMusicRoot(): Promise<string | null> {
     if (typeof songsApi.localLibrary === 'function') {
       const result = await songsApi.localLibrary({ includeTracks: false })
       const root = result?.root ? normalizePath(result.root) : ''
-      if (root && isAbsolutePath(root)) {
+      if (root) {
         cachedRoot = root.replace(/\/+$/, '')
         return cachedRoot
       }
@@ -233,6 +250,7 @@ function commonPrefixDir(a: string, b: string): string {
 /** 清除缓存（文件整理等操作后路径结构变化时调用） */
 export function invalidateMusicRoot(): void {
   cachedRoot = null
+  invalidateHostScanExcludes()
 }
 
 /* ============================================================

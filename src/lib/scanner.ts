@@ -103,7 +103,7 @@ type HostSongLike = {
 
 /** 单层目录读取：返回直接子项（相对路径），供目录树逐层懒加载 */
 export async function listMusicDir(dirRel: string, preload = true): Promise<ScanEntry[]> {
-  const excludes = await getHostScanExcludes(await resolveMusicRoot())
+  const excludes = await getHostScanExcludes()
   const entries = (await readDirOnce(dirRel)) ?? []
   const topLevel = dirRel === ''
   const out: ScanEntry[] = []
