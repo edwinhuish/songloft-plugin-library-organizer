@@ -1687,7 +1687,8 @@ function VersionRow({
         <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{hint}</p>
       </div>
       <span className="rounded-full bg-secondary px-3 py-1 font-mono text-[12px] text-secondary-foreground tabular-nums">
-        {value === '读取中…' ? value : `v${value}`}
+        {/* 服务端版本自带 v 前缀（/api/v1/version 返回 v2.13.15），避免拼成 vv2.x */}
+        {value === '读取中…' || value.startsWith('v') ? value : `v${value}`}
       </span>
     </div>
   )

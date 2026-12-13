@@ -56,7 +56,7 @@ function AppContent() {
       </AppShell>
 
       <Toaster
-        position="top-center"
+        position="top-right"
         theme={theme}
         closeButton
         toastOptions={{
