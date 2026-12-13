@@ -437,11 +437,20 @@ export function LibraryWorkbenchPage() {
         ? selectedFolders[0].name
         : `已选 ${selectedFolders.length} 个文件夹`
 
+  /**
+   * 副标题只展示相对曲库根的路径：FolderNode.path 带音乐根前缀（宿主的 music_path
+   * 可能就是一个相对串 "music"），直接展示会多出一段 music。
+   */
+  const singleSelectedRel =
+    selectedFolders.length === 1
+      ? (relPaths[selectedFolders[0].id] ??
+        relOf(selectedFolders[0].path, treeState.status === 'ready' ? treeState.musicPath : null))
+      : ''
   const headerSubtitle =
     selectedFolders.length === 0
       ? '在左侧勾选文件夹，其子文件夹的音乐会一并列出'
       : selectedFolders.length === 1
-        ? selectedFolders[0].path
+        ? singleSelectedRel || '曲库根目录'
         : '结果取并集，包含全部子文件夹'
 
   // 手机视图整页滚动：页面末尾留白代替表格内占位，保证最后一首能滚出控制栏
