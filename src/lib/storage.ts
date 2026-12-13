@@ -18,16 +18,20 @@ import type {
   SourceOptionsMap,
 } from './types'
 
-/** storage 键名常量（集中管理，避免散落字符串） */
+/**
+ * storage 键名常量（集中管理，避免散落字符串）。
+ * 宿主 storage 只接受 [a-zA-Z0-9_-] 的键名，含 '/' 会被拒绝
+ * （日志：storage key contains invalid characters），因此用 '__' 分层。
+ */
 export const STORAGE_KEYS = {
-  general: 'settings/general',
-  sources: 'settings/sources',
-  credentials: 'settings/credentials',
-  acoustid: 'settings/acoustid-key',
-  sourceOptions: 'settings/source-options',
-  tasks: 'tasks/definitions',
-  runHistory: 'tasks/run-history',
-  librarySync: 'library/sync-batches',
+  general: 'settings__general',
+  sources: 'settings__sources',
+  credentials: 'settings__credentials',
+  acoustid: 'settings__acoustid_key',
+  sourceOptions: 'settings__source_options',
+  tasks: 'tasks__definitions',
+  runHistory: 'tasks__run_history',
+  librarySync: 'library__sync_batches',
 } as const
 
 /** 任务定义的形状校验（storage 里的旧数据可能不完整） */
@@ -59,8 +63,17 @@ async function readJson<T>(key: string, fallback: T): Promise<T> {
   }
 }
 
+/**
+ * 写配置。宿主 storage 写失败会抛错，调用方（路由）若不捕获会让整次保存 500，
+ * 表现为设置页「保存失败」且用户输入丢失，因此这里统一转成可读错误信息。
+ */
 async function writeJson(key: string, value: unknown): Promise<void> {
-  await songloft.storage.set(key, value)
+  try {
+    await songloft.storage.set(key, value)
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    throw new Error(`配置写入失败（${key}）：${message}`)
+  }
 }
 
 /** 读通用设置；缺失字段回退默认值（版本升级友好） */
