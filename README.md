@@ -9,7 +9,16 @@ npm install
 npm run dev         # watch + auto-upload to local Songloft
 npm run build       # produce dist/library-organizer.jsplugin.zip
 npm run validate    # verify plugin.json hashes
+pnpm release        # bump version (bumpp) and push a v* tag to trigger CI release
 ```
+
+## Releasing
+
+`pnpm release` runs [bumpp](https://github.com/antfu-collective/bumpp): it bumps
+`package.json`, `plugin.json` and `frontend/package.json` together, commits
+`chore(release): v<version>`, tags `v<version>` and pushes both. The pushed tag
+triggers `.github/workflows/release.yml`, which builds the plugin, publishes the
+GitHub Release asset and writes `updateUrl` / `download_url` back to `plugin.json`.
 
 ## Description
 

@@ -566,6 +566,7 @@ cp .env.example .env             # 开发期环境变量（.env 不入库）
 | 完整发布构建 | `npm run build` | 仓库根（清 `dist` → 构建前端 → 构建插件） |
 | 插件清单校验 | `npm run validate` | 仓库根 |
 | 本地插件联调 | `npm run dev` | 仓库根（watch + 上传到本地 Songloft） |
+| 发布打版 | `pnpm release` | 仓库根（bumpp 递增三处版本 → 提交 → 打标签 → 推送） |
 | **类型检查（改动后必跑）** | `npm run typecheck` | 仓库根（根 tsconfig + 前端 tsconfig） |
 | **Lint（改动后必跑）** | `npm run lint` | 仓库根（`eslint src frontend/src`） |
 | Lint 自动修复 | `npm run lint:fix` | 仓库根 |
@@ -712,13 +713,24 @@ Conventional Commits，**描述用中文**：
 
 ### 6.3 发布流程
 
-`.github/workflows/release.yml`（手动 `workflow_dispatch`）：
+本地打版（bumpp）：
 
-1. 解析版本号（入参或 `plugin.json`）。
-2. 写回 `plugin.json` 与 `package.json`。
-3. `npm run build` → 产出 `dist/<entryPath>.jsplugin.zip`。
-4. 创建/覆盖 GitHub Release 与 tag `v<version>`。
-5. 回写 `download_url` 并提交 `chore(release): bump to v<version>`。
+```bash
+pnpm release          # 交互选择版本类型，等价 pnpm bumpp
+pnpm release minor    # 直接指定类型或版本号
+```
+
+`bump.config.ts` 配置了三件事：`package.json` / `plugin.json` / `frontend/package.json` 三处版本同步递增、提交信息 `chore(release): v{version}`、标签 `v{version}`，随后自动 push 分支与标签。
+
+`.github/workflows/release.yml` 由 `v*` 标签触发（也支持 `workflow_dispatch` 手动重发）：
+
+1. 读 `plugin.json` 版本，校验标签名与版本一致（不一致直接失败）。
+2. 写入 `updateUrl`（`main` 分支上的 `plugin.json`）与 `download_url`（本版本 Release 资产），使打进 zip 的清单自带更新信息。
+3. `pnpm run verify` → `pnpm run build` → 校验 `dist/_build`。
+4. 创建/覆盖 GitHub Release，上传 `dist/<entryPath>.jsplugin.zip`。
+5. 提交回写后的 `plugin.json`（`chore(release): 回写 v<version> 更新地址`），宿主据此检查更新。
+
+`plugin.json` 的 `entryHash` / `zipHash` 由构建工具生成，**不要手填**。
 
 ---
 
