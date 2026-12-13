@@ -1,11 +1,14 @@
 /* ============================================================
-   路径工具：音乐根目录推导 + 绝对路径 / music:// / 相对路径互转
+   路径工具：音乐根目录推导 + 相对路径 / music:// / 绝对路径互转
 
-   宿主事实（见 internal/models/models.go 与 jsplugin 桥接）：
-   - songs.list 返回的 Song.file_path 是宿主机绝对路径（如 /music/Album/a.mp3）
+   宿主事实（见 internal/jsplugin/api_bridge_fs.go）：
+   - music_path 配置就是一段目录名，宿主返回的 path 是相对值（如 "music"），
+     不会给出绝对路径；歌曲 file_path 同样是相对该配置的路径
+     （如 music/Album/a.mp3）
+   - songloft.fs 的 music:// 由宿主解析为 {music_path}/<rel>
    - songs.organize / organizePreview 的 target_path 必须是相对 music_path 的路径
-   - songloft.fs 的 music:// 前缀由宿主解析为 music_path 下的相对路径
-   - songloft.command.exec 是裸进程执行，不解析 music://，文件操作必须传绝对路径
+   - songloft.command.exec 是裸进程执行，不解析 music://；传入相对路径时由
+     宿主进程 cwd 解析，因此不能假定拿到的是绝对路径
    ============================================================ */
 
 import type { Song } from '@songloft/plugin-sdk'
