@@ -1,11 +1,11 @@
 /* 复制子任务的无依赖单元测试：转译真实 TS 模块并在 vm 中模拟 command/fs。
-   用法：node .trae/skills/songloft-plugin-delivery/scripts/test-copy-files.cjs */
+   用法：node scripts/test-copy-files.cjs */
 const fs = require('fs')
 const path = require('path')
 const vm = require('vm')
-const ts = require(path.resolve(__dirname, '../../../../node_modules/typescript'))
+const ts = require(path.resolve(__dirname, '../node_modules/typescript'))
 
-const root = path.resolve(__dirname, '../../../../')
+const root = path.resolve(__dirname, '../')
 function transpile(relativePath) {
   const source = fs.readFileSync(path.join(root, relativePath), 'utf8')
   return ts.transpileModule(source, {

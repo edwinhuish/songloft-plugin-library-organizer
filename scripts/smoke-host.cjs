@@ -1,12 +1,12 @@
 /* 无依赖宿主冒烟：在 vm 中加载 dist/_build/main.js，模拟 songloft 桥接。
-   用法：先 npm run build，再 node .trae/skills/songloft-plugin-delivery/scripts/smoke-host.cjs
+   用法：先 npm run build，再 node scripts/smoke-host.cjs
    只验证路由/请求体/存储调用，不执行真实 ffmpeg 或写真实曲库。 */
 const fs = require('fs')
 const vm = require('vm')
 const path = require('path')
 
-// scripts/ → skill/ → skills/ → .trae/ → 仓库根
-const root = path.resolve(__dirname, '../../../../')
+// scripts/ → 仓库根
+const root = path.resolve(__dirname, '../')
 const code = fs.readFileSync(path.join(root, 'dist/_build/main.js'), 'utf8')
 
 const storage = new Map()

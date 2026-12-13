@@ -1,11 +1,11 @@
 /* 曲库同步/延迟删源故障注入测试。
-   用法：node .trae/skills/songloft-plugin-delivery/scripts/test-library-sync.cjs */
+   用法：node scripts/test-library-sync.cjs */
 const fs = require('fs')
 const path = require('path')
 const vm = require('vm')
-const ts = require(path.resolve(__dirname, '../../../../node_modules/typescript'))
+const ts = require(path.resolve(__dirname, '../node_modules/typescript'))
 
-const root = path.resolve(__dirname, '../../../../')
+const root = path.resolve(__dirname, '../')
 let pass = 0
 let fail = 0
 function check(name, condition, extra) {

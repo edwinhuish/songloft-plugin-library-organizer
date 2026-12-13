@@ -1,10 +1,10 @@
 /* 响度同路径替换的备份/回滚故障注入测试。
-   用法：node .trae/skills/songloft-plugin-delivery/scripts/test-loudness-rollback.cjs */
+   用法：node scripts/test-loudness-rollback.cjs */
 const fs = require('fs')
 const path = require('path')
 const vm = require('vm')
-const ts = require(path.resolve(__dirname, '../../../../node_modules/typescript'))
-const root = path.resolve(__dirname, '../../../../')
+const ts = require(path.resolve(__dirname, '../node_modules/typescript'))
+const root = path.resolve(__dirname, '../')
 
 let pass = 0
 let fail = 0

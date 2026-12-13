@@ -1,10 +1,10 @@
 /* 日志聚合纯函数测试：转译真实 TS，并把 @/ 类型 import 擦除后执行。
-   用法：node .trae/skills/songloft-plugin-delivery/scripts/test-log-grouping.cjs */
+   用法：node scripts/test-log-grouping.cjs */
 const fs = require('fs')
 const path = require('path')
 const vm = require('vm')
-const ts = require(path.resolve(__dirname, '../../../../node_modules/typescript'))
-const root = path.resolve(__dirname, '../../../../')
+const ts = require(path.resolve(__dirname, '../node_modules/typescript'))
+const root = path.resolve(__dirname, '../')
 
 let pass = 0
 let fail = 0
