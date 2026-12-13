@@ -552,6 +552,9 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
     const outcome = await normalizeFileLoudness(abs, format, options, rootAbs)
     if (outcome.status === 'ok') {
       normalized += 1
+      if (outcome.warning) {
+        entries.push(entry('warn', 'loudness', `${displayName}：${outcome.warning}`))
+      }
       if (outcome.fromLufs !== null) {
         entries.push(
           entry(

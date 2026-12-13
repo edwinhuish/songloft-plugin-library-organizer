@@ -39,6 +39,19 @@ function encoderForFormat(format: string): string[] | null {
 }
 const LOSSY_FORMATS = new Set(['MP3', 'OGG', 'AAC', 'WMA', 'M4A'])
 
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/** 清理确定由本次运行生成的临时文件；清理失败只影响残留，不覆盖原始错误 */
+async function safeRemove(path: string, rootAbs: string | null): Promise<void> {
+  try {
+    await removeMusicFile(path, rootAbs)
+  } catch {
+    // 调用方会在必要时报告原错误；这里不能再抛出第二个异常掩盖它。
+  }
+}
+
 export type LoudnessOptions = {
   /** 目标响度文案（来自设置项），无法识别时按 -14 LUFS */
   target: string
@@ -49,7 +62,13 @@ export type LoudnessOptions = {
 }
 
 export type LoudnessOutcome =
-  | { status: 'ok'; fromLufs: number | null; toLufs: number }
+  | {
+      status: 'ok'
+      fromLufs: number | null
+      toLufs: number
+      warning?: string
+      backupPath?: string
+    }
   | { status: 'skipped'; reason: string }
   | { status: 'error'; message: string }
 
@@ -125,7 +144,9 @@ export async function normalizeFileLoudness(
   const lufs = TARGET_LUFS[options.target] ?? -14
   // 与设置控件默认值一致（min=-6）；未显式配置时使用 -1 会造成界面与实际不符
   const peak = options.peak ?? -6
-  const tmpPath = absPath.replace(/(\.[^.]+)$/, '.loudnorm.tmp$1')
+  const suffix = `.loudnorm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const tmpPath = absPath.replace(/(\.[^.]+)$/, `${suffix}.tmp$1`)
+  const backupPath = absPath.replace(/(\.[^.]+)$/, `${suffix}.bak$1`)
 
   // 第一遍：-f null 只测量，输出丢弃
   const measure = await songloft.command.exec(
@@ -155,7 +176,7 @@ export async function normalizeFileLoudness(
     [
       '-hide_banner',
       '-nostats',
-      '-y',
+      '-n',
       '-i',
       absPath,
       '-af',
@@ -177,23 +198,48 @@ export async function normalizeFileLoudness(
       // 清理失败不影响错误上报
     }
     const hint = second.stderr.trim().split('\n').slice(-2).join(' ').slice(0, 200)
-    return { status: 'error', message: `响度写入失败${hint ? `：${hint}` : ''}` }
+    return {
+      status: 'error',
+      message: `响度写入失败${hint ? `：${hint}` : ''}；原文件未改动，临时输出已清理`,
+    }
   }
 
-  // 用归一化后的文件替换原文件。fs.rename 在同盘是原子替换，
-  // 跨盘走宿主复制+删除；失败时保留原文件并清理临时产物。
+  // 先把原文件移到唯一备份名，再把新文件移到原路径。
+  // 不能直接让 rename(tmp, original) 覆盖：跨设备复制+删除并非原子操作，
+  // 一旦中途失败，原路径可能已经变成新文件，无法判断旧文件是否还在。
+  try {
+    await renameMusicFile(absPath, backupPath, rootAbs)
+  } catch (err) {
+    await safeRemove(tmpPath, rootAbs)
+    return {
+      status: 'error',
+      message: `无法创建原文件备份，未改动原文件：${errorText(err)}`,
+    }
+  }
+
   try {
     await renameMusicFile(tmpPath, absPath, rootAbs)
   } catch (err) {
+    // 优先把备份移回原路径；回退失败时保留备份供人工恢复。
+    let rollbackError = ''
     try {
-      await removeMusicFile(tmpPath, rootAbs)
-    } catch {
-      // ignore
+      await renameMusicFile(backupPath, absPath, rootAbs)
+    } catch (rollbackErr) {
+      rollbackError = `；原文件恢复失败，完整备份保留在 ${backupPath}（${errorText(rollbackErr)}）`
     }
+    await safeRemove(tmpPath, rootAbs)
     return {
       status: 'error',
-      message: `临时文件替换失败：${err instanceof Error ? err.message : String(err)}`,
+      message: `新文件替换失败，已尝试恢复原文件${rollbackError}：${errorText(err)}`,
     }
+  }
+
+  let warning: string | undefined
+  try {
+    await removeMusicFile(backupPath, rootAbs)
+  } catch (err) {
+    // 新文件已经就位；备份残留不回滚整个成功操作，但必须明确告知路径。
+    warning = `归一化已完成，但旧文件备份未能删除：${backupPath}（${errorText(err)}）`
   }
 
   const fromLufs = Number.parseFloat(measured.input_i)
@@ -201,5 +247,7 @@ export async function normalizeFileLoudness(
     status: 'ok',
     fromLufs: Number.isFinite(fromLufs) ? fromLufs : null,
     toLufs: lufs,
+    warning,
+    backupPath: warning ? backupPath : undefined,
   }
 }
