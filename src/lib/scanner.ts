@@ -105,15 +105,18 @@ type HostSongLike = {
 export async function listMusicDir(dirRel: string, preload = true): Promise<ScanEntry[]> {
   const excludes = await getHostScanExcludes()
   const entries = (await readDirOnce(dirRel)) ?? []
+  // music:// 的根就是 music_path 本身，读到的条目相对路径即条目名；
+  // 宿主排除路径带 "music/" 前缀，需要额外按该前缀再匹配一次
+  const rootPrefix = /^music\/(.+)$/.exec((await resolveMusicRoot()) ?? '')?.[1]
   const topLevel = dirRel === ''
   const out: ScanEntry[] = []
   for (const e of entries) {
     // 防止异常名称拼出 .. 路径；宿主 fs 也会做穿越校验，这里提前跳过
     if (!isSafeEntryName(e.name)) continue
     if (topLevel && e.isDir && SKIP_TOP_DIRS.has(e.name)) continue
-    const relPath = dirRel === '' ? e.name : `${dirRel}/${e.name}`
-    if (isExcludedByHost(relPath, excludes)) continue
-    out.push({ relPath, name: e.name, isDir: e.isDir })
+    if (isExcludedByHost(e.name, excludes)) continue
+    if (rootPrefix && isExcludedByHost(`${rootPrefix}/${e.name}`, excludes)) continue
+    out.push({ relPath: e.name, name: e.name, isDir: e.isDir })
   }
   if (preload) await preloadChildFlags(out, excludes)
   return out
@@ -127,16 +130,19 @@ export async function listMusicDir(dirRel: string, preload = true): Promise<Scan
 async function preloadChildFlags(entries: ScanEntry[], excludes: HostScanExcludes): Promise<void> {
   const dirs = entries.filter((e) => e.isDir).slice(0, PRELOAD_DIR_LIMIT)
   for (const e of dirs) e.hasChildren = false
+  // music:// 的根就是 music_path 本身，不再多套一层同名目录；
+  // 宿主配置里 "music/downloads" 这类排除项要换算成相对音乐根的 "downloads"
+  const rootPrefix = /^music\/(.+)$/.exec((await resolveMusicRoot()) ?? '')?.[1]
   for (let i = 0; i < dirs.length; i += PRELOAD_CONCURRENCY) {
     await Promise.all(
       dirs.slice(i, i + PRELOAD_CONCURRENCY).map(async (entry) => {
         const children = (await readDirOnce(entry.relPath)) ?? []
-        entry.hasChildren = children.some(
-          (candidate) =>
-            candidate.isDir &&
-            isSafeEntryName(candidate.name) &&
-            !isExcludedByHost(`${entry.relPath}/${candidate.name}`, excludes),
-        )
+        entry.hasChildren = children.some((candidate) => {
+          if (!candidate.isDir || !isSafeEntryName(candidate.name)) return false
+          const childRel = `${entry.relPath}/${candidate.name}`
+          if (isExcludedByHost(childRel, excludes)) return false
+          return !(rootPrefix && isExcludedByHost(`${rootPrefix}/${childRel}`, excludes))
+        })
       }),
     )
     // 让出 VM：宿主按请求 FIFO 派发到同一 VM，长循环必须留空档
@@ -151,6 +157,7 @@ async function preloadChildFlags(entries: ScanEntry[], excludes: HostScanExclude
 async function walk(rootRel: string, out: ScanEntry[]): Promise<void> {
   const queue: string[] = [rootRel]
   const visited = new Set<string>()
+  // listMusicDir 返回的是相对 music:// 根的路径，递归时需补回起点前缀
   while (queue.length > 0) {
     const dirRel = queue.shift()!
     if (visited.has(dirRel)) continue
@@ -159,8 +166,9 @@ async function walk(rootRel: string, out: ScanEntry[]): Promise<void> {
     // 递归扫描本身会走到下一层，无需预读
     const children = await listMusicDir(dirRel, false)
     for (const e of children) {
-      out.push(e)
-      if (e.isDir) queue.push(e.relPath)
+      const relPath = dirRel === '' ? e.name : `${dirRel}/${e.relPath}`
+      out.push({ ...e, relPath })
+      if (e.isDir) queue.push(relPath)
     }
     // 让出 VM：宿主按请求 FIFO 派发到同一 VM，长循环必须留出空档，
     // 否则设置页的配置读取会排在整个扫描之后（实测等待十余秒）。
@@ -185,13 +193,13 @@ type ScanResult = {
  * hostSongs 由调用方传入（避免本模块重复拉全量）。
  */
 export async function scanLibrary(hostSongs: HostSongLike[]): Promise<ScanResult> {
-  const rootAbs = await resolveMusicRoot()
+  const root = await resolveMusicRoot()
   const entries = await scanMusicRoot()
 
   const tree: FolderNode = {
     id: 'root',
-    name: rootAbs ? rootAbs.split('/').pop() || '音乐' : '音乐',
-    path: rootAbs ?? 'music://',
+    name: root ? root.split('/').pop() || '音乐' : '音乐',
+    path: root ?? 'music://',
     children: [],
   }
 
@@ -206,7 +214,7 @@ export async function scanLibrary(hostSongs: HostSongLike[]): Promise<ScanResult
     const node: FolderNode = {
       id: folderId(e.relPath),
       name: e.name,
-      path: rootAbs ? `${rootAbs}/${e.relPath}` : `music://${e.relPath}`,
+      path: root ? `${root}/${e.relPath}` : `music://${e.relPath}`,
       children: [],
     }
     dirNodes.set(e.relPath, node)
