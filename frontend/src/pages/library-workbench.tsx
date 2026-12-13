@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType } from 'react'
 import { FileWarning, FolderSearch, HardDrive, ListMusic, RefreshCw, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -49,6 +49,12 @@ export function LibraryWorkbenchPage() {
   }>({ owner: [], ids: [] })
   /** 控制栏是否被用户手动收起；选择变化时自动恢复显示 */
   const [toolbarDismissed, setToolbarDismissed] = useState(false)
+  /** 悬浮控制栏/抽屉的顶部视口坐标；null 表示无遮挡 */
+  const [toolbarOverlayTop, setToolbarOverlayTop] = useState<number | null>(null)
+  // 保持回调引用稳定，避免浮层测量 effect 因页面重渲染而反复解绑
+  const handleToolbarOverlayTopChange = useCallback((top: number | null) => {
+    setToolbarOverlayTop((prev) => (prev === top ? prev : top))
+  }, [])
   /** 当前批量操作运行态；非 null 时轮询进度并禁用重复提交 */
   const [actionRun, setActionRun] = useState<CurrentRun | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -417,6 +423,7 @@ export function LibraryWorkbenchPage() {
               selectedIds={selectedTrackIds}
               onToggle={toggleTrack}
               onToggleAll={toggleAllTracks}
+              overlayTop={toolbarOverlayTop}
             />
           ) : (
             <EmptyState
@@ -449,6 +456,7 @@ export function LibraryWorkbenchPage() {
           selectedFolders={selectedFolders}
           onAction={(action, values) => void submitAction(action, values)}
           onClose={() => setToolbarDismissed(true)}
+          onOverlayTopChange={handleToolbarOverlayTopChange}
         />
       )}
     </div>

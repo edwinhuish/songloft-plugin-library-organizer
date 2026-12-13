@@ -84,6 +84,8 @@ type SelectionToolbarProps = {
   /** 用户在抽屉中确认执行；values 为该操作的表单原始值 */
   onAction: (action: BatchActionKey, values: Record<string, SettingValue>) => void
   onClose: () => void
+  /** 上报整个悬浮层（含抽屉）的上沿位置；卸载时回传 null */
+  onOverlayTopChange?: (top: number | null) => void
 }
 
 export function SelectionToolbar({
@@ -92,6 +94,7 @@ export function SelectionToolbar({
   tracksSelected,
   onAction,
   onClose,
+  onOverlayTopChange,
 }: SelectionToolbarProps) {
   const selectedCount = selectedTracks.length
   /** 抽屉里正在配置的操作；null 表示抽屉关闭 */
@@ -171,6 +174,34 @@ export function SelectionToolbar({
     return () => observer.disconnect()
     // 选中数量变化会改变统计文案宽度，需重新计算可容纳的按钮数
   }, [recalc, selectedCount, selectedFolders.length])
+
+  // 抽屉展开、窗口缩放或换行都会改变浮层上沿；只上报坐标，具体让多少空间由表格计算
+  useLayoutEffect(() => {
+    const wrapper = wrapperRef.current
+    if (!wrapper || !onOverlayTopChange) return
+
+    // 表格自身滚动不会改变浮层位置；坐标不变时不触发整页重渲染
+    let lastTop: number | null = null
+    const updateTop = () => {
+      const nextTop = Math.round(wrapper.getBoundingClientRect().top * 100) / 100
+      if (nextTop === lastTop) return
+      lastTop = nextTop
+      onOverlayTopChange(nextTop)
+    }
+    updateTop()
+    const observer = new ResizeObserver(updateTop)
+    observer.observe(wrapper)
+    window.addEventListener('resize', updateTop)
+    // 移动端页面本身也会滚动，浮层 fixed 而表格位置会随页面变化
+    document.addEventListener('scroll', updateTop, true)
+
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', updateTop)
+      document.removeEventListener('scroll', updateTop, true)
+      onOverlayTopChange(null)
+    }
+  }, [onOverlayTopChange])
 
   const hiddenActions = ACTIONS.slice(visibleCount)
   const activeAction = ACTIONS.find((action) => action.key === configuring) ?? null
