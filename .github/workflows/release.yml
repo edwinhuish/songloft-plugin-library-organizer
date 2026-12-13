@@ -18,12 +18,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      # 检出 main 而非标签提交：bumpp 提交与打标签是同一次推送，二者一致；
-      # 而末尾回写更新地址需要能直接 push 回 main
+      # 默认检出触发提交（标签推送即 v* 标签指向的提交），保证打包代码与版本号同源；
+      # 末尾回写清单时再 rebase 到 main 上推送
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 0
 
       - name: Setup pnpm
@@ -102,17 +101,20 @@ jobs:
               --notes "曲库整理插件 ${TAG}"
           fi
 
-      # 宿主按 updateUrl 读取 main 上的清单比对版本，因此需要把地址提交回仓库
+      # 宿主按 updateUrl 读取 main 上的清单比对版本，因此需要把地址提交回仓库。
+      # 检出的是标签提交（detached HEAD），先切分支再 rebase 到最新 main，避免覆盖打版后新增的提交
       - name: Commit manifest update
         env:
           VERSION: ${{ steps.manifest.outputs.version }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B release-manifest
           git add plugin.json
           if git diff --staged --quiet; then
             echo "清单无变化，跳过提交"
             exit 0
           fi
           git commit -m "chore(release): 回写 v${VERSION} 更新地址"
+          git pull --rebase origin main
           git push origin HEAD:main
