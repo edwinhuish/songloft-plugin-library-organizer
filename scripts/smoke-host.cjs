@@ -19,7 +19,7 @@ const songs = [
     artist: '歌手',
     album: '专辑',
     duration: 120,
-    file_path: '/music/Album/01.mp3',
+    file_path: 'music/Album/01.mp3',
     file_size: 4_000_000,
     bit_rate: 320_000,
     sample_rate: 44100,
@@ -40,7 +40,22 @@ const sandbox = {
   clearTimeout,
   setInterval: () => 0,
   clearInterval: () => {},
-  fetch: async () => ({ ok: false, status: 599, json: async () => ({}) }),
+  fetch: async (_url) => {
+    // 模拟宿主 settings 接口：music_path 是相对目录名 "music"，
+    // music:// 根 = 音乐目录本身；exclude_paths 首段是音乐目录名
+    if (String(_url).includes('/api/v1/settings/music-path')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          path: 'music',
+          exclude_dirs: [],
+          exclude_paths: ['music/@eaDir'],
+        }),
+      }
+    }
+    return { ok: false, status: 599, json: async () => ({}) }
+  },
   URLSearchParams,
   URL,
   TextEncoder,
@@ -73,10 +88,12 @@ const fsMock = {
   writeFile: async (p, content) => void files.set(p, String(content)),
   appendFile: async (p, content) => void files.set(p, (files.get(p) ?? '') + content),
   readdir: async (p) => {
-    // Album / Downloads 是空目录（无子目录），Series 有多级子目录，
-    // 用来验证目录树预读出的 hasChildren（决定是否显示展开箭头）
+    // music:// 根就是音乐目录本身：一级子目录含曲库容器 music 与 downloads。
+    // Album / Downloads 是无子目录的目录（展开后前端移除箭头），Series 有多级子目录
     if (p === 'music://')
       return [
+        { name: 'music', isDir: true },
+        { name: 'downloads', isDir: true },
         { name: 'Album', isDir: true },
         { name: 'Downloads', isDir: true },
         { name: 'Series', isDir: true },
@@ -102,6 +119,10 @@ const fsMock = {
 
 sandbox.songloft = {
   log: { info() {}, warn() {}, error() {} },
+  plugin: {
+    getToken: async () => 'mock-token',
+    getHostUrl: async () => 'http://mock-host',
+  },
   storage: {
     get: async (k) => (storage.has(k) ? storage.get(k) : null),
     set: async (k, v) => void storage.set(k, v),
@@ -123,7 +144,7 @@ sandbox.songloft = {
         patch,
       ),
     organize: async () => [{ id: 1, status: 'ok' }],
-    localLibrary: async () => ({ root: '/music' }),
+    localLibrary: async () => ({ root: 'music' }),
   },
   command: {
     exec: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
@@ -202,25 +223,24 @@ function check(name, cond, extra) {
   r = await call('GET', '/api/library/tree')
   const treeChildren = r.json?.tree?.children ?? []
   check(
-    'tree lists only top-level dirs',
+    'tree lists top-level dirs (music/downloads/Album/Downloads/Series)',
     r.status === 200 &&
-      treeChildren.length === 3 &&
-      treeChildren[0].name === 'Album' &&
-      treeChildren[2].name === 'Series',
-    r,
+      treeChildren.length === 5 &&
+      treeChildren[0].name === 'music' &&
+      treeChildren[1].name === 'downloads' &&
+      treeChildren[4].name === 'Series',
+    treeChildren.map((c) => c.name),
   )
   check(
-    'tree marks empty dirs as hasChildren=false (no expand arrow)',
-    treeChildren.find((c) => c.name === 'Album')?.hasChildren === false &&
-      treeChildren.find((c) => c.name === 'Downloads')?.hasChildren === false &&
-      treeChildren.find((c) => c.name === 'Series')?.hasChildren === true,
+    'tree does not preload hasChildren (lazy, arrow removed on expand)',
+    treeChildren.every((c) => c.hasChildren === undefined),
     treeChildren.map((c) => `${c.name}:${c.hasChildren}`),
   )
 
   r = await call('GET', '/api/library/dirs?path=Series')
   check(
-    'dirs preloads next level hasChildren',
-    r.status === 200 && r.json.dirs.length === 1 && r.json.dirs[0].hasChildren === false,
+    'dirs lists next level without preload',
+    r.status === 200 && r.json.dirs.length === 1 && r.json.dirs[0].hasChildren === undefined,
     r.json?.dirs,
   )
 

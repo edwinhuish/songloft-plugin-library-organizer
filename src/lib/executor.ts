@@ -4,8 +4,7 @@
    ============================================================ */
 
 import { appendTaskRunLog } from './logger'
-import { acquireRunLock, getRunOwner, releaseRunLock } from './run-lock'
-import { invalidateScanCache } from './scanner'
+import { releaseRunLock, acquireRunLock, getRunOwner } from './run-lock'
 import { shouldAutoDisable } from './schedule-due'
 import { appendRunSummary, genId, getTasks, setTasks } from './storage'
 import { SUBTASK_ADAPTERS } from './subtasks'
@@ -172,8 +171,6 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
   })
 
   current = null
-  // 子任务可能重命名/移动/新增文件，下一次曲库请求必须重新扫描
-  invalidateScanCache()
 
   // 写批次日志 + 摘要 + 更新 lastRunAt
   const duration = humanDuration(finishedAt.getTime() - startedAt.getTime())

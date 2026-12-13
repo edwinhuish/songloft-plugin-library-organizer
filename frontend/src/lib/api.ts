@@ -288,24 +288,20 @@ export type LogsResponse = {
   total: number
 }
 
-/** GET /api/library/tree 响应 */
+/** GET /api/library/tree 响应（music:// 根即音乐目录，无容器前缀） */
 export type LibraryTreeResponse = {
   tree: FolderNode
   trackCount: number
-  /** 曲库根目录绝对路径；宿主未配置时为 null */
-  musicPath: string | null
 }
 
-/** GET /api/library/dirs 响应：某目录的直接子目录（hasChildren 由后端预读一层得出） */
+/** GET /api/library/dirs 响应：某目录的直接子目录 */
 export type LibraryDirsResponse = {
   dirs: Array<{
     id: string
     name: string
     path: string
     relPath: string
-    hasChildren?: boolean
   }>
-  musicPath: string | null
 }
 
 /** GET /api/library/tracks 响应 */
@@ -375,11 +371,11 @@ async function mockBootstrap(): Promise<BootstrapResponse> {
   }
 }
 
-/** 曲库文件夹树 + 根目录绝对路径（只含一级子目录，其余层级按需加载） */
+/** 曲库文件夹树（只含一级子目录，其余层级按需加载） */
 export async function fetchLibraryTree(): Promise<LibraryTreeResponse> {
   if (apiMode === 'mock') {
     const { folderTree, tracks } = await import('@/data/mock-data')
-    return { tree: folderTree, trackCount: tracks.length, musicPath: folderTree.path }
+    return { tree: folderTree, trackCount: tracks.length }
   }
   return request<LibraryTreeResponse>('GET', '/api/library/tree')
 }
@@ -394,9 +390,8 @@ export async function fetchLibraryDirs(relPath: string): Promise<LibraryDirsResp
       name: child.name,
       path: child.path,
       relPath: toMockRelPath(child.path, folderTree.path),
-      hasChildren: (child.children?.length ?? 0) > 0,
     }))
-    return { dirs, musicPath: folderTree.path }
+    return { dirs }
   }
   const search = new URLSearchParams()
   if (relPath) search.set('path', relPath)

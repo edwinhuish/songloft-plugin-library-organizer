@@ -1,22 +1,21 @@
 /* ============================================================
    宿主扫描配置读取：music_path 的目录值与排除规则
 
-   宿主自身的曲库扫描会跳过 music_path 配置里的 exclude_dirs /
-   exclude_paths（@eaDir、#recycle、downloads 等）。插件此前只写死了
-   attachments 与 .@#local，其余排除目录仍会被递归遍历，既慢又会把
-   宿主的回收站/缩略图目录当成用户曲库展示出来。
-
-   这里通过宿主主 API 读取同一份配置，同时用它确定音乐根目录本身
-   （配置里的 path 可能就是 "music" 这种相对目录名），失败时静默回退。
+   宿主语义（用户确认，以 192.168.23.51 服务器为准）：
+   - path：相对宿主进程 cwd（/app）的音乐目录名，如 "music" = /app/music。
+     music:// URI 的根就是这个目录本身（music://A-Lin = /app/music/A-Lin）。
+   - exclude_dirs：目录名黑名单，任意层级命中即跳过
+   - exclude_paths：相对音乐目录（/app/music）的相对路径，一致即忽略，
+     如 "music/attachments" 表示 /app/music/music/attachments。
+   - auto_create_exclude_dirs：仅「创建歌单」场景排除，列目录/扫描曲库不适用。
    ============================================================ */
-
-/** 排除规则缓存：宿主配置改动不频繁，避免每次 readdir 都打一次宿主 API */
-const CONFIG_TTL_MS = 5 * 60 * 1000
 
 type HostMusicPathConfig = {
   path?: string
   exclude_dirs?: unknown
   exclude_paths?: unknown
+  /** 宿主「创建歌单」场景自动排除的目录名；列目录/扫描曲库不适用，忽略 */
+  auto_create_exclude_dirs?: unknown
 }
 
 export type HostScanExcludes = {
@@ -32,8 +31,9 @@ type HostMusicPath = {
   excludes: HostScanExcludes
 }
 
-/** 缓存 Promise 而非结果：并发 readdir 与音乐根推导共用同一次宿主请求 */
-let cache: { at: number; promise: Promise<HostMusicPath> } | null = null
+/** 缓存 Promise 而非结果：并发 readdir 与音乐根推导共用同一次宿主请求；
+ *  完成后立即清空，不做时间缓存——宿主配置改动必须实时生效 */
+let cache: { promise: Promise<HostMusicPath> } | null = null
 
 function toStringList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
@@ -91,12 +91,15 @@ async function fetchHostMusicPath(): Promise<HostMusicPath> {
   return value
 }
 
+/** 并发去重共享：同一 tick 的多个 readdir 只打一次宿主 API，完成即清空 */
 function loadHostMusicPath(): Promise<HostMusicPath> {
-  const now = Date.now()
-  if (cache && now - cache.at < CONFIG_TTL_MS) return cache.promise
-  const promise = fetchHostMusicPath()
-  cache = { at: now, promise }
-  return promise
+  if (!cache) {
+    const promise = fetchHostMusicPath().finally(() => {
+      if (cache?.promise === promise) cache = null
+    })
+    cache = { promise }
+  }
+  return cache.promise
 }
 
 /** 宿主配置的音乐根；未配置或读取失败时为 null */

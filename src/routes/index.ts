@@ -253,54 +253,49 @@ route('GET', '/api/bootstrap', async () => {
 route('GET', '/api/stats', async () => {
   const hostSongs = await fetchHostSongs()
   const { tree, tracks } = await getOrScanLibrary(hostSongs)
-  const stats = buildLibraryStats(
-    tracks,
-    countFolders(tree),
-    tree.path === 'music://' ? null : tree.path,
-  )
+  const stats = buildLibraryStats(tracks, countFolders(tree), (await resolveMusicRoot()) ?? null)
   return jsonResponse({ stats })
 })
 
 /**
  * 目录树按层懒加载：只 readdir 一层，前端展开哪个目录再请求哪个。
  * 完整递归遍历 music:// 需要遍历数万个目录，是全库扫描耗时的主要来源。
- * 每层顺带预读一层子目录（hasChildren），让前端能隐藏空目录的展开箭头。
+ * 不做 hasChildren 预读：展开无子目录的目录时前端移除展开箭头即可。
+ *
+ * music:// 根就是音乐目录本身；path 为空列根，否则列对应子目录。
  */
 route('GET', '/api/library/dirs', async (req) => {
   const url = parseUrl(req)
   const rel = url.searchParams.get('path') ?? ''
-  const musicRoot = await resolveMusicRoot()
   if (!isSafeLibraryRelative(rel)) return jsonResponse({ error: '目录路径非法' }, 400)
   const entries = await listMusicDir(rel)
   const dirs = entries
     .filter((e) => e.isDir)
     .map((e) => ({
-      id: folderId(e.relPath),
+      id: folderId(rel === '' ? e.name : `${rel}/${e.name}`),
       name: e.name,
-      path: musicRoot ? `${musicRoot}/${e.relPath}` : `music://${e.relPath}`,
-      relPath: e.relPath,
-      hasChildren: e.hasChildren,
+      path: `music://${rel === '' ? e.name : `${rel}/${e.name}`}`,
+      relPath: rel === '' ? e.name : `${rel}/${e.name}`,
     }))
-  return jsonResponse({ dirs, musicPath: musicRoot })
+  return jsonResponse({ dirs })
 })
 
 route('GET', '/api/library/tree', async () => {
-  const musicRoot = await resolveMusicRoot()
-  // 只列根目录下的一级子目录：首屏立即返回，其余层级由 /api/library/dirs 按需加载
+  // 首屏只列 music:// 根（音乐目录）的一级子目录：music、downloads 等
   const dirs = (await listMusicDir('')).filter((e) => e.isDir)
   const tree: FolderNode = {
     id: 'root',
-    name: musicRoot ? musicRoot.split('/').pop() || '音乐' : '音乐',
-    path: musicRoot ?? 'music://',
+    name: '音乐',
+    path: 'music://',
     children: dirs.map((e) => ({
-      id: folderId(e.relPath),
+      id: folderId(e.name),
       name: e.name,
-      path: musicRoot ? `${musicRoot}/${e.relPath}` : `music://${e.relPath}`,
-      hasChildren: e.hasChildren,
+      path: `music://${e.name}`,
+      relPath: e.name,
       children: [],
     })),
   }
-  return jsonResponse({ tree, musicPath: musicRoot })
+  return jsonResponse({ tree })
 })
 
 /** 曲目清单：只扫描请求的目录（含子目录）；未指定目录时返回空清单 */

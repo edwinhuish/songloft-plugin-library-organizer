@@ -26,15 +26,14 @@ const EMPTY_TREE: FolderNode = { id: '', name: '', path: '', children: [] }
 /** 稳定的空曲目列表，避免 useMemo 依赖每次渲染都变 */
 const NO_TRACKS: Track[] = []
 
-/** 绝对路径 → 相对曲库根的路径（后端按相对路径扫描） */
-function relOf(path: string, musicPath: string | null): string {
-  if (!musicPath) return path.startsWith('music://') ? path.slice('music://'.length) : path
-  return path.startsWith(`${musicPath}/`) ? path.slice(musicPath.length + 1) : path
+/** music:// 路径 → 相对曲库根的路径（后端按相对路径扫描） */
+function relOf(path: string): string {
+  return path.startsWith('music://') ? path.slice('music://'.length) : path
 }
 
 /** 把懒加载到的子目录挂到指定节点上（不可变更新，保留其它分支引用） */
 function fillChildren(root: FolderNode, id: string, children: FolderNode[]): FolderNode {
-  if (root.id === id) return { ...root, children }
+  if (root.id === id) return { ...root, children, expandedOnce: true }
   if (!root.children || root.children.length === 0) return root
   return { ...root, children: root.children.map((child) => fillChildren(child, id, children)) }
 }
@@ -50,7 +49,7 @@ function topLevelRelPaths(selectedIds: string[], relPaths: Record<string, string
 /** 目录树首屏：只加载根与一级子目录；reloadKey 表示这批结果对应的重载批次 */
 type TreeState =
   | { key: number; status: 'loading' }
-  | { key: number; status: 'ready'; tree: FolderNode; musicPath: string | null }
+  | { key: number; status: 'ready'; tree: FolderNode }
   | { key: number; status: 'error'; error: string }
 
 /** 已勾选目录下的曲目清单（按请求批次号区分「加载中」与「已就绪」） */
@@ -149,11 +148,11 @@ export function LibraryWorkbenchPage() {
         const paths: Record<string, string> = {}
         const collect = (node: FolderNode, rel: string) => {
           paths[node.id] = rel
-          for (const child of node.children ?? []) collect(child, relOf(child.path, res.musicPath))
+          for (const child of node.children ?? []) collect(child, relOf(child.path))
         }
         collect(res.tree, '')
         setRelPaths(paths)
-        setTreeState({ key: reloadKey, status: 'ready', tree: res.tree, musicPath: res.musicPath })
+        setTreeState({ key: reloadKey, status: 'ready', tree: res.tree })
       })
       .catch((err: unknown) => {
         if (!alive) return
@@ -171,10 +170,8 @@ export function LibraryWorkbenchPage() {
   /** 展开目录时按需加载其子目录，结果合并进树（同 id 节点只补一次） */
   const loadDirs = useCallback(
     (node: FolderNode) => {
-      if (node.children && node.children.length > 0) return
-      const rel =
-        relPaths[node.id] ??
-        relOf(node.path, treeState.status === 'ready' ? treeState.musicPath : null)
+      if (node.expandedOnce) return
+      const rel = relPaths[node.id] ?? relOf(node.path)
       setLoadingDirs((prev) => (prev.includes(node.id) ? prev : [...prev, node.id]))
       fetchLibraryDirs(rel)
         .then((res) => {
@@ -194,7 +191,6 @@ export function LibraryWorkbenchPage() {
                   id: dir.id,
                   name: dir.name,
                   path: dir.path,
-                  hasChildren: dir.hasChildren,
                   children: [],
                 })),
               ),
@@ -224,9 +220,24 @@ export function LibraryWorkbenchPage() {
     if (!tracksKey) return
     let alive = true
     const rels = tracksKey.split('|')
-    fetchLibraryTracks(rels)
-      .then((res) => {
-        if (alive) setTracks({ key: tracksKey, status: 'ready', tracks: res.tracks })
+    // 全选时一次请求可能递归整个曲库（数万目录），超过宿主 30s 调用上限
+    // 会 504。按目录数分批并发请求，每批控制在秒级，全部完成后合并去重。
+    const BATCH = 50
+    const batches: string[][] = []
+    for (let i = 0; i < rels.length; i += BATCH) batches.push(rels.slice(i, i + BATCH))
+    Promise.all(batches.map((b) => fetchLibraryTracks(b).then((res) => res.tracks)))
+      .then((groups) => {
+        if (!alive) return
+        const seen = new Set<string>()
+        const merged: Track[] = []
+        for (const list of groups) {
+          for (const t of list) {
+            if (seen.has(t.id)) continue
+            seen.add(t.id)
+            merged.push(t)
+          }
+        }
+        setTracks({ key: tracksKey, status: 'ready', tracks: merged })
       })
       .catch((err: unknown) => {
         if (!alive) return
@@ -443,8 +454,7 @@ export function LibraryWorkbenchPage() {
    */
   const singleSelectedRel =
     selectedFolders.length === 1
-      ? (relPaths[selectedFolders[0].id] ??
-        relOf(selectedFolders[0].path, treeState.status === 'ready' ? treeState.musicPath : null))
+      ? (relPaths[selectedFolders[0].id] ?? relOf(selectedFolders[0].path))
       : ''
   const headerSubtitle =
     selectedFolders.length === 0

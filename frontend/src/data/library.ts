@@ -12,8 +12,8 @@ export type FolderNode = {
   name: string
   /** 完整路径，用于计算「选中文件夹及其所有子文件夹」 */
   path: string
-  /** 是否还有子目录（后端预读一层得出）；undefined 表示未知，按保守策略显示箭头 */
-  hasChildren?: boolean
+  /** 展开过一次（含确认无子目录）后为 true：无子目录的节点不再显示展开箭头 */
+  expandedOnce?: boolean
   children?: FolderNode[]
 }
 

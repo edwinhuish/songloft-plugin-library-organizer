@@ -123,15 +123,15 @@ function TreeNode({
   loading: Set<string>
 }) {
   const hasChildren = Boolean(node.children && node.children.length > 0)
-  // 后端预读了一层：明确没有子目录的节点不显示展开箭头；
-  // hasChildren 为 undefined（超出预读上限）时保守显示，展开后才知真假
-  const canExpand = hasChildren || node.hasChildren !== false
+  // 无预读：展开过一次且确认没有子目录的节点移除展开箭头
+  const canExpand = hasChildren || !node.expandedOnce
   const isOpen = expanded.has(node.id)
   const isLoading = loading.has(node.id)
   const isSelected = selected.has(node.id)
   const count = countTracks(node, tracks)
   const childIds = collectFolderIds(node)
 
+  // 展开过（含确认无子目录）即视为已加载，不再重复请求；标记由 onExpand 写入
   const handleExpand = () => {
     if (!canExpand) return
     if (!isOpen) onExpand(node)
@@ -239,14 +239,6 @@ function TreeNode({
               loading={loading}
             />
           ))}
-          {!isLoading && !hasChildren && (
-            <p
-              className="py-1 text-[11.5px] text-muted-foreground/70"
-              style={{ paddingLeft: (depth + 1) * 14 + 32 }}
-            >
-              无子文件夹
-            </p>
-          )}
         </div>
       )}
     </div>
