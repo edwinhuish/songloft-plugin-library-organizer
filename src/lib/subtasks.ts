@@ -556,7 +556,7 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
   } else {
     tracks = (await scanLibrary(scanTargets)).tracks
   }
-  const { written, merged } = await writeLibraryIndex(rootAbs, tracks, mode)
+  const { written, merged, truncated } = await writeLibraryIndex(rootAbs, tracks, mode)
   entries.push(
     entry(
       'success',
@@ -566,20 +566,35 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
         : `增量索引完成：本次 ${tracks.length - merged} 首，合并保留 ${merged} 首，共 ${written} 首`,
     ),
   )
+  if (truncated > 0) {
+    entries.push(
+      entry(
+        'warn',
+        'index',
+        `索引超出单文件容量上限，已截断 ${truncated} 首（文件上限 10MB）；请缩小任务范围后全量重建`,
+      ),
+    )
+  }
 
   const cacheJobs: Promise<unknown>[] = []
   if (wantWaveform) {
     cacheJobs.push(
-      writeCacheManifest(tracks, 'waveform').then((n) =>
-        entries.push(entry('info', 'index', `波形缓存清单已更新（${n} 首待生成）`)),
-      ),
+      writeCacheManifest(tracks, 'waveform').then(({ pending, truncated }) => {
+        entries.push(entry('info', 'index', `波形缓存清单已更新（${pending} 首待生成）`))
+        if (truncated > 0) {
+          entries.push(entry('warn', 'index', `波形清单超出容量上限，已截断 ${truncated} 项`))
+        }
+      }),
     )
   }
   if (wantCover) {
     cacheJobs.push(
-      writeCacheManifest(tracks, 'cover').then((n) =>
-        entries.push(entry('info', 'index', `封面缓存清单已更新（${n} 首待生成）`)),
-      ),
+      writeCacheManifest(tracks, 'cover').then(({ pending, truncated }) => {
+        entries.push(entry('info', 'index', `封面缓存清单已更新（${pending} 首待生成）`))
+        if (truncated > 0) {
+          entries.push(entry('warn', 'index', `封面清单超出容量上限，已截断 ${truncated} 项`))
+        }
+      }),
     )
   }
   await Promise.all(cacheJobs)

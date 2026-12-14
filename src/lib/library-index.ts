@@ -29,6 +29,15 @@ export type LibraryIndex = {
 
 const INDEX_FILE = 'library-index.json'
 
+/**
+ * 宿主 fs 单文件上限 10MB：索引/清单写超限会整体失败。
+ * 2 空格缩进下每条曲目约 300-400B，15000 条约 5-6MB，留足余量；
+ * 清单是紧凑 JSON，每条路径约 80B，50000 条约 4MB。
+ * 超限截断并在结果里报告，由调用方写 warn 提醒用户缩小范围。
+ */
+const MAX_INDEX_TRACKS = 15_000
+const MAX_MANIFEST_PATHS = 50_000
+
 /** 现有索引（不存在或损坏时返回 null） */
 export async function readLibraryIndex(): Promise<LibraryIndex | null> {
   try {
@@ -63,7 +72,7 @@ export async function writeLibraryIndex(
   musicRoot: string,
   tracks: LibraryTrack[],
   mode: '增量更新' | '全量重建',
-): Promise<{ written: number; merged: number }> {
+): Promise<{ written: number; merged: number; truncated: number }> {
   let merged = 0
   let finalTracks = tracks
 
@@ -99,6 +108,10 @@ export async function writeLibraryIndex(
     }
   }
 
+  // 增量合并后可能超出容量上限：当前批次的曲目优先保留，旧的合并条目被截断
+  const truncated = Math.max(0, finalTracks.length - MAX_INDEX_TRACKS)
+  if (truncated > 0) finalTracks = finalTracks.slice(0, MAX_INDEX_TRACKS)
+
   const index: LibraryIndex = {
     generatedAt: new Date().toISOString(),
     musicRoot,
@@ -106,21 +119,23 @@ export async function writeLibraryIndex(
     tracks: toIndexTracks(finalTracks, musicRoot),
   }
   await songloft.fs.writeFile(INDEX_FILE, JSON.stringify(index, null, 2))
-  return { written: finalTracks.length, merged }
+  return { written: finalTracks.length, merged, truncated }
 }
 
 /** 波形/封面缓存（index 子任务的可选项）：生成占位清单文件 */
 export async function writeCacheManifest(
   tracks: LibraryTrack[],
   kind: 'waveform' | 'cover',
-): Promise<number> {
+): Promise<{ pending: number; truncated: number }> {
   const file = kind === 'waveform' ? 'waveform-cache.json' : 'cover-cache.json'
   // 真实波形/封面提取需要逐文件跑 ffmpeg，代价高；先落一份待处理清单，
   // 宿主播放器按需取用时再生成缓存（P1 优化）
+  const pending = tracks.map((t) => t.path)
+  const truncated = Math.max(0, pending.length - MAX_MANIFEST_PATHS)
   const manifest = {
     generatedAt: new Date().toISOString(),
-    pending: tracks.map((t) => t.path),
+    pending: pending.slice(0, MAX_MANIFEST_PATHS),
   }
   await songloft.fs.writeFile(file, JSON.stringify(manifest))
-  return tracks.length
+  return { pending: manifest.pending.length, truncated }
 }
