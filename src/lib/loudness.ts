@@ -3,7 +3,7 @@
    子任务 loudness 与批量操作 /api/actions 共用本模块
    ============================================================ */
 
-import { removeMusicFile, renameMusicFile } from './music-root'
+import { pathDirname, removeMusicFile, renameMusicFile } from './music-root'
 
 /** 目标响度（LUFS）→ 前端选项文案的映射 */
 const TARGET_LUFS: Record<string, number> = {
@@ -12,26 +12,31 @@ const TARGET_LUFS: Record<string, number> = {
   '-23 LUFS（广播）': -23,
 }
 
-/** 各格式的显式编码器；不依赖 ffmpeg 按扩展名猜测默认编码器 */
-function encoderForFormat(format: string): string[] | null {
+/**
+ * 各格式的显式编码器与输出 muxer。
+ * 临时文件不以音频扩展名收尾（见 normalizeFileLoudness），ffmpeg 无法再按
+ * 扩展名猜测输出容器，因此 muxer 必须显式给出。
+ */
+function codecForFormat(format: string): { codec: string[]; muxer: string } | null {
   switch (format.toUpperCase()) {
     case 'FLAC':
-      return ['-c:a', 'flac']
+      return { codec: ['-c:a', 'flac'], muxer: 'flac' }
     case 'MP3':
-      return ['-c:a', 'libmp3lame', '-q:a', '2']
+      return { codec: ['-c:a', 'libmp3lame', '-q:a', '2'], muxer: 'mp3' }
     case 'OGG':
-      return ['-c:a', 'libvorbis', '-q:a', '5']
+      return { codec: ['-c:a', 'libvorbis', '-q:a', '5'], muxer: 'ogg' }
     case 'M4A':
     case 'AAC':
-      return ['-c:a', 'aac', '-b:a', '256k']
+      // ipod 是 ffmpeg 为 .m4a 设计的 MP4 变体 muxer
+      return { codec: ['-c:a', 'aac', '-b:a', '256k'], muxer: 'ipod' }
     case 'WMA':
-      return ['-c:a', 'wmav2', '-b:a', '192k']
+      return { codec: ['-c:a', 'wmav2', '-b:a', '192k'], muxer: 'asf' }
     case 'WAV':
-      return ['-c:a', 'pcm_s16le']
+      return { codec: ['-c:a', 'pcm_s16le'], muxer: 'wav' }
     case 'AIFF':
-      return ['-c:a', 'pcm_s16be']
+      return { codec: ['-c:a', 'pcm_s16be'], muxer: 'aiff' }
     case 'OPUS':
-      return ['-c:a', 'libopus', '-b:a', '192k']
+      return { codec: ['-c:a', 'libopus', '-b:a', '192k'], muxer: 'opus' }
     default:
       // APE/DSF 等格式没有可靠的无损写入编码器，不能在原容器上直接归一化
       return null
@@ -66,6 +71,8 @@ export type LoudnessOutcome =
       status: 'ok'
       fromLufs: number | null
       toLufs: number
+      /** 被替换文件所在目录；调用方据此请求宿主增量扫描，刷新元数据 */
+      refreshDir: string
       warning?: string
       backupPath?: string
     }
@@ -136,8 +143,8 @@ export async function normalizeFileLoudness(
   if (options.skipLossy && LOSSY_FORMATS.has(format.toUpperCase())) {
     return { status: 'skipped', reason: `${format} 为有损格式，按设置跳过` }
   }
-  const codec = encoderForFormat(format)
-  if (!codec) {
+  const codecInfo = codecForFormat(format)
+  if (!codecInfo) {
     return { status: 'skipped', reason: `${format} 不支持原地响度写入，已跳过` }
   }
 
@@ -145,8 +152,14 @@ export async function normalizeFileLoudness(
   // 与设置控件默认值一致（min=-6）；未显式配置时使用 -1 会造成界面与实际不符
   const peak = options.peak ?? -6
   const suffix = `.loudnorm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  const tmpPath = absPath.replace(/(\.[^.]+)$/, `${suffix}.tmp$1`)
-  const backupPath = absPath.replace(/(\.[^.]+)$/, `${suffix}.bak$1`)
+  // 临时/备份文件以非音频后缀（.tmp/.bak）收尾：宿主扫描器按扩展名识别曲目，
+  // 旧命名（.loudnorm-x.tmp.flac）仍以音频扩展名收尾，会被扫成新歌。
+  // 标记挪到完整文件名之后后，ffmpeg 输出容器改用显式 -f 指定。
+  const extIndex = absPath.lastIndexOf('.')
+  const stem =
+    extIndex > 0 && extIndex > absPath.lastIndexOf('/') ? absPath.slice(0, extIndex) : absPath
+  const tmpPath = `${stem}${suffix}.tmp`
+  const backupPath = `${stem}${suffix}.bak`
 
   // 第一遍：-f null 只测量，输出丢弃
   const measure = await songloft.command.exec(
@@ -183,7 +196,10 @@ export async function normalizeFileLoudness(
       `loudnorm=I=${lufs}:TP=${peak}:LRA=11:measured_I=${measured.input_i}:measured_TP=${measured.input_tp}:measured_LRA=${measured.input_lra}:measured_thresh=${measured.input_thresh}:offset=${measured.target_offset}:linear=true`,
       '-map_metadata',
       '0',
-      ...codec,
+      ...codecInfo.codec,
+      // 临时文件不以音频扩展名收尾，输出容器必须显式指定
+      '-f',
+      codecInfo.muxer,
       // 不附带视频/封面流，避免把专辑封面当视频编码导致失败
       '-vn',
       tmpPath,
@@ -247,6 +263,7 @@ export async function normalizeFileLoudness(
     status: 'ok',
     fromLufs: Number.isFinite(fromLufs) ? fromLufs : null,
     toLufs: lufs,
+    refreshDir: pathDirname(absPath),
     warning,
     backupPath: warning ? backupPath : undefined,
   }

@@ -35,6 +35,7 @@ function load(file, sandbox, requireFn) {
 async function runCase(name, options) {
   const renames = []
   const removes = []
+  const execCalls = []
   let renameCall = 0
   const measure = JSON.stringify({
     input_i: '-20.0',
@@ -55,11 +56,14 @@ async function runCase(name, options) {
     clearTimeout,
     songloft: {
       command: {
-        exec: async () => ({
-          exitCode: 0,
-          stdout: '',
-          stderr: `loudnorm ${measure}`,
-        }),
+        exec: async (_cmd, args) => {
+          execCalls.push(args)
+          return {
+            exitCode: 0,
+            stdout: '',
+            stderr: `loudnorm ${measure}`,
+          }
+        },
       },
       fs: {},
     },
@@ -69,6 +73,7 @@ async function runCase(name, options) {
   const loudness = load('src/lib/loudness.ts', sandbox, (id) => {
     if (id !== './music-root') throw new Error(`unexpected require ${id}`)
     return {
+      pathDirname: (p) => (p.lastIndexOf('/') > 0 ? p.slice(0, p.lastIndexOf('/')) : p),
       renameMusicFile: async (from, to) => {
         renames.push({ from, to })
         renameCall++
@@ -95,7 +100,7 @@ async function runCase(name, options) {
     { target: '-14 LUFS', skipLossy: false },
     '/music',
   )
-  return { name, outcome, renames, removes }
+  return { name, outcome, renames, removes, execCalls }
 }
 
 async function main() {
@@ -107,7 +112,7 @@ async function main() {
   )
   check(
     '备份失败会清理本次临时输出',
-    backupFailure.removes.some((p) => p.includes('.tmp.flac')),
+    backupFailure.removes.some((p) => p.endsWith('.tmp')),
     backupFailure.removes,
   )
 
@@ -120,7 +125,7 @@ async function main() {
   const rollback = rollbackOk.renames[2]
   check(
     '回滚方向为 .bak → 原始路径',
-    rollback.from.includes('.bak.flac') && rollback.to === '/music/Album/01.flac',
+    rollback.from.endsWith('.bak') && rollback.to === '/music/Album/01.flac',
     rollback,
   )
 
@@ -128,7 +133,7 @@ async function main() {
   check('回滚也失败时仍返回错误', rollbackFailed.outcome.status === 'error', rollbackFailed.outcome)
   check(
     '回滚失败明确保留并报告备份路径',
-    /完整备份保留在 .*\.bak\.flac/.test(rollbackFailed.outcome.message ?? ''),
+    /完整备份保留在 .*\.bak/.test(rollbackFailed.outcome.message ?? ''),
     rollbackFailed.outcome,
   )
 
@@ -140,8 +145,33 @@ async function main() {
   )
   check(
     '警告包含可恢复备份路径',
-    backupDeleteFailed.outcome.backupPath?.includes('.bak.flac'),
+    backupDeleteFailed.outcome.backupPath?.endsWith('.bak'),
     backupDeleteFailed.outcome,
+  )
+
+  // D8：临时/备份文件必须以非音频后缀收尾，ffmpeg 需显式 -f，成功后报告刷新目录
+  const success = await runCase('success', {})
+  check(
+    '替换成功返回受影响目录供刷新扫描',
+    success.outcome.status === 'ok' && success.outcome.refreshDir === '/music/Album',
+    success.outcome,
+  )
+  const secondPass = success.execCalls[1]
+  const tmpOutput = secondPass[secondPass.length - 1]
+  check(
+    '临时输出以非音频后缀（.tmp）收尾',
+    tmpOutput.endsWith('.tmp') && !tmpOutput.includes('.tmp.flac'),
+    tmpOutput,
+  )
+  check(
+    '第二遍 ffmpeg 显式指定输出容器',
+    secondPass.includes('-f') && secondPass[secondPass.indexOf('-f') + 1] === 'flac',
+    secondPass,
+  )
+  check(
+    '备份文件以非音频后缀（.bak）收尾',
+    success.renames[0].to.endsWith('.bak') && !success.renames[0].to.includes('.bak.flac'),
+    success.renames,
   )
 
   if (fail > 0) process.exitCode = 1

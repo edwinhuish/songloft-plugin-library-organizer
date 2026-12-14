@@ -12,7 +12,7 @@ import { splitCueFile } from './cue'
 import { repairGarbledText } from './garbled'
 import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
 import { writeCacheManifest, writeLibraryIndex } from './library-index'
-import { recordLibraryChanges } from './library-sync'
+import { recordLibraryChanges, requestDirectoryScan } from './library-sync'
 import { normalizeFileLoudness, parseLoudnessSettings } from './loudness'
 import {
   isSafeLibraryRelative,
@@ -616,6 +616,8 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
   let normalized = 0
   let skipped = 0
   let failed = 0
+  /** 本次成功替换过的目录；全部处理完后一次性请求宿主增量扫描 */
+  const refreshDirs = new Set<string>()
   for (let i = 0; i < locals.length; i++) {
     const song = locals[i]
     // file_path 为宿主绝对路径；相对形式则拼到音乐根后交给 ffmpeg
@@ -625,6 +627,7 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
     const outcome = await normalizeFileLoudness(abs, format, options, rootAbs)
     if (outcome.status === 'ok') {
       normalized += 1
+      refreshDirs.add(outcome.refreshDir)
       if (outcome.warning) {
         entries.push(entry('warn', 'loudness', `${displayName}：${outcome.warning}`))
       }
@@ -645,6 +648,21 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
     }
     ctx.reportProgress({ processed: i + 1 })
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  }
+
+  // 替换完成即请求宿主增量扫描受影响目录：刷新被替换文件的元数据，
+  // 并清掉扫描器可能已索引的旧记录。尽力而为，未受理只写 warn。
+  if (refreshDirs.size > 0) {
+    const requested = await requestDirectoryScan([...refreshDirs])
+    if (!requested) {
+      entries.push(
+        entry(
+          'warn',
+          'loudness',
+          '宿主目录刷新请求未受理（可能已有扫描在运行或接口失败）；以宿主下次扫描为准',
+        ),
+      )
+    }
   }
 
   entries.push(

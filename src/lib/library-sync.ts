@@ -206,6 +206,44 @@ export async function requestScan(id: string): Promise<LibrarySyncBatch> {
   }
 }
 
+/**
+ * 替换类写操作完成后，不带批次地请求宿主对受影响目录做增量扫描。
+ * 用途：刷新被替换文件的元数据，并清掉扫描器可能已索引的残留记录
+ * （临时/备份文件已改用非音频后缀，正常情况下不会再被扫描到）。
+ * 尽力而为：返回 false 表示未受理（宿主忙或接口失败），由调用方写
+ * warn 日志即可，不影响操作本身的成败。
+ */
+export async function requestDirectoryScan(directories: string[]): Promise<boolean> {
+  if (directories.length === 0) return true
+  try {
+    const [token, host] = await Promise.all([
+      songloft.plugin.getToken(),
+      songloft.plugin.getHostUrl(),
+    ])
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    const timer = controller ? setTimeout(() => controller.abort(), SCAN_TIMEOUT_MS) : null
+    let res: Response
+    try {
+      res = await fetch(`${host}/api/v1/scan`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          'X-Fetch-Timeout-Ms': String(SCAN_TIMEOUT_MS),
+        },
+        body: JSON.stringify({ paths: directories, reimport: false }),
+        ...(controller ? { signal: controller.signal } : {}),
+      })
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+    // 409：宿主已有扫描在运行；路径元数据以那次扫描为准，视为已覆盖
+    return res.ok || res.status === 409
+  } catch {
+    return false
+  }
+}
+
 async function updateAndReturn(
   id: string,
   patch: Partial<LibrarySyncBatch>,
