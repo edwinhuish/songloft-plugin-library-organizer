@@ -27,8 +27,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 12.4.1
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -74,8 +72,14 @@ jobs:
       - name: Quality gate
         run: pnpm run verify
 
+      - name: Regression tests
+        run: pnpm run test
+
       - name: Build plugin
         run: pnpm run build
+
+      - name: Host smoke (skips on JSC bytecode build)
+        run: node scripts/smoke-host.cjs
 
       - name: Validate artifact
         run: cd dist/_build && ../../node_modules/.bin/songloft-plugin validate

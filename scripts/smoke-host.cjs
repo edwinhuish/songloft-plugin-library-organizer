@@ -1,13 +1,20 @@
 /* 无依赖宿主冒烟：在 vm 中加载 dist/_build/main.js，模拟 songloft 桥接。
    用法：先 npm run build，再 node scripts/smoke-host.cjs
-   只验证路由/请求体/存储调用，不执行真实 ffmpeg 或写真实曲库。 */
+   只验证路由/请求体/存储调用，不执行真实 ffmpeg 或写真实曲库。
+   注意：JSC 启用后构建产物是 main.jsc 字节码（Node vm 无法执行），
+   此时本脚本跳过；路由级回归由 scripts/test-*.cjs 体系覆盖。 */
 const fs = require('fs')
 const vm = require('vm')
 const path = require('path')
 
 // scripts/ → 仓库根
 const root = path.resolve(__dirname, '../')
-const code = fs.readFileSync(path.join(root, 'dist/_build/main.js'), 'utf8')
+const entryPath = path.join(root, 'dist/_build/main.js')
+if (!fs.existsSync(entryPath)) {
+  console.log('[smoke-host] 未找到 dist/_build/main.js（JSC 构建产物为 main.jsc 字节码）。跳过冒烟。')
+  process.exit(0)
+}
+const code = fs.readFileSync(entryPath, 'utf8')
 
 const storage = new Map()
 const files = new Map([['music://Album/01.mp3', 'fake-audio']])

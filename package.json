@@ -20,6 +20,7 @@
     "format:check": "prettier --check \"{src,frontend/src}/**/*.{ts,tsx,css}\"",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p frontend/tsconfig.app.json --noEmit",
     "verify": "npm run --silent format:check && npm run --silent lint && npm run --silent typecheck",
+    "test": "for t in scripts/test-*.cjs; do echo \"## $t\"; node \"$t\" || exit 1; done",
     "release": "bumpp",
     "postinstall": "node scripts/fix-jsc-perms.cjs",
     "prepare": "git config core.hooksPath .githooks || true"

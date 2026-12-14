@@ -1,0 +1,45 @@
+name: CI
+
+# push 到 main 与全部 PR 的质量门禁：静态检查、故障注入回归测试、
+# 构建链（前端产物断言 + JSC 字节码 + 插件产物断言 + validate）。
+# v* 标签触发的发布走 release.yml，不在本工作流重复。
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 版本取自 package.json 的 packageManager 字段
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Quality gate (format + lint + typecheck)
+        run: pnpm run verify
+
+      - name: Regression tests (incl. fault injection)
+        run: pnpm run test
+
+      - name: Build and verify artifacts
+        run: pnpm run build
+
+      - name: Host smoke (skips on JSC bytecode build)
+        run: node scripts/smoke-host.cjs
