@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ComponentType } from 'react'
 import { FileWarning, FolderSearch, HardDrive, RefreshCw, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -10,7 +10,6 @@ import type { FolderNode, Track } from '@/data/library'
 import { BATCH_ACTION_SETTINGS, subtaskLabel } from '@/data/mock-data'
 import type { BatchActionKey, SettingValue, SubtaskType } from '@/data/mock-data'
 import {
-  fetchActionCurrentRun,
   fetchLibraryDirs,
   fetchLibraryTracks,
   fetchLibraryTree,
@@ -25,7 +24,9 @@ import {
 } from '@/lib/folder-selection'
 import type { FolderSelection } from '@/lib/folder-selection'
 import { findFolder, flattenFolders, sumTrackSizeMb } from '@/lib/library'
+import { onQueueComplete, pokeQueue, useQueue } from '@/lib/queue-store'
 import { invalidateFolderPaths } from '@/lib/use-folder-paths'
+import { invalidateLibraryStats } from '@/lib/use-library-stats'
 import { cn } from '@/lib/utils'
 
 /** 曲库尚未加载时的空树，让渲染逻辑不必到处判空 */
@@ -60,6 +61,7 @@ export function LibraryWorkbenchPage() {
   const [folderSelection, setFolderSelection] = useState<FolderSelection>(EMPTY_FOLDER_SELECTION)
   const [treeState, setTreeState] = useState<TreeState>({ key: 0, status: 'loading' })
   const [reloadKey, setReloadKey] = useState(0)
+  const [tracksNonce, setTracksNonce] = useState(0)
   const [query, setQuery] = useState('')
   /** 目录 id → 相对曲库根的路径（曲目接口按相对路径扫描） */
   const [relPaths, setRelPaths] = useState<Record<string, string>>({})
@@ -88,51 +90,23 @@ export function LibraryWorkbenchPage() {
     mediaQuery.addEventListener('change', sync)
     return () => mediaQuery.removeEventListener('change', sync)
   }, [])
-  /** 当前批量操作运行态；非 null 时轮询进度并禁用重复提交 */
-  const [actionRun, setActionRun] = useState<CurrentRun | null>(null)
+  const queue = useQueue()
+  const actionRun = queue.current?.actionKey ? queue.current : null
+  const actionPending = queue.pending.filter((job) => job.kind === 'action')
+  const actionQueueCount = (actionRun ? 1 : 0) + actionPending.length
   const [submitting, setSubmitting] = useState(false)
-  const actionRunRef = useRef<CurrentRun | null>(null)
 
-  // 挂载时恢复可能仍在执行的批量操作（页面切换/刷新后进度条不丢）
+  // 整个队列结束后再刷新一次：曲目、目录树、目录补全与统计快照全部失效重取
   useEffect(() => {
-    let alive = true
-    void fetchActionCurrentRun()
-      .then((run) => {
-        if (!alive) return
-        actionRunRef.current = run
-        setActionRun(run)
-      })
-      .catch(() => {})
-    return () => {
-      alive = false
-    }
+    pokeQueue()
+    return onQueueComplete(() => {
+      toast.success('任务队列已全部完成')
+      invalidateFolderPaths()
+      invalidateLibraryStats()
+      setTracksNonce((key) => key + 1)
+      setReloadKey((key) => key + 1)
+    })
   }, [])
-
-  // 有操作运行时每 2s 轮询；结束时刷新曲目（重命名/转换/整理后视图可能过期）
-  const actionRunning = actionRun !== null
-  useEffect(() => {
-    if (!actionRunning) return
-    let alive = true
-    const timer = window.setInterval(() => {
-      void fetchActionCurrentRun()
-        .then((run) => {
-          if (!alive) return
-          const wasRunning = actionRunRef.current !== null
-          actionRunRef.current = run
-          setActionRun(run)
-          if (!run && wasRunning) {
-            toast.success('批量操作已完成')
-            invalidateFolderPaths()
-            setReloadKey((key) => key + 1)
-          }
-        })
-        .catch(() => {})
-    }, 2000)
-    return () => {
-      alive = false
-      window.clearInterval(timer)
-    }
-  }, [actionRunning])
 
   // loading 由「结果批次 ≠ 当前请求批次」推导，effect 内只负责异步回填结果
   const tree = treeState.status === 'ready' ? treeState.tree : EMPTY_TREE
@@ -212,7 +186,7 @@ export function LibraryWorkbenchPage() {
   const excludedDirs = useMemo(() => JSON.parse(excludedKey) as string[], [excludedKey])
   const [tracks, setTracks] = useState<TracksState>({ key: '', status: 'ready', tracks: [] })
   // 结果批次与请求批次不一致即为加载中，effect 内无需同步 setState
-  const trackRequestKey = `${includedKey}:${excludedKey}`
+  const trackRequestKey = `${tracksNonce}:${includedKey}:${excludedKey}`
   const tracksLoaded = tracks.key === trackRequestKey && tracks.status === 'ready'
   const loading = includedDirs.length > 0 && tracks.key !== trackRequestKey
 
@@ -365,7 +339,7 @@ export function LibraryWorkbenchPage() {
     action: BatchActionKey,
     values: Record<string, SettingValue>,
   ): Promise<void> => {
-    if (submitting || actionRunning) return
+    if (submitting) return
     const requestKey = ACTION_KEY_MAP[action]
     const trackPaths = scopedTracks.map((track) => track.path)
     const requestSelection = selectionToRequestPaths(folderSelection)
@@ -403,34 +377,14 @@ export function LibraryWorkbenchPage() {
         toast.info(result.message ?? '操作未开始')
         return
       }
-      toast.success('批量操作已开始', {
+      toast.success(result.queued === false ? '操作已在队列中' : '操作已加入队列', {
         description:
-          trackPaths.length > 0
-            ? `共 ${trackPaths.length} 首，可在本页底部查看进度`
-            : `共 ${folderPaths.length} 个目录`,
+          result.message ??
+          (trackPaths.length > 0
+            ? `共 ${trackPaths.length} 首，可在顶部「队列」查看进度`
+            : `共 ${folderPaths.length} 个目录`),
       })
-      // 先立即显示「准备中」，避免首次轮询时序导致进度条不出现
-      const placeholder: CurrentRun = {
-        taskId: `action-${requestKey}`,
-        runId: result.runId ?? `pending-${Date.now()}`,
-        demo: values.demo === true,
-        trigger: 'manual',
-        subtaskIndex: 0,
-        subtask: null,
-        processed: 0,
-        total: trackPaths.length,
-        startedAt: new Date().toISOString(),
-        label: action,
-        actionKey: requestKey,
-      }
-      actionRunRef.current = placeholder
-      setActionRun(placeholder)
-      // 再用后端真实状态校正（若操作极快已结束，下一次轮询会拿到 null）
-      const run = await fetchActionCurrentRun().catch(() => null)
-      if (run) {
-        actionRunRef.current = run
-        setActionRun(run)
-      }
+      pokeQueue()
     } catch (err) {
       toast.error('批量操作启动失败', {
         description: err instanceof Error ? err.message : String(err),
@@ -591,7 +545,12 @@ export function LibraryWorkbenchPage() {
         </section>
       </div>
 
-      {actionRun && <ActionRunCard run={actionRun} />}
+      {actionRun && <ActionRunCard run={actionRun} pendingCount={actionPending.length} />}
+      {!actionRun && actionQueueCount > 0 && (
+        <div className="rounded-2xl border border-outline-variant/60 bg-surface-low px-4 py-3 text-[12.5px] text-muted-foreground">
+          工作台操作正在排队，共 {actionPending.length} 项等待；可在顶部「队列」查看顺序。
+        </div>
+      )}
 
       {/* 手机视图：控制栏 fixed 不参与布局，用真实块级留白撑开页面可滚动范围 */}
       {mobileBottomGap !== null && (
@@ -621,7 +580,7 @@ const ACTION_SHORT_LABELS: Record<string, string> = {
 }
 
 /** 批量操作进度卡：与任务页进度条同一视觉语言，数据来自 /api/actions/current */
-function ActionRunCard({ run }: { run: CurrentRun }) {
+function ActionRunCard({ run, pendingCount = 0 }: { run: CurrentRun; pendingCount?: number }) {
   const [elapsed, setElapsed] = useState(() => Date.now() - new Date(run.startedAt).getTime())
 
   useEffect(() => {
@@ -658,7 +617,7 @@ function ActionRunCard({ run }: { run: CurrentRun }) {
           </span>
         </div>
         <span className="text-[11.5px] text-muted-foreground tabular-nums">
-          已用时 {elapsedText}
+          {pendingCount > 0 ? `等待 ${pendingCount} 项 · ` : ''}已用时 {elapsedText}
         </span>
       </div>
       <div className="mt-2.5 flex items-center gap-2">

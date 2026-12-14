@@ -180,6 +180,25 @@ async function main() {
   )
   check('.. 路径被拒绝', scope.normalizeFolderScope(['Album/../../etc'], []).included.length === 0)
 
+  // 整库扫描走 walk('')：根路径不能因空串短路而变成空队列（曾致 /api/stats 全 0）
+  const all = (await scanner.scanMusicRoot(''))
+    .filter((entry) => !entry.isDir)
+    .map((entry) => entry.relPath)
+    .sort()
+  check(
+    '整库扫描从根开始遍历全部文件',
+    JSON.stringify(all) ===
+      JSON.stringify([
+        'Album/Disc1/one.mp3',
+        'Album/Disc2/Bonus/bonus.mp3',
+        'Album/Disc2/Other/nope.mp3',
+        'Album/Disc2/disc-two.mp3',
+        'Album/root.mp3',
+        'Other/other.mp3',
+      ]),
+    all,
+  )
+
   console.log(`\n${pass} passed, ${fail} failed`)
   if (fail) process.exitCode = 1
 }

@@ -423,4 +423,30 @@ export type CurrentRun = {
   label?: string
   /** 批量操作专属：操作类型 key（与前端 BatchActionKey 对齐） */
   actionKey?: string
+  /** 队列序号；执行中为 0，等待项由 /api/queue 返回 */
+  queuePosition?: number
+  /** 入队时间（等待项也有值） */
+  queuedAt?: string
+}
+
+/** 统一队列中的等待项；尚未创建 runId / 进度 */
+export type QueuedRun = {
+  queueId: string
+  /** 定时任务 id；批量操作为 action:<action> */
+  taskId: string
+  /** 用于同一任务去重；批量操作每次提交使用独立 key */
+  dedupeKey: string
+  kind: 'task' | 'action'
+  label: string
+  demo: boolean
+  trigger: RunTrigger
+  queuedAt: string
+  position: number
+  actionKey?: string
+}
+
+export type QueueSnapshot = {
+  current: CurrentRun | null
+  pending: QueuedRun[]
+  running: boolean
 }

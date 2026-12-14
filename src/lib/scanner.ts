@@ -101,7 +101,8 @@ async function walk(rootRel: string, out: ScanEntry[], scope?: FolderScope): Pro
   const visited = new Set<string>()
   const shouldVisit = (rel: string) => (scope ? folderScopeShouldTraverse(scope, rel) : true)
   const shouldInclude = (rel: string) => (scope ? folderScopeAllows(scope, rel) : true)
-  let pending: string[] = rootRel && shouldVisit(rootRel) ? [rootRel] : []
+  // 根路径 '' 是 music:// 本身（不属于任何排除规则），必须始终可访问
+  let pending: string[] = rootRel === '' || shouldVisit(rootRel) ? [rootRel] : []
   while (pending.length > 0) {
     if (visited.size > MAX_DIRS) return
     const batch = pending

@@ -551,6 +551,27 @@ export type CurrentRun = {
   label?: string
   /** 批量操作类型 key（与工作台操作 key 对应） */
   actionKey?: string
+  queuePosition?: number
+  queuedAt?: string
+}
+
+export type QueuedRun = {
+  queueId: string
+  taskId: string
+  dedupeKey: string
+  kind: 'task' | 'action'
+  label: string
+  demo: boolean
+  trigger: 'schedule' | 'manual'
+  queuedAt: string
+  position: number
+  actionKey?: string
+}
+
+export type QueueSnapshot = {
+  current: CurrentRun | null
+  pending: QueuedRun[]
+  running: boolean
 }
 
 export type TasksResponse = {
@@ -652,6 +673,14 @@ export async function fetchCurrentRun(): Promise<CurrentRun | null> {
   return data.current
 }
 
+/** 全局队列快照：当前执行项 + 所有等待中的任务和工作台操作 */
+export async function fetchQueue(): Promise<QueueSnapshot> {
+  if (apiMode === 'mock') {
+    return { current: mockActionRun ?? mockCurrentRun, pending: [], running: false }
+  }
+  return request<QueueSnapshot>('GET', '/api/queue')
+}
+
 export async function createTask(
   value: Omit<ScheduleTask, 'id' | 'lastRun'>,
 ): Promise<ScheduleTask> {
@@ -709,7 +738,15 @@ export async function deleteTask(id: string): Promise<void> {
   await request<unknown>('DELETE', `/api/tasks/${id}`)
 }
 
-export async function runTaskApi(id: string, demo?: boolean): Promise<CurrentRun | null> {
+export type RunTaskResult = {
+  current: CurrentRun | null
+  queued: boolean
+  duplicate: boolean
+  position: number
+  queueId?: string
+}
+
+export async function runTaskApi(id: string, demo?: boolean): Promise<RunTaskResult> {
   if (apiMode === 'mock') {
     // mock 模式没有后端调度器，只把当前运行状态置为「运行中」供页面展示
     const task = (await mockTasks()).find((item) => item.id === id)
@@ -725,14 +762,23 @@ export async function runTaskApi(id: string, demo?: boolean): Promise<CurrentRun
       total: 0,
       startedAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
     }
-    return mockCurrentRun
+    return { current: mockCurrentRun, queued: true, duplicate: false, position: 0 }
   }
-  const data = await request<{ success: boolean; current: CurrentRun | null }>(
-    'POST',
-    `/api/tasks/${id}/run`,
-    demo === undefined ? {} : { demo },
-  )
-  return data.current
+  const data = await request<{
+    success: boolean
+    current: CurrentRun | null
+    queued?: boolean
+    duplicate?: boolean
+    position?: number
+    queueId?: string
+  }>('POST', `/api/tasks/${id}/run`, demo === undefined ? {} : { demo })
+  return {
+    current: data.current,
+    queued: data.queued !== false,
+    duplicate: data.duplicate === true,
+    position: data.position ?? 0,
+    queueId: data.queueId,
+  }
 }
 
 /* ---------- mock 模式的任务演示存储 ---------- */
@@ -819,6 +865,10 @@ export type RunActionResponse = {
   ok: boolean
   started: boolean
   runId?: string
+  queueId?: string
+  position?: number
+  queued?: boolean
+  duplicate?: boolean
   message?: string
 }
 

@@ -25,7 +25,6 @@ import type { ScrapeSource, SettingValue, SubtaskSettings } from '@/data/mock-da
 import {
   apiMode,
   fetchBootstrap,
-  fetchLibraryStats,
   saveAcoustIdKeyApi,
   saveCredentialsApi,
   saveSettingsApi,
@@ -49,6 +48,7 @@ import type {
   SourceTestResult,
   SpotifyCustomOptions,
 } from '@/lib/api'
+import { useLibraryStats } from '@/lib/use-library-stats'
 import { cn } from '@/lib/utils'
 
 const STORAGE_KEY = 'media-library-settings'
@@ -221,9 +221,9 @@ export function SettingsPage() {
   const [testResults, setTestResults] = useState<Record<string, SourceTestResult>>({})
   /** AcoustID client key（声纹反查歌名歌手用；必填，防抖保存） */
   const [acoustidKey, setAcoustidKey] = useState('')
-  // 曲库统计独立拉取：bootstrap 只回配置与版本，统计失败只影响统计卡
-  const [statsState, setStatsState] = useState<ReturnType<typeof buildStats>>(null)
-  const [statsLoaded, setStatsLoaded] = useState(false)
+  // 曲库统计独立拉取（模块缓存 + 操作完成后失效刷新）：bootstrap 只回配置与版本
+  const { stats: remoteStats, loaded: statsLoaded } = useLibraryStats()
+  const statsState = buildStats(remoteStats)
   /** AcoustID 密钥测试状态与最近一次结论 */
   const [acoustidTesting, setAcoustidTesting] = useState(false)
   const [acoustidResult, setAcoustidResult] = useState<AcoustIdTestResult | null>(null)
@@ -265,28 +265,6 @@ export function SettingsPage() {
       })
     return () => {
       cancelled = true
-    }
-  }, [])
-
-  // 曲库统计单独拉取：不阻塞检索源渲染，失败只影响统计卡
-  // 统计需要完整曲库，因此延后到设置页首屏渲染之后再发起，避免与配置读取抢同一 VM
-  useEffect(() => {
-    let cancelled = false
-    const timer = window.setTimeout(() => {
-      fetchLibraryStats()
-        .then((data) => {
-          if (cancelled) return
-          setStatsState(buildStats(data))
-          setStatsLoaded(true)
-        })
-        .catch(() => {
-          if (cancelled) return
-          setStatsLoaded(true)
-        })
-    }, 1200)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
     }
   }, [])
 

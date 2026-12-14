@@ -80,6 +80,7 @@ const sandbox = {
   decodeURIComponent,
 }
 
+let songUpdateCalls = 0
 const fsMock = {
   readFile: async (p) => {
     if (!files.has(p)) throw new Error('no such file')
@@ -138,11 +139,13 @@ sandbox.songloft = {
       return songs.slice(offset, offset + limit)
     },
     getById: async (id) => songs.find((s) => s.id === id) ?? null,
-    update: async (id, patch) =>
-      Object.assign(
+    update: async (id, patch) => {
+      songUpdateCalls++
+      return Object.assign(
         songs.find((s) => s.id === id),
         patch,
-      ),
+      )
+    },
     organize: async () => [{ id: 1, status: 'ok' }],
     localLibrary: async () => ({ root: 'music' }),
   },
@@ -265,6 +268,13 @@ function check(name, cond, extra) {
 
   r = await call('GET', '/api/actions/current')
   check('GET /api/actions/current', r.status === 200 && r.json.current === null, r)
+
+  r = await call('GET', '/api/queue')
+  check(
+    'GET /api/queue returns unified snapshot',
+    r.status === 200 && r.json.current === null && Array.isArray(r.json.pending),
+    r,
+  )
 
   r = await call('GET', '/api/nope')
   check('unknown route 404 JSON', r.status === 404 && r.json.error === 'not found', r)

@@ -1,0 +1,146 @@
+/* ============================================================
+   全局串行运行队列
+
+   定时任务与曲库工作台批量操作共用同一个队列。这里只负责排队、
+   去重、当前状态与出队，不包含具体文件操作；执行器通过 handler
+   注册实际运行逻辑，避免 action/task 两个模块互相循环依赖。
+   ============================================================ */
+
+import { genId } from './storage'
+import type { CurrentRun, QueueSnapshot, QueuedRun, RunTrigger } from './types'
+
+export type QueueJobKind = 'task' | 'action'
+
+export type QueueJob<T = unknown> = {
+  queueId: string
+  dedupeKey: string
+  kind: QueueJobKind
+  taskId: string
+  label: string
+  demo: boolean
+  trigger: RunTrigger
+  queuedAt: string
+  payload: T
+  actionKey?: string
+}
+
+type EnqueueInput<T> = Omit<QueueJob<T>, 'queueId' | 'queuedAt'> & {
+  queueId?: string
+}
+
+export type EnqueueResult = {
+  queued: boolean
+  duplicate: boolean
+  queueId: string
+  position: number
+}
+
+let current: CurrentRun | null = null
+let currentQueueId: string | null = null
+let draining = false
+let drainPromise: Promise<void> | null = null
+const pending: QueueJob<unknown>[] = []
+const queuedKeys = new Set<string>()
+let handler: ((job: QueueJob<unknown>) => Promise<void>) | null = null
+
+export function registerQueueHandler(fn: (job: QueueJob<unknown>) => Promise<void>): void {
+  handler = fn
+}
+
+export function getCurrentRun(): CurrentRun | null {
+  return current
+}
+
+export function setCurrentRun(run: CurrentRun | null): void {
+  current = run
+  if (current) current.queuePosition = 0
+}
+
+export function getQueueSnapshot(): QueueSnapshot {
+  return {
+    current,
+    pending: pending.map((job, index) => toQueuedRun(job, index + 1)),
+    running: current !== null || pending.length > 0,
+  }
+}
+
+function toQueuedRun(job: QueueJob<unknown>, position: number): QueuedRun {
+  return {
+    queueId: job.queueId,
+    taskId: job.taskId,
+    dedupeKey: job.dedupeKey,
+    kind: job.kind,
+    label: job.label,
+    demo: job.demo,
+    trigger: job.trigger,
+    queuedAt: job.queuedAt,
+    position,
+  }
+}
+
+export function isJobQueued(dedupeKey: string): boolean {
+  return queuedKeys.has(dedupeKey) || currentQueueId === dedupeKey
+}
+
+export function enqueueJob<T>(input: EnqueueInput<T>): EnqueueResult {
+  if (queuedKeys.has(input.dedupeKey)) {
+    const index = pending.findIndex((job) => job.dedupeKey === input.dedupeKey)
+    return {
+      queued: false,
+      duplicate: true,
+      queueId: pending[index]?.queueId ?? input.queueId ?? input.dedupeKey,
+      position: index >= 0 ? index + 1 : 0,
+    }
+  }
+  const job: QueueJob<T> = {
+    ...input,
+    queueId: input.queueId ?? genId('queue'),
+    queuedAt: new Date().toISOString(),
+  }
+  pending.push(job as QueueJob<unknown>)
+  queuedKeys.add(job.dedupeKey)
+  const position = pending.length
+  void drainQueue()
+  return { queued: true, duplicate: false, queueId: job.queueId, position }
+}
+
+async function drainQueue(): Promise<void> {
+  if (draining || !handler) return
+  draining = true
+  drainPromise = (async () => {
+    try {
+      while (pending.length > 0) {
+        const job = pending.shift()!
+        currentQueueId = job.dedupeKey
+        try {
+          await handler?.(job)
+        } catch (err) {
+          // 正常执行器应自行记录异常；这里兜底保证队列不会因单个任务中断。
+          songloft.log.error(
+            `queue job ${job.queueId} failed: ${err instanceof Error ? err.message : String(err)}`,
+          )
+        } finally {
+          queuedKeys.delete(job.dedupeKey)
+          currentQueueId = null
+          current = null
+        }
+      }
+    } finally {
+      draining = false
+      drainPromise = null
+      // 入队与 finally 之间的极窄窗口由这里补一次调度。
+      if (pending.length > 0) void drainQueue()
+    }
+  })()
+  return drainPromise
+}
+
+/** 测试/宿主卸载时使用；不清空已持久化任务，仅丢弃内存等待项。 */
+export function resetQueueForTests(): void {
+  pending.length = 0
+  queuedKeys.clear()
+  current = null
+  currentQueueId = null
+  draining = false
+  drainPromise = null
+}

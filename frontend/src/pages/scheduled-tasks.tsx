@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import {
   CalendarClock,
@@ -37,16 +37,9 @@ import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { subtaskLabel } from '@/data/mock-data'
 import type { ScheduleTask, SubtaskType } from '@/data/mock-data'
-import {
-  createTask,
-  deleteTask,
-  fetchCurrentRun,
-  fetchTasks,
-  patchTask,
-  runTaskApi,
-  updateTask,
-} from '@/lib/api'
+import { createTask, deleteTask, fetchTasks, patchTask, runTaskApi, updateTask } from '@/lib/api'
 import type { CurrentRun } from '@/lib/api'
+import { onQueueComplete, pokeQueue, useQueue } from '@/lib/queue-store'
 import { computeNextRuns, describeSchedule, formatRunTime, scheduleToCron } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
 import { invalidateFolderPaths } from '@/lib/use-folder-paths'
@@ -66,55 +59,35 @@ export function ScheduledTasksPage() {
   const [logTask, setLogTask] = useState<ScheduleTask | null>(null)
   /** 从后端拉取的任务清单；null 表示尚未返回 */
   const [remoteTasks, setRemoteTasks] = useState<ScheduleTask[] | null>(null)
-  /** 执行器当前运行状态；null 表示当前没有任务在跑 */
-  const [currentRun, setCurrentRun] = useState<CurrentRun | null>(null)
-  /** 轮询回调读取上一次运行态，判断「刚结束」而不是初次挂载时的空闲 */
-  const currentRunRef = useRef<CurrentRun | null>(null)
+  const queue = useQueue()
+  const currentRun = queue.current && !queue.current.actionKey ? queue.current : null
+  const queuedTaskByRun = useMemo(() => {
+    const map = new Map<string, (typeof queue.pending)[number]>()
+    for (const job of queue.pending) if (job.kind === 'task') map.set(job.taskId, job)
+    return map
+  }, [queue])
 
-  // 挂载时拉取任务清单（await 之后的 setState，不在 effect 同步体内）
-  useEffect(() => {
-    let cancelled = false
-    fetchTasks()
+  const loadTasks = () => {
+    return fetchTasks()
       .then((data) => {
-        if (!cancelled) {
-          setRemoteTasks(data.tasks)
-          currentRunRef.current = data.current
-          setCurrentRun(data.current)
-        }
+        setRemoteTasks(data.tasks)
       })
-      .catch(() => {
-        if (!cancelled) toast.error('无法连接插件后端，任务清单暂不可用')
+      .catch((err) => {
+        toast.error('无法连接插件后端，任务清单暂不可用', {
+          description: err instanceof Error ? err.message : String(err),
+        })
       })
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  }
 
-  // 有任务在跑时每 2 秒轮询进度；跑完自动停下，避免空转
-  // 依赖用布尔值而非 currentRun 本身：进度每次都在变，用对象会让定时器反复重建
-  const running = currentRun !== null
+  // 挂载时拉取任务清单；队列状态由全局 store 恢复，页面切换不会丢进度。
   useEffect(() => {
-    if (!running) return
-    let cancelled = false
-    const timer = window.setInterval(() => {
-      fetchCurrentRun()
-        .then((next) => {
-          if (cancelled) return
-          const wasRunning = currentRunRef.current !== null
-          currentRunRef.current = next
-          setCurrentRun(next)
-          // 整理/转换/清理可能新增或移走目录，让任务弹窗的目录补全下次重新扫描
-          if (!next && wasRunning) invalidateFolderPaths()
-        })
-        .catch(() => {
-          // 轮询失败静默处理：不打断用户，下次 tick 继续尝试
-        })
-    }, 2000)
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-    }
-  }, [running])
+    void loadTasks()
+    pokeQueue()
+    return onQueueComplete(() => {
+      invalidateFolderPaths()
+      void loadTasks()
+    })
+  }, [])
 
   /** 展示清单：以后端为准，未返回时按空清单渲染加载态 */
   const displayTasks = useMemo(() => remoteTasks ?? NO_TASKS, [remoteTasks])
@@ -201,17 +174,24 @@ export function ScheduledTasksPage() {
 
   const runTask = (task: ScheduleTask) => {
     runTaskApi(task.id)
-      .then((current) => {
-        // 立刻填上运行态，让进度条马上出现（不必等下一次轮询）
-        if (current) {
-          currentRunRef.current = current
-          setCurrentRun(current)
+      .then((result) => {
+        if (result.duplicate) {
+          toast.info(`「${task.name}」已在队列中，无需重复触发`)
+        } else {
+          toast.success(`「${task.name}」已加入队列`, {
+            description:
+              result.position > 1
+                ? `当前前方还有 ${result.position - 1} 项，可在顶部「队列」查看`
+                : '即将开始执行，可在本页或运行日志查看进度',
+          })
         }
-        toast.success(`已手动触发「${task.name}」`, {
-          description: '可在「运行日志」查看执行过程',
-        })
+        pokeQueue()
       })
-      .catch(() => toast.error(`触发失败：「${task.name}」`))
+      .catch((err) =>
+        toast.error(`触发失败：「${task.name}」`, {
+          description: err instanceof Error ? err.message : String(err),
+        }),
+      )
   }
 
   return (
@@ -374,7 +354,17 @@ export function ScheduledTasksPage() {
 
                 {/* 操作 */}
                 <div className="flex items-center justify-end gap-0.5">
-                  <IconAction label="立即执行" onClick={() => runTask(task)}>
+                  {(currentRun?.taskId === task.id || queuedTaskByRun.has(task.id)) && (
+                    <span className="mr-1 hidden rounded-full bg-primary/10 px-2 py-0.5 text-[10.5px] text-primary xl:inline">
+                      {currentRun?.taskId === task.id
+                        ? '执行中'
+                        : `排队 #${queuedTaskByRun.get(task.id)?.position}`}
+                    </span>
+                  )}
+                  <IconAction
+                    label={queuedTaskByRun.has(task.id) ? '已在队列中，点击重新提示' : '立即执行'}
+                    onClick={() => runTask(task)}
+                  >
                     <Play className="size-4" />
                   </IconAction>
                   <IconAction label="运行日志" onClick={() => setLogTask(task)}>

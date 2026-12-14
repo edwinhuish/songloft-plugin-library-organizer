@@ -31,11 +31,12 @@ import {
   toLibraryRelative,
 } from './music-root'
 import { validateOrganizeResults } from './organize-result'
-import { acquireRunLock, releaseRunLock } from './run-lock'
+import { enqueueJob, getCurrentRun, setCurrentRun } from './run-queue'
+import type { QueueJob } from './run-queue'
 import './scanner'
 import { genId } from './storage'
 import { SUBTASK_ADAPTERS } from './subtasks'
-import type { CurrentRun, RunLogEntry, ScheduleTask } from './types'
+import type { RunLogEntry, ScheduleTask } from './types'
 
 /** 批量操作类型（与前端 BatchActionKey 对齐；子任务映射见 ACTION_TO_SUBTASK） */
 export type BatchActionKey =
@@ -93,26 +94,31 @@ export type RunActionRequest = {
 
 export type RunActionResponse = {
   ok: boolean
-  /** 立即开始执行（false = 已在运行，拒绝并发） */
+  /** 已接受并入队；false 表示请求无效或重复，未开始执行 */
   started: boolean
   runId?: string
+  queueId?: string
+  position?: number
+  queued?: boolean
+  duplicate?: boolean
   message?: string
 }
 
-/** 批量操作当前运行状态（/api/actions/current 轮询） */
-let actionCurrent: CurrentRun | null = null
-
-export function getActionCurrentRun(): CurrentRun | null {
-  return actionCurrent
+/** 工作台当前只有统一队列中的 action 项执行时才返回进度。 */
+export function getActionCurrentRun() {
+  const run = getCurrentRun()
+  return run?.actionKey ? run : null
 }
 
-let actionRunning = false
+export type ActionRunPayload = {
+  req: RunActionRequest
+  uniquePaths: string[]
+  trackPaths: Set<string>
+  folderPaths: string[]
+}
 
-/** 触发批量操作。冲突（已有操作在跑）时返回 started=false */
+/** 校验并加入全局串行队列；实际 runId 在出队执行时创建。 */
 export async function runBatchAction(req: RunActionRequest): Promise<RunActionResponse> {
-  if (actionRunning || actionCurrent) {
-    return { ok: false, started: false, message: '已有批量操作在执行，请等待完成' }
-  }
   if (!(req.action in ACTION_LABELS)) {
     return { ok: true, started: false, message: `未知操作类型：${req.action}` }
   }
@@ -126,13 +132,6 @@ export async function runBatchAction(req: RunActionRequest): Promise<RunActionRe
   }
   // 路径归一化需要音乐根；解析失败不阻塞提交（后续文件操作会给出明确错误）
   const rootAbs = await resolveMusicRoot().catch(() => null)
-  // 定时/手动任务正在写库时同样拒绝，避免并发修改同一批文件
-  if (!acquireRunLock('action')) {
-    return { ok: false, started: false, message: '有刮削任务正在执行，请等待完成后再试' }
-  }
-
-  const runId = genId('act')
-  const startedAt = new Date()
   const uniquePaths = dedupeTrackPaths(req.trackPaths)
   const trackPaths = buildTrackPathVariants(uniquePaths, rootAbs)
   const demo = req.demo ?? false
@@ -140,24 +139,41 @@ export async function runBatchAction(req: RunActionRequest): Promise<RunActionRe
     req.action === 'clean' && uniquePaths.length === 0
       ? `${ACTION_LABELS[req.action]} · ${folderPaths.length} 个目录`
       : `${ACTION_LABELS[req.action]} · ${uniquePaths.length} 首`
+  const queueId = genId('actq')
 
-  actionCurrent = {
+  const result = enqueueJob<ActionRunPayload>({
+    queueId,
+    // 工作台每次确认都是一次新操作，允许不同批次按顺序执行。
+    dedupeKey: queueId,
+    kind: 'action',
     taskId: `action-${req.action}`,
-    runId,
+    label,
     demo,
     trigger: 'manual',
-    subtaskIndex: 0,
-    subtask: null,
-    processed: 0,
-    total: 0,
-    startedAt: startedAt.toISOString(),
-    label,
     actionKey: req.action,
-  }
+    payload: { req, uniquePaths, trackPaths, folderPaths },
+  })
 
-  // 异步执行：路由立即返回 runId，前端轮询 /api/actions/current
-  void executeAction(req, uniquePaths, trackPaths, demo, runId, startedAt)
-  return { ok: true, started: true, runId }
+  return {
+    ok: true,
+    started: result.queued,
+    runId: queueId,
+    queueId: result.queueId,
+    position: result.position,
+    queued: true,
+    duplicate: result.duplicate,
+    message: result.queued
+      ? result.position === 1
+        ? '操作已开始'
+        : `操作已加入队列，前方还有 ${result.position - 1} 项`
+      : '该操作已在队列中',
+  }
+}
+
+/** 全局队列 handler：执行一个已出队的工作台操作。 */
+export async function executeActionJob(job: QueueJob<ActionRunPayload>): Promise<void> {
+  const { req, uniquePaths, trackPaths } = job.payload
+  await executeAction(req, uniquePaths, trackPaths, job.demo)
 }
 
 /** 逐曲目执行；结束时写操作日志。结构对齐 executor.executeTask 的日志形态 */
@@ -166,11 +182,27 @@ async function executeAction(
   selectedPaths: string[],
   trackPaths: Set<string>,
   demo: boolean,
-  runId: string,
-  startedAt: Date,
 ): Promise<void> {
+  const runId = genId('act')
+  const startedAt = new Date()
   const trackCount = selectedPaths.length
-  actionRunning = true
+  const actionLabel =
+    req.action === 'clean' && trackCount === 0
+      ? `${ACTION_LABELS[req.action]} · 目录清理`
+      : label(req.action, trackCount)
+  setCurrentRun({
+    taskId: `action-${req.action}`,
+    runId,
+    demo,
+    trigger: 'manual',
+    subtaskIndex: 0,
+    subtask: null,
+    processed: 0,
+    total: trackCount,
+    startedAt: startedAt.toISOString(),
+    label: actionLabel,
+    actionKey: req.action,
+  })
   const entries: RunLogEntry[] = []
   entries.push({
     time: startedAt.toISOString().slice(11, 19),
@@ -202,7 +234,8 @@ async function executeAction(
         settings: req.params ?? {},
         trackPaths,
         reportProgress: (patch) => {
-          if (actionCurrent && actionCurrent.runId === runId) Object.assign(actionCurrent, patch)
+          const current = getCurrentRun()
+          if (current && current.runId === runId) Object.assign(current, patch)
         },
       })
       entries.push(...result.entries)
@@ -238,9 +271,7 @@ async function executeAction(
       : `批量操作「${ACTION_LABELS[req.action]}」完成`,
   })
 
-  actionCurrent = null
-  actionRunning = false
-  releaseRunLock('action')
+  setCurrentRun(null)
 
   // 写入操作日志（日志页「操作日志」分区）。详情只保留尾部有限行，
   // 防止万级曲目演练一次写入数 MB、把 activity.jsonl 推到宿主 10MB 上限。
@@ -350,9 +381,10 @@ async function runStandaloneAction(
   const rootAbs = await resolveMusicRoot().catch(() => null)
 
   const progress = (processed: number) => {
-    if (actionCurrent && actionCurrent.runId === runId) {
-      actionCurrent.processed = processed
-      actionCurrent.total = total
+    const current = getCurrentRun()
+    if (current && current.runId === runId) {
+      current.processed = processed
+      current.total = total
     }
   }
 
@@ -611,11 +643,13 @@ async function runStandaloneAction(
       /** 返回该目录清理后是否仍应视为「有音乐」，供父目录决定能否继续清理 */
       const walk = async (node: DirNode): Promise<boolean> => {
         const excludedHere = Boolean(node.excluded && !folderScopeAllows(scope, node.rel))
+        // 完全排除的边界没有可处理的子节点；若存在重新包含的例外，则先递归例外分支。
         if (excludedHere && node.dirs.length === 0) return true
         let descendantAudio = false
         for (const child of node.dirs) {
           if (await walk(child)) descendantAudio = true
         }
+        // 排除目录自身不删文件、不删目录；只允许处理其更具体的包含例外。
         if (excludedHere) return true
         scanned++
         progress(Math.min(scanned, total || scanned))

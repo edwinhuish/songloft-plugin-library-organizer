@@ -11,8 +11,19 @@ import { getTasks, setTasks } from './storage'
 
 let timerId: ReturnType<typeof setInterval> | null = null
 let syncRunning = false
+let ticking = false
 
 async function tick(): Promise<void> {
+  if (ticking) return
+  ticking = true
+  try {
+    await runTick()
+  } finally {
+    ticking = false
+  }
+}
+
+async function runTick(): Promise<void> {
   // 同步核对会全量读取歌曲并执行延迟删除，避免上一轮未结束时重入。
   if (!syncRunning) {
     syncRunning = true
@@ -32,11 +43,7 @@ async function tick(): Promise<void> {
     for (const task of tasks) {
       if (!isTaskDue(task, now, HEARTBEAT_MS)) continue
       const result = await enqueueRun(task.id, 'schedule')
-      if (result === 'not-found') continue
-      if (result === 'busy') {
-        // 批量操作占用写锁：不更新 lastRunAt，下个心跳仍会重新判定到期
-        continue
-      }
+      if (result.status === 'not-found' || result.status === 'duplicate') continue
       // 入队后立即落盘防止下一轮重复入队；executor 结束时还会写最终完成时间
       task.lastRunAt = now.toISOString()
       await setTasks(tasks)

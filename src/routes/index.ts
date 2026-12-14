@@ -5,9 +5,9 @@
 import { jsonResponse } from '@songloft/plugin-sdk'
 import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 import { verifyAcoustIdKey } from '../lib/acoustid'
-import { getActionCurrentRun, runBatchAction } from '../lib/actions'
-import type { BatchActionKey, RunActionRequest } from '../lib/actions'
-import { enqueueRun, getCurrentRun } from '../lib/executor'
+import { executeActionJob, getActionCurrentRun, runBatchAction } from '../lib/actions'
+import type { ActionRunPayload, BatchActionKey, RunActionRequest } from '../lib/actions'
+import { enqueueRun, executeTaskJob, getCurrentRun } from '../lib/executor'
 import { utf8BytesToString } from '../lib/garbled'
 import { listAllHostSongs } from '../lib/host-songs'
 import { retryLibrarySync } from '../lib/library-sync'
@@ -19,6 +19,8 @@ import {
   readTaskRuns,
 } from '../lib/logger'
 import { resolveMusicRoot, isSafeLibraryRelative } from '../lib/music-root'
+import type { QueueJob } from '../lib/run-queue'
+import { getQueueSnapshot, registerQueueHandler } from '../lib/run-queue'
 import { folderId, getOrScanLibrary, listMusicDir, scanTracksIn } from '../lib/scanner'
 import { startScheduler } from '../lib/scheduler'
 import { SCRAPE_SOURCE_DEFS, findSourceDefById } from '../lib/scrape-sources'
@@ -79,6 +81,13 @@ let deps: RouteDeps = {
 
 export function registerRoutes(d: RouteDeps): void {
   deps = d
+  registerQueueHandler(async (job: QueueJob<unknown>) => {
+    if (job.kind === 'action') {
+      await executeActionJob(job as QueueJob<ActionRunPayload>)
+      return
+    }
+    await executeTaskJob(job as QueueJob<Parameters<typeof executeTaskJob>[0]['payload']>)
+  })
   void initLogger({
     getRetention: async () => (await getGeneralSettings()).logRetention,
   })
@@ -735,8 +744,13 @@ route('POST', '/api/tasks', async (req) => {
 })
 
 // 必须注册在 /api/tasks/:id 之前：:id 的正则 [^/]+ 会把 "current" 当任务 id 截获
+route('GET', '/api/queue', async () => {
+  return jsonResponse(getQueueSnapshot())
+})
+
 route('GET', '/api/tasks/current', async () => {
-  return jsonResponse({ current: getCurrentRun() })
+  const current = getCurrentRun()
+  return jsonResponse({ current: current && !current.actionKey ? current : null })
 })
 
 route('GET', '/api/tasks/:id', async (req) => {
@@ -798,11 +812,15 @@ route('POST', '/api/tasks/:id/run', async (req) => {
   const body = parseBody(req)
   const demo = typeof body.demo === 'boolean' ? body.demo : undefined
   const result = await enqueueRun(id, 'manual', demo)
-  if (result === 'not-found') return jsonResponse({ error: 'task not found' }, 404)
-  if (result === 'busy') {
-    return jsonResponse({ error: '另一个批量操作正在执行，请等待完成后再运行任务' }, 409)
-  }
-  return jsonResponse({ success: true, current: getCurrentRun() })
+  if (result.status === 'not-found') return jsonResponse({ error: 'task not found' }, 404)
+  return jsonResponse({
+    success: true,
+    queued: result.status === 'queued',
+    duplicate: result.status === 'duplicate',
+    position: result.position,
+    queueId: result.queueId,
+    current: getCurrentRun(),
+  })
 })
 
 route('GET', '/api/tasks/:id/runs', async (req) => {

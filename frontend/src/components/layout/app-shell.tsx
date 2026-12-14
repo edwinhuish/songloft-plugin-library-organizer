@@ -3,7 +3,6 @@ import {
   CalendarClock,
   Check,
   Disc3,
-  HardDrive,
   Library,
   Menu,
   Moon,
@@ -11,6 +10,7 @@ import {
   Settings,
   Sun,
 } from 'lucide-react'
+import { QueuePanel } from '@/components/queue-panel'
 import { useTheme } from '@/components/theme-provider'
 import { Button } from '@/components/ui/button'
 import {
@@ -106,15 +106,7 @@ export function AppShell({
 
           <div className="flex-1" />
 
-          {/* 曲库容量 */}
-          <div className="hidden shrink-0 items-center gap-2 rounded-full bg-surface-container px-3 py-1.5 md:flex">
-            <HardDrive className="size-3.5 text-muted-foreground" strokeWidth={1.9} />
-            <span className="text-[11.5px] text-muted-foreground">曲库容量</span>
-            <span className="text-[11.5px] tabular-nums">1.24 / 2 TB</span>
-            <div className="h-1.5 w-16 overflow-hidden rounded-full bg-outline-variant/50">
-              <div className="h-full w-[62%] rounded-full bg-primary" />
-            </div>
-          </div>
+          <QueuePanel />
 
           {/* 桌面端主题切换 */}
           <div className="hidden shrink-0 rounded-full bg-surface-container p-1 lg:block">
@@ -183,19 +175,6 @@ export function AppShell({
                   </DropdownMenuItem>
                 )
               })}
-
-              <DropdownMenuSeparator />
-
-              <div className="flex items-center gap-2 px-3 py-2 text-[11.5px] text-muted-foreground">
-                <HardDrive className="size-3.5 shrink-0" strokeWidth={1.9} />
-                <span>曲库容量</span>
-                <span className="ml-auto tabular-nums">1.24 / 2 TB</span>
-              </div>
-              <div className="px-3 pb-2">
-                <div className="h-1.5 overflow-hidden rounded-full bg-outline-variant/50">
-                  <div className="h-full w-[62%] rounded-full bg-primary" />
-                </div>
-              </div>
 
               <DropdownMenuSeparator />
 
