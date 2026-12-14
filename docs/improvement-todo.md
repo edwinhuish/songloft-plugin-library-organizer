@@ -27,8 +27,8 @@
 
 ## D. 可靠性与性能
 
-- [ ] D1. 同步待删批次独立保存，未完成批次不按 100 条淘汰；更新串行化。
-- [ ] D2. storage 读取失败不得被当成空配置后覆盖；日志按条数、单条和整条记录字节限量。
+- [x] D1. 同步待删批次独立保存，未完成批次不按 100 条淘汰；更新串行化。
+- [x] D2. storage 读取失败不得被当成空配置后覆盖；日志按条数、单条和整条记录字节限量。
 - [ ] D3. 全量歌曲读取在同一轮请求中复用；目录扫描合并并发；操作结束失效缓存。
 - [ ] D4. 选择集合使用 `Set`，目录计数一次聚合；评估并实现万首曲目虚拟化。
 - [ ] D5. OpenCC 按需引入并建立转换回归用例；前端路由分包、字体体积优化。
@@ -50,5 +50,5 @@
 
 - 静态门禁：`npm run verify`。
 - 构建与实际打包目录校验：`npm run build`、`cd dist/_build && ../../node_modules/.bin/songloft-plugin validate`。
-- 故障注入：smoke、copy-files、library-sync、loudness-rollback、log-grouping 及新增回归脚本。
+- 故障注入：smoke、copy-files、library-sync、loudness-rollback、log-grouping、storage-guard 及其它回归脚本。
 - 真机边界：无真实宿主时不得声称 ffmpeg、文件移动/删除、数据库写入已完成端到端验证。
