@@ -7,15 +7,15 @@ import { SelectionToolbar } from '@/components/selection-toolbar'
 import { TrackTable } from '@/components/track-table'
 import { Input } from '@/components/ui/input'
 import type { FolderNode, Track } from '@/data/library'
-import { BATCH_ACTION_SETTINGS, subtaskLabel } from '@/data/mock-data'
-import type { BatchActionKey, SettingValue, SubtaskType } from '@/data/mock-data'
+import { BATCH_ACTION_SETTINGS } from '@/data/mock-data'
+import type { BatchActionKey, SettingValue } from '@/data/mock-data'
 import {
   fetchLibraryDirs,
   fetchLibraryTracks,
   fetchLibraryTree,
   runBatchActionApi,
 } from '@/lib/api'
-import type { BatchActionRequestKey, CurrentRun } from '@/lib/api'
+import type { BatchActionRequestKey } from '@/lib/api'
 import {
   EMPTY_FOLDER_SELECTION,
   folderRelPath,
@@ -24,7 +24,7 @@ import {
 } from '@/lib/folder-selection'
 import type { FolderSelection } from '@/lib/folder-selection'
 import { findFolder, flattenFolders, sumTrackSizeMb } from '@/lib/library'
-import { onQueueComplete, pokeQueue, useQueue } from '@/lib/queue-store'
+import { onQueueComplete, pokeQueue } from '@/lib/queue-store'
 import { invalidateFolderPaths } from '@/lib/use-folder-paths'
 import { invalidateLibraryStats } from '@/lib/use-library-stats'
 import { cn } from '@/lib/utils'
@@ -92,10 +92,6 @@ export function LibraryWorkbenchPage() {
     mediaQuery.addEventListener('change', sync)
     return () => mediaQuery.removeEventListener('change', sync)
   }, [])
-  const queue = useQueue()
-  const actionRun = queue.current?.actionKey ? queue.current : null
-  const actionPending = queue.pending.filter((job) => job.kind === 'action')
-  const actionQueueCount = (actionRun ? 1 : 0) + actionPending.length
   const [submitting, setSubmitting] = useState(false)
 
   // 整个队列结束后再刷新一次：曲目、目录树、目录补全与统计快照全部失效重取
@@ -552,19 +548,12 @@ export function LibraryWorkbenchPage() {
         </section>
       </div>
 
-      {actionRun && <ActionRunCard run={actionRun} pendingCount={actionPending.length} />}
-      {!actionRun && actionQueueCount > 0 && (
-        <div className="rounded-2xl border border-outline-variant/60 bg-surface-low px-4 py-3 text-[12.5px] text-muted-foreground">
-          工作台操作正在排队，共 {actionPending.length} 项等待；可在顶部「队列」查看顺序。
-        </div>
-      )}
-
       {/* 手机视图：控制栏 fixed 不参与布局，用真实块级留白撑开页面可滚动范围 */}
       {mobileBottomGap !== null && (
         <div aria-hidden="true" className="shrink-0" style={{ height: mobileBottomGap }} />
       )}
 
-      {hasSelection && !toolbarDismissed && !actionRun && (
+      {hasSelection && !toolbarDismissed && (
         <SelectionToolbar
           selectedTracks={scopedTracks}
           tracksSelected={tracksSelected}
@@ -574,74 +563,6 @@ export function LibraryWorkbenchPage() {
           onOverlayTopChange={handleToolbarOverlayTopChange}
         />
       )}
-    </div>
-  )
-}
-
-/** 批量操作进度副标题：独立操作名与后端子任务 key 不完全一致 */
-const ACTION_SHORT_LABELS: Record<string, string> = {
-  duplicate: '重复检查',
-  clean: '清理目录',
-  convert: '格式转换',
-  replace: '文本替换',
-}
-
-/** 批量操作进度卡：与任务页进度条同一视觉语言，数据来自 /api/actions/current */
-function ActionRunCard({ run, pendingCount = 0 }: { run: CurrentRun; pendingCount?: number }) {
-  const [elapsed, setElapsed] = useState(() => Date.now() - new Date(run.startedAt).getTime())
-
-  useEffect(() => {
-    const startedAt = new Date(run.startedAt).getTime()
-    const timer = window.setInterval(() => setElapsed(Date.now() - startedAt), 1000)
-    return () => window.clearInterval(timer)
-  }, [run.startedAt])
-
-  const total = run.total
-  const done = Math.min(run.processed, total)
-  const percent = total > 0 ? Math.round((done / total) * 100) : 0
-  const fallbackLabel = run.subtask
-    ? (ACTION_SHORT_LABELS[run.subtask] ?? subtaskLabel(run.subtask as SubtaskType))
-    : '准备中'
-  const label = run.label ?? fallbackLabel
-  const seconds = Math.max(Math.floor(elapsed / 1000), 0)
-  const elapsedText =
-    seconds < 60
-      ? `${seconds} 秒`
-      : `${Math.floor(seconds / 60)} 分 ${String(seconds % 60).padStart(2, '0')} 秒`
-
-  return (
-    <div className="rounded-2xl border border-primary/25 bg-primary/[0.04] px-4 py-3.5 elevation-1">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <RefreshCw className="size-4 shrink-0 animate-spin text-primary" strokeWidth={2} />
-          <span className="truncate text-[13px] font-medium">
-            {label}
-            {run.demo && (
-              <span className="ml-2 rounded-full bg-surface-container px-1.5 py-px text-[10px] font-normal text-muted-foreground">
-                演练
-              </span>
-            )}
-          </span>
-        </div>
-        <span className="text-[11.5px] text-muted-foreground tabular-nums">
-          {pendingCount > 0 ? `等待 ${pendingCount} 项 · ` : ''}已用时 {elapsedText}
-        </span>
-      </div>
-      <div className="mt-2.5 flex items-center gap-2">
-        <span className="shrink-0 text-[12px] text-muted-foreground">{fallbackLabel}</span>
-        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-container">
-          <div
-            className={cn(
-              'h-full rounded-full bg-primary transition-[width] duration-500',
-              total === 0 && 'w-1/3 animate-pulse',
-            )}
-            style={total > 0 ? { width: `${percent}%` } : undefined}
-          />
-        </div>
-        <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">
-          {total > 0 ? `${done}/${total} · ${percent}%` : '处理中…'}
-        </span>
-      </div>
     </div>
   )
 }

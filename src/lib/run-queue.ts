@@ -97,9 +97,19 @@ export function enqueueJob<T>(input: EnqueueInput<T>): EnqueueResult {
     queueId: input.queueId ?? genId('queue'),
     queuedAt: new Date().toISOString(),
   }
-  pending.push(job as QueueJob<unknown>)
+  // 排序规则：手动操作（action）排在定时任务（task）之前、其他未完成的
+  // 手动操作之后；task 保持先进先出追加到队尾。当前执行项不受影响。
+  let insertAt = 0
+  if (job.kind === 'action') {
+    for (let i = 0; i < pending.length; i++) {
+      if (pending[i].kind === 'action') insertAt = i + 1
+    }
+  } else {
+    insertAt = pending.length
+  }
+  pending.splice(insertAt, 0, job as QueueJob<unknown>)
   queuedKeys.add(job.dedupeKey)
-  const position = pending.length
+  const position = insertAt + 1
   void drainQueue()
   return { queued: true, duplicate: false, queueId: job.queueId, position }
 }

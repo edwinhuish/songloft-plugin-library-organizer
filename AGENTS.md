@@ -194,7 +194,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 全局 `Toaster`（sonner）也只在这里配置一次，页面里只调 `toast.*`，**不要**再渲染第二个 `Toaster`：
 
 - 位置 `top-center`，`theme` 跟随 `useTheme()`，卡片样式在 `toastOptions.classNames.toast`（`rounded-2xl` + `border-outline-variant/60` + `bg-surface-lowest` + `elevation-2`）。
-- **`closeButton` 常开**，位置在 toast 右上角最边缘（`!left-auto !right-1`，sonner 默认排左侧），但默认不可见不可点：`classNames.closeButton` 用 `[@media(hover:hover)]:pointer-events-none` + `[@media(hover:hover)]:opacity-0` 隐藏，`group-hover:opacity-100` 浮现 —— 因此 `classNames.toast` 必须带 `group`，否则悬停不生效；`focus-visible:` 分支保证键盘可达。
+- **`closeButton` 常开**，位置骑 toast 右上角边缘（`!left-auto !right-0` + `[transform:translate(35%,-35%)]!` 覆盖 sonner 默认的左上角定位与 `translate(-35%,-35%)` 偏移，等价官方 RTL 布局），但默认不可见不可点：`classNames.closeButton` 用 `[@media(hover:hover)]:pointer-events-none` + `[@media(hover:hover)]:opacity-0` 隐藏，`group-hover:opacity-100` 浮现 —— 因此 `classNames.toast` 必须带 `group`，否则悬停不生效；`focus-visible:` 分支保证键盘可达。
 - 用 `hover:hover` 媒体查询包裹隐藏规则，是为了让**触屏设备**上没有悬停态时按钮保持常显，而不是永久看不见。
 - 配色不要自己写 `bg-*` / `border-*`：sonner 会给 `[data-close-button]` 按明暗主题填 `--normal-bg` / `--normal-border`，覆盖后暗色下会出现白底白图标。
 - 关闭按钮文案由 `toastOptions.closeButtonAriaLabel: '关闭'` 给出；**它是 `toastOptions` 的字段，不是 `Toaster` 的 prop**，写到外层会被 tsc 拒绝。
@@ -261,6 +261,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
   - 两个图标按钮复用文件底部同文件的 `IconAction`：`size-9` 圆形 + `Tooltip side="top"`，class 与「更多操作」一致（`hover:bg-accent` + `focus-visible:ring-[3px]`），**新增行内操作一律走它**，不要单独写按钮。
   - 「更多操作」`DropdownMenu` 里的「立即执行」「运行日志」与行内按钮调用**同一个** `runTask` / `setLogTask`，两处入口必须同时存在，不要二选一。
   - `runTask` 调 `runTaskApi(task.id)` 入队真实执行（共用串行队列，支持去重与排队状态；「演练模式」经 `demo` 参数，见 §4.3/A 组），不要改回纯前端演示。
+  - **队列排序规则（run-queue.ts）**：手动操作（`kind: 'action'`）插到「最后一个未完成手动操作之后、定时任务之前」，同类保持提交顺序；定时任务追加队尾先进先出。工作台页面不再内嵌进度卡，进度统一走顶部队列面板（`queue-panel.tsx`），toast 引导「可在顶部『队列』查看进度」。
 - **运行日志是居中弹窗**：`TaskRunLogDialog`（`components/task-run-log-dialog.tsx`）用 `components/ui/dialog.tsx` 的 `DialogContent`，`h-[min(86vh,720px)] max-w-[920px]` + `flex flex-col overflow-hidden p-0`（无 `pageScroll`，滚动交给内部列表）。受控于 `logTask: ScheduleTask | null`（`null` 即关闭），不要用 `open + task` 双状态。**旧的右侧抽屉（`sheet.tsx` / `task-run-log-drawer.tsx`）已删除，不要重新引入**。
   - 布局：`DialogHeader`（标题 + 任务名，`shrink-0`）→ `flex min-h-0 flex-1` 的左右两栏。左栏是**批次列表**（`aside`，桌面 `w-[232px]` 纵向可滚，`sm` 以下退化为横向滚动的条带），右栏是当前批次的详情。
   - 右栏自上而下三段：批次概要（状态 + 起止时间 + 耗时 + 条数）→ 工具条（搜索框 + 四个级别筛选 chip，各带计数）→ 日志时间线（`ol`，`min-h-0 flex-1 overflow-y-auto`）。

@@ -121,7 +121,7 @@ export function QueuePanel() {
             <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center text-muted-foreground">
               <Play className="size-4" />
               <p className="text-[12px]">没有执行中或等待中的任务</p>
-              <p className="text-[10.5px]">工作台操作和定时任务会按提交与触发顺序执行</p>
+              <p className="text-[10.5px]">手动操作优先于定时任务，同类按提交顺序执行</p>
             </div>
           )}
         </div>
