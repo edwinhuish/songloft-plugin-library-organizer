@@ -306,8 +306,12 @@ route('GET', '/api/library/tracks', async (req) => {
     .map((rel) => rel.trim())
     .filter((rel) => rel !== '')
   if (rels.length === 0) return jsonResponse({ tracks: [], total: 0 })
+  const excluded = (url.searchParams.get('excludeDirs') ?? '')
+    .split(',')
+    .map((rel) => rel.trim())
+    .filter((rel) => rel !== '' && isSafeLibraryRelative(rel))
   const hostSongs = await fetchHostSongs()
-  const tracks = await scanTracksIn(hostSongs, rels)
+  const tracks = await scanTracksIn(hostSongs, rels, excluded)
   return jsonResponse({ tracks, total: tracks.length })
 })
 

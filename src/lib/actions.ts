@@ -5,6 +5,12 @@
    ============================================================ */
 
 import type { Song } from '@songloft/plugin-sdk'
+import {
+  folderScopeAllows,
+  folderScopeShouldTraverse,
+  normalizeFolderScope,
+  topLevelIncludedRels,
+} from './folder-scope'
 import { listAllHostSongs } from './host-songs'
 import { recordLibraryChanges } from './library-sync'
 import { logActivity } from './logger'
@@ -504,13 +510,18 @@ async function runStandaloneAction(
       const requestedDirs = Array.isArray(params.folderPaths)
         ? params.folderPaths.filter((p): p is string => typeof p === 'string')
         : []
-      const roots = [
-        ...new Set(
-          (requestedDirs.length > 0 ? requestedDirs : list.map(dirOf))
-            .map((p) => toLibraryRelative(p, rootAbs))
-            .filter(isSafeLibraryRelative),
-        ),
-      ]
+      const requestedExcluded = Array.isArray(params.excludedDirs)
+        ? params.excludedDirs.filter((p): p is string => typeof p === 'string')
+        : []
+      const includedInput = requestedDirs.length > 0 ? requestedDirs : list.map(dirOf)
+      const includedRels = includedInput
+        .map((p) => toLibraryRelative(p, rootAbs))
+        .filter(isSafeLibraryRelative)
+      const excludedRels = requestedExcluded
+        .map((p) => toLibraryRelative(p, rootAbs))
+        .filter(isSafeLibraryRelative)
+      const scope = normalizeFolderScope(includedRels, excludedRels)
+      const roots = topLevelIncludedRels(scope.included)
       if (roots.length === 0) {
         log('warn', '无法定位所选目录（宿主未配置音乐根目录或路径不在曲库内），未执行清理')
         break
@@ -533,12 +544,22 @@ async function runStandaloneAction(
         'dff',
       ])
 
-      type DirNode = { rel: string; files: string[]; dirs: DirNode[]; hasAudio: boolean }
+      type DirNode = {
+        rel: string
+        files: string[]
+        dirs: DirNode[]
+        hasAudio: boolean
+        /** 被排除的目录不读取、不删除；作为保护标记阻止父级被误判为空。 */
+        excluded?: boolean
+      }
       const MAX_CLEAN_DEPTH = 32
       const scanDir = async (rel: string, depth: number): Promise<DirNode | null> => {
         if (depth > MAX_CLEAN_DEPTH) {
           log('warn', `目录层级超过 ${MAX_CLEAN_DEPTH} 层，未继续扫描：${rel}`)
           return null
+        }
+        if (!folderScopeShouldTraverse(scope, rel)) {
+          return { rel, files: [], dirs: [], hasAudio: true, excluded: true }
         }
         let items: { name: string; isDir: boolean }[] = []
         try {
@@ -547,19 +568,31 @@ async function runStandaloneAction(
           log('warn', `无法读取目录：${rel}（${err instanceof Error ? err.message : String(err)}）`)
           return null
         }
-        const node: DirNode = { rel, files: [], dirs: [], hasAudio: false }
+        const allowedHere = folderScopeAllows(scope, rel)
+        const node: DirNode = {
+          rel,
+          files: [],
+          dirs: [],
+          hasAudio: false,
+          ...(allowedHere ? {} : { excluded: true }),
+        }
         for (const item of items) {
           if (!item.name || item.name === '.' || item.name === '..' || item.name.includes('/')) {
             continue
           }
           const childRel = joinPath(rel, item.name)
           if (item.isDir) {
+            if (!folderScopeShouldTraverse(scope, childRel)) {
+              node.dirs.push({ rel: childRel, files: [], dirs: [], hasAudio: true, excluded: true })
+              node.hasAudio = true
+              continue
+            }
             const child = await scanDir(childRel, depth + 1)
             if (child) {
               node.dirs.push(child)
               if (child.hasAudio) node.hasAudio = true
             }
-          } else {
+          } else if (allowedHere && folderScopeAllows(scope, childRel)) {
             node.files.push(childRel)
             if (audioExts.has(extOf(item.name))) node.hasAudio = true
           }
@@ -577,10 +610,13 @@ async function runStandaloneAction(
 
       /** 返回该目录清理后是否仍应视为「有音乐」，供父目录决定能否继续清理 */
       const walk = async (node: DirNode): Promise<boolean> => {
+        const excludedHere = Boolean(node.excluded && !folderScopeAllows(scope, node.rel))
+        if (excludedHere && node.dirs.length === 0) return true
         let descendantAudio = false
         for (const child of node.dirs) {
           if (await walk(child)) descendantAudio = true
         }
+        if (excludedHere) return true
         scanned++
         progress(Math.min(scanned, total || scanned))
 

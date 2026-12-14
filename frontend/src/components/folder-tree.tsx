@@ -2,18 +2,20 @@ import { useMemo, useState } from 'react'
 import { ChevronRight, Folder, FolderOpen, Loader2 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { FolderNode, Track } from '@/data/library'
-import { collectFolderIds, countTracks } from '@/lib/library'
+import { folderRelPath, selectionStateForRel } from '@/lib/folder-selection'
+import type { FolderSelection, FolderSelectionState } from '@/lib/folder-selection'
+import { countTracks } from '@/lib/library'
 import { cn } from '@/lib/utils'
 
 type FolderTreeProps = {
   root: FolderNode
   /** 已扫描的曲目，用于统计每个文件夹下的曲目数 */
   tracks: Track[]
-  selectedIds: string[]
+  selection: FolderSelection
   onToggle: (id: string) => void
   onSelectAll: () => void
   onClear: () => void
-  /** 折叠掉子目录后的顶层选中数量 */
+  /** 当前包含规则数量；父目录已覆盖子目录时不重复统计 */
   effectiveCount: number
   /** 展开目录时按需拉取子目录（目录树逐层懒加载） */
   onExpand: (node: FolderNode) => void
@@ -24,7 +26,7 @@ type FolderTreeProps = {
 export function FolderTree({
   root,
   tracks,
-  selectedIds,
+  selection,
   onToggle,
   onSelectAll,
   onClear,
@@ -37,8 +39,8 @@ export function FolderTree({
     () => new Set([root.id, ...(root.children ?? []).map((child) => child.id)]),
   )
 
-  const selected = useMemo(() => new Set(selectedIds), [selectedIds])
   const loading = useMemo(() => new Set(loadingIds), [loadingIds])
+  const ruleCount = selection.included.length + selection.excluded.length
 
   const toggleExpand = (id: string) => {
     setExpanded((prev) => {
@@ -56,7 +58,7 @@ export function FolderTree({
           <h2 className="text-[13px] font-medium tracking-wide text-muted-foreground uppercase">
             文件夹
           </h2>
-          <p className="mt-1 text-[11px] text-muted-foreground/80">支持多选，含全部子文件夹</p>
+          <p className="mt-1 text-[11px] text-muted-foreground/80">包含子目录，子级设置优先</p>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -69,7 +71,7 @@ export function FolderTree({
           <button
             type="button"
             onClick={onClear}
-            disabled={selectedIds.length === 0}
+            disabled={ruleCount === 0}
             className="rounded-full px-2.5 py-1 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40"
           >
             清空
@@ -82,10 +84,11 @@ export function FolderTree({
         {(root.children ?? []).map((child) => (
           <TreeNode
             key={child.id}
+            root={root}
             node={child}
             depth={0}
             tracks={tracks}
-            selected={selected}
+            selection={selection}
             expanded={expanded}
             onToggle={onToggle}
             onToggleExpand={toggleExpand}
@@ -97,8 +100,8 @@ export function FolderTree({
 
       <div className="border-t border-outline-variant/50 px-4 py-3">
         <p className="text-[11px] text-muted-foreground">
-          已选 <span className="font-medium text-foreground">{effectiveCount}</span> 个文件夹
-          {selectedIds.length > effectiveCount && ' · 已含全部子文件夹'}
+          已选 <span className="font-medium text-foreground">{effectiveCount}</span> 个目录范围
+          {selection.excluded.length > 0 && ` · 排除 ${selection.excluded.length} 项`}
         </p>
       </div>
     </div>
@@ -106,20 +109,22 @@ export function FolderTree({
 }
 
 function TreeNode({
+  root,
   node,
   depth,
   tracks,
-  selected,
+  selection,
   expanded,
   onToggle,
   onToggleExpand,
   onExpand,
   loading,
 }: {
+  root: FolderNode
   node: FolderNode
   depth: number
   tracks: Track[]
-  selected: Set<string>
+  selection: FolderSelection
   expanded: Set<string>
   onToggle: (id: string) => void
   onToggleExpand: (id: string) => void
@@ -131,9 +136,11 @@ function TreeNode({
   const canExpand = hasChildren || !node.expandedOnce
   const isOpen = expanded.has(node.id)
   const isLoading = loading.has(node.id)
-  const isSelected = selected.has(node.id)
+  const rel = folderRelPath(root, node)
+  const selectionState = rel ? selectionStateForRel(selection, rel) : 'none'
+  const isSelected = selectionState === 'selected'
+  const isExcluded = selectionState === 'excluded'
   const count = countTracks(node, tracks)
-  const childIds = collectFolderIds(node)
 
   // 展开过（含确认无子目录）即视为已加载，不再重复请求；标记由 onExpand 写入
   const handleExpand = () => {
@@ -142,17 +149,16 @@ function TreeNode({
     onToggleExpand(node.id)
   }
 
-  // 子文件夹全选时父级显示为已选（半选态交由 Checkbox 的 indeterminate 表达）
-  const selectedChildCount = childIds.filter((id) => selected.has(id)).length
-  const allSelected = selectedChildCount === childIds.length
-  const someSelected = selectedChildCount > 0 && !allSelected
-
   return (
     <div>
       <div
         className={cn(
           'group flex h-9 items-center gap-1 pr-2 transition-colors',
-          isSelected ? 'bg-primary-container/70' : 'hover:bg-accent/70',
+          isSelected
+            ? 'bg-primary-container/70'
+            : isExcluded
+              ? 'bg-error/[0.04]'
+              : 'hover:bg-accent/70',
         )}
         style={{ paddingLeft: depth * 14 + 2 }}
       >
@@ -178,7 +184,7 @@ function TreeNode({
         </button>
 
         <Checkbox
-          checked={allSelected ? true : someSelected ? 'indeterminate' : false}
+          checked={checkboxState(selectionState)}
           onCheckedChange={() => onToggle(node.id)}
           aria-label={`选择文件夹 ${node.name}`}
         />
@@ -192,7 +198,11 @@ function TreeNode({
             <FolderOpen
               className={cn(
                 'size-4 shrink-0',
-                isSelected ? 'text-primary' : 'text-muted-foreground',
+                isSelected
+                  ? 'text-primary'
+                  : isExcluded
+                    ? 'text-error/70'
+                    : 'text-muted-foreground',
               )}
               strokeWidth={1.8}
             />
@@ -200,7 +210,11 @@ function TreeNode({
             <Folder
               className={cn(
                 'size-4 shrink-0',
-                isSelected ? 'text-primary' : 'text-muted-foreground',
+                isSelected
+                  ? 'text-primary'
+                  : isExcluded
+                    ? 'text-error/70'
+                    : 'text-muted-foreground',
               )}
               strokeWidth={1.8}
             />
@@ -208,12 +222,20 @@ function TreeNode({
           <span
             className={cn(
               'truncate text-[13px]',
-              isSelected ? 'font-medium text-on-primary-container' : 'text-foreground',
-              node.id === 'root' && 'font-medium',
+              isSelected
+                ? 'font-medium text-on-primary-container'
+                : isExcluded
+                  ? 'text-muted-foreground line-through decoration-error/40'
+                  : 'text-foreground',
             )}
           >
             {node.name}
           </span>
+          {isExcluded && (
+            <span className="shrink-0 rounded-full bg-error/10 px-1.5 py-0.5 text-[10px] text-error">
+              排除
+            </span>
+          )}
           <span
             className={cn(
               'ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] tabular-nums',
@@ -232,10 +254,11 @@ function TreeNode({
           {(node.children ?? []).map((child) => (
             <TreeNode
               key={child.id}
+              root={root}
               node={child}
               depth={depth + 1}
               tracks={tracks}
-              selected={selected}
+              selection={selection}
               expanded={expanded}
               onToggle={onToggle}
               onToggleExpand={onToggleExpand}
@@ -247,4 +270,10 @@ function TreeNode({
       )}
     </div>
   )
+}
+
+function checkboxState(state: FolderSelectionState): boolean | 'indeterminate' {
+  if (state === 'selected') return true
+  if (state === 'indeterminate') return 'indeterminate'
+  return false
 }

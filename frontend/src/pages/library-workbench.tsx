@@ -17,7 +17,14 @@ import {
   runBatchActionApi,
 } from '@/lib/api'
 import type { BatchActionRequestKey, CurrentRun } from '@/lib/api'
-import { collectFolderIds, findFolder, flattenFolders, sumTrackSizeMb } from '@/lib/library'
+import {
+  EMPTY_FOLDER_SELECTION,
+  folderRelPath,
+  selectionToRequestPaths,
+  toggleFolderSelection,
+} from '@/lib/folder-selection'
+import type { FolderSelection } from '@/lib/folder-selection'
+import { findFolder, flattenFolders, sumTrackSizeMb } from '@/lib/library'
 import { invalidateFolderPaths } from '@/lib/use-folder-paths'
 import { cn } from '@/lib/utils'
 
@@ -38,14 +45,6 @@ function fillChildren(root: FolderNode, id: string, children: FolderNode[]): Fol
   return { ...root, children: root.children.map((child) => fillChildren(child, id, children)) }
 }
 
-/** 去掉被其它选中目录包含的路径：后端按目录递归扫描，父目录已覆盖子目录 */
-function topLevelRelPaths(selectedIds: string[], relPaths: Record<string, string>): string[] {
-  const picked = selectedIds.map((id) => relPaths[id]).filter((rel) => rel !== undefined)
-  return picked.filter(
-    (rel) => !picked.some((other) => other !== rel && rel.startsWith(`${other}/`)),
-  )
-}
-
 /** 目录树首屏：只加载根与一级子目录；reloadKey 表示这批结果对应的重载批次 */
 type TreeState =
   | { key: number; status: 'loading' }
@@ -58,7 +57,7 @@ type TracksState =
   | { key: string; status: 'error'; error: string }
 
 export function LibraryWorkbenchPage() {
-  const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([])
+  const [folderSelection, setFolderSelection] = useState<FolderSelection>(EMPTY_FOLDER_SELECTION)
   const [treeState, setTreeState] = useState<TreeState>({ key: 0, status: 'loading' })
   const [reloadKey, setReloadKey] = useState(0)
   const [query, setQuery] = useState('')
@@ -68,9 +67,9 @@ export function LibraryWorkbenchPage() {
   const [loadingDirs, setLoadingDirs] = useState<string[]>([])
   /** 曲目多选，绑定在产生它的文件夹集合上 */
   const [trackSelection, setTrackSelection] = useState<{
-    owner: string[]
+    owner: string
     ids: string[]
-  }>({ owner: [], ids: [] })
+  }>({ owner: '', ids: [] })
   /** 控制栏是否被用户手动收起；选择变化时自动恢复显示 */
   const [toolbarDismissed, setToolbarDismissed] = useState(false)
   /** 控制栏本体的顶部视口坐标；null 表示无遮挡 */
@@ -207,25 +206,27 @@ export function LibraryWorkbenchPage() {
    * 曲目只在勾选了目录时才扫描：请求批次由「选中的相对路径」派生，
    * 选择未变时不重复扫描，选择变化时立即进入加载态。
    */
-  const tracksKey = useMemo(
-    () => topLevelRelPaths(selectedFolderIds, relPaths).sort().join('|'),
-    [selectedFolderIds, relPaths],
-  )
+  const includedKey = JSON.stringify(folderSelection.included.slice().sort())
+  const excludedKey = JSON.stringify(folderSelection.excluded.slice().sort())
+  const includedDirs = useMemo(() => JSON.parse(includedKey) as string[], [includedKey])
+  const excludedDirs = useMemo(() => JSON.parse(excludedKey) as string[], [excludedKey])
   const [tracks, setTracks] = useState<TracksState>({ key: '', status: 'ready', tracks: [] })
   // 结果批次与请求批次不一致即为加载中，effect 内无需同步 setState
-  const tracksLoaded = tracks.key === tracksKey && tracks.status === 'ready'
-  const loading = tracksKey !== '' && tracks.key !== tracksKey
+  const trackRequestKey = `${includedKey}:${excludedKey}`
+  const tracksLoaded = tracks.key === trackRequestKey && tracks.status === 'ready'
+  const loading = includedDirs.length > 0 && tracks.key !== trackRequestKey
 
   useEffect(() => {
-    if (!tracksKey) return
+    if (includedDirs.length === 0) return
     let alive = true
-    const rels = tracksKey.split('|')
     // 全选时一次请求可能递归整个曲库（数万目录），超过宿主 30s 调用上限
     // 会 504。按目录数分批并发请求，每批控制在秒级，全部完成后合并去重。
     const BATCH = 50
     const batches: string[][] = []
-    for (let i = 0; i < rels.length; i += BATCH) batches.push(rels.slice(i, i + BATCH))
-    Promise.all(batches.map((b) => fetchLibraryTracks(b).then((res) => res.tracks)))
+    for (let i = 0; i < includedDirs.length; i += BATCH) {
+      batches.push(includedDirs.slice(i, i + BATCH))
+    }
+    Promise.all(batches.map((b) => fetchLibraryTracks(b, excludedDirs).then((res) => res.tracks)))
       .then((groups) => {
         if (!alive) return
         const seen = new Set<string>()
@@ -237,12 +238,12 @@ export function LibraryWorkbenchPage() {
             merged.push(t)
           }
         }
-        setTracks({ key: tracksKey, status: 'ready', tracks: merged })
+        setTracks({ key: trackRequestKey, status: 'ready', tracks: merged })
       })
       .catch((err: unknown) => {
         if (!alive) return
         setTracks({
-          key: tracksKey,
+          key: trackRequestKey,
           status: 'error',
           error: err instanceof Error ? err.message : '曲目扫描失败',
         })
@@ -250,18 +251,19 @@ export function LibraryWorkbenchPage() {
     return () => {
       alive = false
     }
-  }, [tracksKey])
+  }, [includedDirs, excludedDirs, trackRequestKey])
 
   const allTracks = tracksLoaded ? tracks.tracks : NO_TRACKS
-  const error = tracks.key === tracksKey && tracks.status === 'error' ? tracks.error : null
+  const error = tracks.key === trackRequestKey && tracks.status === 'error' ? tracks.error : null
+  const selectionOwner = trackRequestKey
 
-  // 曲目选择绑定在产生它的文件夹集合上：文件夹变化即在渲染期失效，避免「选了却看不到」
+  // 曲目选择绑定在产生它的文件夹集合与数据批次上：目录或刷新变化后旧选择立即失效。
   const selectedTrackIds = useMemo(
-    () => (trackSelection.owner === selectedFolderIds ? trackSelection.ids : []),
-    [trackSelection, selectedFolderIds],
+    () => (trackSelection.owner === selectionOwner ? trackSelection.ids : []),
+    [trackSelection, selectionOwner],
   )
   const setSelectedTrackIds = (updater: (prev: string[]) => string[]) => {
-    setTrackSelection({ owner: selectedFolderIds, ids: updater(selectedTrackIds) })
+    setTrackSelection({ owner: selectionOwner, ids: updater(selectedTrackIds) })
   }
 
   // 曲目清单已按选中目录扫描，无需再按 folderId 过滤
@@ -283,49 +285,45 @@ export function LibraryWorkbenchPage() {
   /** 是否显式勾选了曲目；否则控制栏按「选中文件夹」口径工作，覆盖该文件夹下全部曲目 */
   const tracksSelected = selectedTracks.length > 0
   const scopedTracks = tracksSelected ? selectedTracks : visibleTracks
-  const hasSelection = selectedFolderIds.length > 0 || selectedTrackIds.length > 0
+  const hasSelection = includedDirs.length > 0 || selectedTrackIds.length > 0
 
   /**
    * 选择变化时重新显示被 × 收起的控制栏。
    * 用渲染期状态调整（对比上一次的选择指纹），不写 useEffect + setState。
    */
-  const selectionKey = `${selectedFolderIds.join(',')}|${selectedTrackIds.join(',')}`
+  const selectionKey = `${includedKey}|${excludedKey}|${selectedTrackIds.join(',')}`
   const [renderedSelectionKey, setRenderedSelectionKey] = useState(selectionKey)
   if (renderedSelectionKey !== selectionKey) {
     setRenderedSelectionKey(selectionKey)
     setToolbarDismissed(false)
   }
 
-  // 只保留「顶层」选中项：父目录已选中时不再重复统计子目录
-  const selectedFolders = useMemo(() => {
-    const picked = selectedFolderIds
-      .map((id) => findFolder(tree, id))
-      .filter((folder): folder is FolderNode => folder !== null)
-    return picked.filter(
-      (folder) =>
-        !picked.some(
-          (other) =>
-            other.id !== folder.id &&
-            folder.path.startsWith(other.path.endsWith('/') ? other.path : `${other.path}/`),
-        ),
-    )
-  }, [tree, selectedFolderIds])
+  // 包含规则就是实际扫描/清理根；树中尚未展开的目录不需要枚举。
+  const selectedFolders = useMemo(
+    () =>
+      includedDirs.map((rel) => ({
+        id: `rel:${rel}`,
+        name: rel.split('/').pop() || rel,
+        path: `music://${rel}`,
+        children: [],
+      })),
+    [includedDirs],
+  )
 
   const toggleFolder = (id: string) => {
     const target = findFolder(tree, id)
     if (!target) return
-    // 未加载子目录的节点只切换自身：目录树是懒加载的，此刻拿不到完整子树
-    const subtreeIds = target.children?.length ? collectFolderIds(target) : [id]
-    setSelectedFolderIds((prev) => {
-      const isSelected = prev.includes(id)
-      if (isSelected) return prev.filter((item) => !subtreeIds.includes(item))
-      return Array.from(new Set([...prev, ...subtreeIds]))
-    })
+    const rel = folderRelPath(tree, target)
+    if (!rel) return
+    setFolderSelection((previous) => toggleFolderSelection(previous, rel))
   }
 
   const selectAllFolders = () => {
-    // 只选已加载到树上的目录：未展开的目录由后端在父目录扫描时一并覆盖
-    setSelectedFolderIds(flattenFolders(tree).map((folder) => folder.id))
+    // 全选只写顶层目录；后端递归覆盖未展开节点，取消某个子目录时再加排除规则。
+    const topLevel = (tree.children ?? [])
+      .map((child) => folderRelPath(tree, child))
+      .filter(Boolean)
+    setFolderSelection({ included: topLevel, excluded: [] })
   }
 
   const toggleTrack = (id: string) => {
@@ -370,7 +368,14 @@ export function LibraryWorkbenchPage() {
     if (submitting || actionRunning) return
     const requestKey = ACTION_KEY_MAP[action]
     const trackPaths = scopedTracks.map((track) => track.path)
-    const folderPaths = selectedFolders.map((folder) => folder.path)
+    const requestSelection = selectionToRequestPaths(folderSelection)
+    // 显式勾选曲目后，「清理」只处理这些曲目所在目录；未勾选曲目时才按文件夹范围清理。
+    const folderPaths =
+      requestKey === 'clean' && !tracksSelected
+        ? requestSelection.includedDirs.map((rel) => `music://${rel}`)
+        : []
+    const excludedDirs =
+      requestKey === 'clean' && !tracksSelected ? requestSelection.excludedDirs : []
     // 未触碰的字段不会出现在 values 中；提交前补齐 schema 默认值，
     // 避免后端把 undefined 按危险默认解释（如区分大小写、保留源文件）
     const defaults: Record<string, SettingValue> = {}
@@ -385,7 +390,7 @@ export function LibraryWorkbenchPage() {
         defaults[field.key] = false
       }
     }
-    const params = { ...defaults, ...values, folderPaths }
+    const params = { ...defaults, ...values, folderPaths, excludedDirs }
     setSubmitting(true)
     try {
       const result = await runBatchActionApi({
@@ -508,10 +513,10 @@ export function LibraryWorkbenchPage() {
           <FolderTree
             root={tree}
             tracks={allTracks}
-            selectedIds={selectedFolderIds}
+            selection={folderSelection}
             onToggle={toggleFolder}
             onSelectAll={selectAllFolders}
-            onClear={() => setSelectedFolderIds([])}
+            onClear={() => setFolderSelection(EMPTY_FOLDER_SELECTION)}
             effectiveCount={selectedFolders.length}
             onExpand={loadDirs}
             loadingIds={loadingDirs}
@@ -566,7 +571,7 @@ export function LibraryWorkbenchPage() {
             />
           ) : (
             <EmptyState
-              hasFolders={selectedFolderIds.length > 0}
+              hasFolders={includedDirs.length > 0}
               searching={Boolean(query)}
               onReset={() => {
                 setQuery('')

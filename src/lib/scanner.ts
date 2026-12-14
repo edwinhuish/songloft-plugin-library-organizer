@@ -3,8 +3,15 @@
    与宿主 songs 合并出统一曲目视图
    ============================================================ */
 
+import {
+  folderScopeAllows,
+  folderScopeShouldTraverse,
+  normalizeFolderScope,
+  topLevelIncludedRels,
+} from './folder-scope'
+import type { FolderScope } from './folder-scope'
 import { getHostScanExcludes, isExcludedByHost } from './host-scan-config'
-import { isSafeLibraryRelative, normalizePath } from './music-root'
+import { normalizePath } from './music-root'
 import type { FolderNode, LibraryTrack } from './types'
 import { formatFromFilename } from './types'
 
@@ -90,9 +97,11 @@ export async function listMusicDir(dirRel: string): Promise<ScanEntry[]> {
  * rootRel 非空时只扫描该子目录（相对路径），调用方负责保证其合法。
  * 同层目录并发 readdir（walk 并发数），整库遍历从串行的数十秒降到秒级。
  */
-async function walk(rootRel: string, out: ScanEntry[]): Promise<void> {
+async function walk(rootRel: string, out: ScanEntry[], scope?: FolderScope): Promise<void> {
   const visited = new Set<string>()
-  let pending: string[] = [rootRel]
+  const shouldVisit = (rel: string) => (scope ? folderScopeShouldTraverse(scope, rel) : true)
+  const shouldInclude = (rel: string) => (scope ? folderScopeAllows(scope, rel) : true)
+  let pending: string[] = rootRel && shouldVisit(rootRel) ? [rootRel] : []
   while (pending.length > 0) {
     if (visited.size > MAX_DIRS) return
     const batch = pending
@@ -107,7 +116,9 @@ async function walk(rootRel: string, out: ScanEntry[]): Promise<void> {
           const collected: ScanEntry[] = []
           for (const e of children) {
             const relPath = dirRel === '' ? e.name : `${dirRel}/${e.relPath}`
-            collected.push({ ...e, relPath })
+            if (!shouldVisit(relPath)) continue
+            // 目录条目仍需保留给重新包含的后代；文件则只收录当前规则允许的。
+            if (e.isDir || shouldInclude(relPath)) collected.push({ ...e, relPath })
             if (e.isDir && !visited.has(relPath)) pending.push(relPath)
           }
           return collected
@@ -183,13 +194,19 @@ export async function scanLibrary(hostSongs: HostSongLike[]): Promise<ScanResult
 export async function scanTracksIn(
   hostSongs: HostSongLike[],
   dirRels: string[],
+  excludedRels: string[] = [],
 ): Promise<LibraryTrack[]> {
+  const scope = normalizeFolderScope(dirRels, excludedRels)
+  const roots = topLevelIncludedRels(scope.included)
   const entries: ScanEntry[] = []
-  for (const rel of dirRels) {
-    if (!isSafeLibraryRelative(rel)) continue
-    entries.push(...(await scanMusicRoot(rel)))
+  for (const rel of roots) {
+    await walk(rel, entries, scope)
   }
-  return mergeTracks(hostSongs, entries, (relPath) => folderId(dirParent(relPath)))
+  // 多个包含根可能在目录/文件重叠时重复；按相对路径去重后再匹配宿主元数据。
+  const uniqueEntries = new Map(entries.map((entry) => [entry.relPath, entry]))
+  return mergeTracks(hostSongs, [...uniqueEntries.values()], (relPath) =>
+    folderId(dirParent(relPath)),
+  )
 }
 
 /** 目录 id：与前端树节点 id 同口径，由相对路径派生，逐层加载时无需整棵树 */

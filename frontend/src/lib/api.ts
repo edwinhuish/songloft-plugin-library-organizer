@@ -400,7 +400,10 @@ export async function fetchLibraryDirs(relPath: string): Promise<LibraryDirsResp
 }
 
 /** 只扫描指定目录（含子目录）下的曲目；未勾选任何目录时前端不会调用 */
-export async function fetchLibraryTracks(relPaths: string[]): Promise<LibraryTracksResponse> {
+export async function fetchLibraryTracks(
+  relPaths: string[],
+  excludedRelPaths: string[] = [],
+): Promise<LibraryTracksResponse> {
   if (apiMode === 'mock') {
     const { tracks } = await import('@/data/mock-data')
     if (relPaths.length === 0) return { tracks: [], total: 0 }
@@ -408,6 +411,7 @@ export async function fetchLibraryTracks(relPaths: string[]): Promise<LibraryTra
   }
   const search = new URLSearchParams()
   if (relPaths.length > 0) search.set('dirs', relPaths.join(','))
+  if (excludedRelPaths.length > 0) search.set('excludeDirs', excludedRelPaths.join(','))
   const query = search.toString()
   return request<LibraryTracksResponse>('GET', `/api/library/tracks${query ? `?${query}` : ''}`)
 }
