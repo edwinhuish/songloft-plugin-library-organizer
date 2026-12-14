@@ -8,7 +8,8 @@
     "build:frontend": "cd frontend && npm run build",
     "build:plugin": "songloft-plugin build",
     "verify:dist": "node scripts/verify-frontend-dist.cjs",
-    "build": "rm -rf dist && npm run build:frontend && npm run verify:dist && npm run build:plugin",
+    "verify:plugin-dist": "node scripts/verify-plugin-dist.cjs",
+    "build": "rm -rf dist && npm run build:frontend && npm run verify:dist && npm run build:plugin && npm run verify:plugin-dist",
     "dev": "songloft-plugin dev",
     "validate": "songloft-plugin validate",
     "publish:release": "songloft-plugin publish",
@@ -19,6 +20,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p frontend/tsconfig.app.json --noEmit",
     "verify": "npm run --silent format:check && npm run --silent lint && npm run --silent typecheck",
     "release": "bumpp",
+    "postinstall": "node scripts/fix-jsc-perms.cjs",
     "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
