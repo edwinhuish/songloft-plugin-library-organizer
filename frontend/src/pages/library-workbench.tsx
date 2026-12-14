@@ -1,11 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { ComponentType } from 'react'
-import { FileWarning, FolderSearch, HardDrive, RefreshCw, Search, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ChangeEvent, ComponentType, KeyboardEvent } from 'react'
+import {
+  Disc3,
+  FileWarning,
+  FolderSearch,
+  HardDrive,
+  Image,
+  ListFilter,
+  Music2,
+  RefreshCw,
+  Search,
+  UserRound,
+  X,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { FolderTree } from '@/components/folder-tree'
 import { SelectionToolbar } from '@/components/selection-toolbar'
 import { TrackTable } from '@/components/track-table'
-import { Input } from '@/components/ui/input'
 import type { FolderNode, Track } from '@/data/library'
 import { BATCH_ACTION_SETTINGS } from '@/data/mock-data'
 import type { BatchActionKey, SettingValue } from '@/data/mock-data'
@@ -23,10 +34,10 @@ import {
   toggleFolderSelection,
 } from '@/lib/folder-selection'
 import type { FolderSelection } from '@/lib/folder-selection'
-import { findFolder, flattenFolders, sumTrackSizeMb } from '@/lib/library'
+import { findFolder, sumTrackSizeMb } from '@/lib/library'
 import { onQueueComplete, pokeQueue } from '@/lib/queue-store'
 import { invalidateFolderPaths } from '@/lib/use-folder-paths'
-import { invalidateLibraryStats } from '@/lib/use-library-stats'
+import { invalidateLibraryStats, useLibraryStats } from '@/lib/use-library-stats'
 import { cn } from '@/lib/utils'
 
 /** 曲库尚未加载时的空树，让渲染逻辑不必到处判空 */
@@ -39,6 +50,74 @@ const EMPTY_SELECTION = new Set<string>()
 /** music:// 路径 → 相对曲库根的路径（后端按相对路径扫描） */
 function relOf(path: string): string {
   return path.startsWith('music://') ? path.slice('music://'.length) : path
+}
+
+/** 字节数转可读大小（右上角整库统计用） */
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  return `${Math.max(Math.round(bytes / 1024), 0)} KB`
+}
+
+/**
+ * 结构化筛选字段定义。`field` / `prefix` 是内部代码标识（英文前缀），只用于数据处理，
+ * 界面上一律显示中文 `label`；`options` 存在表示枚举分类，选中后直接展开候选值下拉。
+ */
+type FilterFieldId = 'music' | 'artist' | 'album' | 'cover'
+type FilterField = {
+  field: FilterFieldId
+  label: string
+  prefix: `${FilterFieldId}:`
+  options?: readonly string[]
+}
+
+const FILTER_FIELDS: readonly FilterField[] = [
+  { field: 'music', label: '歌曲', prefix: 'music:' },
+  { field: 'artist', label: '歌手', prefix: 'artist:' },
+  { field: 'album', label: '专辑', prefix: 'album:' },
+  { field: 'cover', label: '封面', prefix: 'cover:', options: ['有', '无'] },
+]
+
+/** 一条已确认的筛选条件标签；keyword 是自由关键词的特殊项 */
+type FilterChip = { field: FilterFieldId | 'keyword'; value: string }
+
+/** 标签的中文展示名：内部英文标识绝不直接出现在界面上 */
+const CHIP_LABELS: Record<FilterChip['field'], string> = {
+  music: '歌曲',
+  artist: '歌手',
+  album: '专辑',
+  cover: '封面',
+  keyword: '关键词',
+}
+
+/** 分类联想项的图标（仅界面装饰，与内部英文标识无关） */
+const FIELD_ICONS: Record<FilterFieldId | 'keyword', typeof Music2> = {
+  music: Music2,
+  artist: UserRound,
+  album: Disc3,
+  cover: Image,
+  keyword: ListFilter,
+}
+
+/** 编辑器两段式状态：先确认分类，再确认值（枚举直接下拉，文本走联想） */
+type Editing = { stage: 'field' } | { stage: 'value'; field: FilterField }
+
+type SuggestItem =
+  | { kind: 'field'; field: FilterFieldId; label: string }
+  | { kind: 'value'; value: string }
+  | { kind: 'raw'; value: string }
+
+/**
+ * 匹配度打分：前缀命中最优，包含时出现位置越早越好；null 表示不匹配。
+ * 纯本地过滤 + 排序，联想响应远低于 100ms。
+ */
+function rankMatch(text: string, query: string): number | null {
+  if (!query) return 0
+  const t = text.toLowerCase()
+  const q = query.toLowerCase()
+  if (t.startsWith(q)) return 0
+  const idx = t.indexOf(q)
+  return idx === -1 ? null : 1 + Math.min(idx / 10, 0.9)
 }
 
 /** 把懒加载到的子目录挂到指定节点上（不可变更新，保留其它分支引用） */
@@ -65,6 +144,36 @@ export function LibraryWorkbenchPage() {
   const [reloadKey, setReloadKey] = useState(0)
   const [tracksNonce, setTracksNonce] = useState(0)
   const [query, setQuery] = useState('')
+  /** 已确认的筛选条件标签；按添加顺序叠加 AND 过滤 */
+  const [filters, setFilters] = useState<FilterChip[]>([])
+  /** 编辑器阶段：分类 → 值；值阶段被 Esc 或完成后回分类阶段 */
+  const [editing, setEditing] = useState<Editing>({ stage: 'field' })
+  /** 搜索框是否聚焦；失焦收起下拉 */
+  const [searchFocused, setSearchFocused] = useState(false)
+  /** 下拉高亮项；-1 未选中，方向键移动 */
+  const [suggestIndex, setSuggestIndex] = useState(-1)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  /** 把焦点拉回输入框，保证标签删除/下拉选择后键盘链路不断 */
+  const focusSearch = useCallback(() => searchInputRef.current?.focus(), [])
+  /** 结束当前条件的输入并生成标签（回车即确认），完成后回分类阶段 */
+  const commitChip = useCallback(
+    (chip: FilterChip) => {
+      setFilters((prev) => [...prev, chip])
+      setEditing({ stage: 'field' })
+      setQuery('')
+      setSuggestIndex(-1)
+      focusSearch()
+    },
+    [focusSearch],
+  )
+  /** 删除一条已确认标签并保持输入焦点 */
+  const removeFilter = useCallback(
+    (index: number) => {
+      setFilters((prev) => prev.filter((_, i) => i !== index))
+      focusSearch()
+    },
+    [focusSearch],
+  )
   /** 目录 id → 相对曲库根的路径（曲目接口按相对路径扫描） */
   const [relPaths, setRelPaths] = useState<Record<string, string>>({})
   /** 正在按需加载子目录的目录 id */
@@ -186,7 +295,10 @@ export function LibraryWorkbenchPage() {
   // 结果批次与请求批次不一致即为加载中，effect 内无需同步 setState
   const trackRequestKey = `${tracksNonce}:${includedKey}:${excludedKey}`
   const tracksLoaded = tracks.key === trackRequestKey && tracks.status === 'ready'
-  const loading = includedDirs.length > 0 && tracks.key !== trackRequestKey
+  const tracksLoading = includedDirs.length > 0 && tracks.key !== trackRequestKey
+  // 目录树只在「重新扫描」或整队完成后重扫；勾选文件夹只影响曲目列表，
+  // 右上角按钮的刷新动画只跟树加载走，不被曲目扫描触发
+  const treeLoading = treeState.key !== reloadKey
 
   useEffect(() => {
     if (includedDirs.length === 0) return
@@ -242,13 +354,158 @@ export function LibraryWorkbenchPage() {
   // 曲目清单已按选中目录扫描，无需再按 folderId 过滤
   const visibleTracks = allTracks
 
+  /** 值联想候选池：从当前已加载曲目提取对应字段的去重值 */
+  const valuePool = useCallback(
+    (field: FilterFieldId) => {
+      const values = new Set<string>()
+      for (const track of visibleTracks) {
+        const text =
+          field === 'music' ? track.title : field === 'artist' ? track.artist : track.album
+        if (text) values.add(text)
+      }
+      return [...values]
+    },
+    [visibleTracks],
+  )
+
+  /** 联想条目：分类阶段列分类 + 关键词确认项；值阶段列候选值 + 输入值确认项，按匹配度排序 */
+  const suggestItems = useMemo<SuggestItem[]>(() => {
+    const q = query.trim()
+    const rank = <T,>(list: readonly T[], text: (item: T) => string) =>
+      list
+        .map((item, index) => ({ item, index, score: rankMatch(text(item), q) }))
+        .filter((entry) => entry.score !== null)
+        .sort((a, b) => (a.score as number) - (b.score as number) || a.index - b.index)
+        .map((entry) => entry.item)
+
+    if (editing.stage === 'field') {
+      const items = rank(FILTER_FIELDS, (f) => f.label).map<SuggestItem>((f) => ({
+        kind: 'field',
+        field: f.field,
+        label: f.label,
+      }))
+      if (q) items.push({ kind: 'raw', value: q })
+      return items
+    }
+
+    const field = editing.field
+    if (field.options) {
+      // 枚举分类只能选指定选项：候选全集始终展示（匹配的排前），输入仅用于定位
+      return field.options
+        .map((value, index) => ({ value, index, score: rankMatch(value, q) ?? 2 }))
+        .sort((a, b) => a.score - b.score || a.index - b.index)
+        .map<SuggestItem>((x) => ({ kind: 'value', value: x.value }))
+    }
+    const items = rank(valuePool(field.field), (v) => v).map<SuggestItem>((value) => ({
+      kind: 'value',
+      value,
+    }))
+    if (q) items.unshift({ kind: 'raw', value: q })
+    return items
+  }, [query, editing, valuePool])
+
+  /** 确认联想项：分类进入值阶段；候选值/输入值生成标签 */
+  const confirmItem = useCallback(
+    (item: SuggestItem) => {
+      if (item.kind === 'field') {
+        const field = FILTER_FIELDS.find((f) => f.field === item.field)
+        if (!field) return
+        setEditing({ stage: 'value', field })
+        setQuery('')
+        setSuggestIndex(0)
+        focusSearch()
+        return
+      }
+      if (editing.stage === 'value') {
+        commitChip({ field: editing.field.field, value: item.value })
+      } else {
+        commitChip({ field: 'keyword', value: item.value })
+      }
+    },
+    [editing, commitChip, focusSearch],
+  )
+
+  // 阶段切换会把输入框在「主栏 ↔ 进行中标签内」重挂载，渲染后把焦点拉回
+  useEffect(() => {
+    if (searchFocused) focusSearch()
+  }, [editing, searchFocused, focusSearch])
+
+  /** 两个阶段的输入框共享的属性；值阶段嵌在带分类前缀的进行中标签里 */
+  const searchInputProps = {
+    ref: searchInputRef,
+    value: query,
+    onChange: (event: ChangeEvent<HTMLInputElement>) => {
+      setQuery(event.target.value)
+      setSuggestIndex(-1)
+    },
+    onFocus: () => setSearchFocused(true),
+    onBlur: () => setSearchFocused(false),
+    onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+      const size = suggestItems.length
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (size === 0) return
+        event.preventDefault()
+        const delta = event.key === 'ArrowDown' ? 1 : -1
+        setSuggestIndex((prev) => (Math.max(prev, -1) + delta + size) % size)
+      } else if (event.key === 'Enter') {
+        // 回车立即结束当前条件的输入：优先确认高亮联想项；枚举分类无高亮时
+        // 默认取第一个候选（值只能来自 options），文本分类按输入文本确认
+        event.preventDefault()
+        const picked = suggestIndex >= 0 ? suggestItems[suggestIndex] : undefined
+        if (picked) {
+          confirmItem(picked)
+        } else if (editing.stage === 'value' && editing.field.options) {
+          const first = suggestItems[0]
+          if (first) confirmItem(first)
+        } else if (editing.stage === 'value') {
+          commitChip({ field: editing.field.field, value: query.trim() })
+        } else {
+          commitChip({ field: 'keyword', value: query.trim() })
+        }
+      } else if (event.key === 'Backspace') {
+        // 输入为空时退格删除最后一个标签
+        if (!query && filters.length > 0) {
+          event.preventDefault()
+          removeFilter(filters.length - 1)
+        }
+      } else if (event.key === 'Escape') {
+        if (query) {
+          setQuery('')
+        } else if (editing.stage === 'value') {
+          setEditing({ stage: 'field' })
+        }
+        setSuggestIndex(-1)
+      }
+    },
+  }
+
+  // 已确认标签叠加 AND 过滤：字段标签按对应字段包含匹配，封面标签筛有/无
   const filteredTracks = useMemo(() => {
-    const keyword = query.trim().toLowerCase()
-    if (!keyword) return visibleTracks
-    return visibleTracks.filter((track) =>
-      [track.title, track.artist, track.album].join(' ').toLowerCase().includes(keyword),
-    )
-  }, [visibleTracks, query])
+    let list = visibleTracks
+    for (const chip of filters) {
+      const kw = chip.value.toLowerCase()
+      if (chip.field === 'cover') {
+        list = list.filter((track) =>
+          chip.value === '有' ? Boolean(track.coverUrl) : !track.coverUrl,
+        )
+      } else if (chip.field === 'keyword') {
+        list = list.filter((track) =>
+          `${track.title} ${track.artist} ${track.album}`.toLowerCase().includes(kw),
+        )
+      } else {
+        list = list.filter((track) => {
+          const text =
+            chip.field === 'music'
+              ? track.title
+              : chip.field === 'artist'
+                ? track.artist
+                : track.album
+          return text.toLowerCase().includes(kw)
+        })
+      }
+    }
+    return list
+  }, [visibleTracks, filters])
 
   const selectedTracks = useMemo(
     () => visibleTracks.filter((track) => selectedIds.has(track.id)),
@@ -397,11 +654,10 @@ export function LibraryWorkbenchPage() {
     }
   }
 
-  const totalSize = useMemo(() => sumTrackSizeMb(allTracks), [allTracks])
   const selectedSize = useMemo(() => sumTrackSizeMb(selectedTracks), [selectedTracks])
   const formatSize = (mb: number | null) => (mb === null ? '—' : `${mb.toFixed(1)} MB`)
-  /** 含根节点，标题里的文件夹数按「不含根」计 */
-  const folders = useMemo(() => flattenFolders(tree), [tree])
+  // 右上角固定展示整库概览，不随文件夹勾选变化；统计需全库扫描，走模块级缓存 hook
+  const { stats: libraryStats } = useLibraryStats()
 
   const headerTitle =
     selectedFolders.length === 0
@@ -446,20 +702,37 @@ export function LibraryWorkbenchPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <StatChip icon={FolderSearch} label={`${Math.max(folders.length - 1, 0)} 个文件夹`} />
+          <StatChip
+            icon={Music2}
+            label={libraryStats ? `${libraryStats.trackCount} 首歌曲` : '歌曲数统计中'}
+          />
+          <StatChip
+            icon={FolderSearch}
+            label={libraryStats ? `${libraryStats.folderCount} 个文件夹` : '文件夹统计中'}
+          />
           <StatChip
             icon={HardDrive}
-            label={totalSize === null ? '大小未知' : formatSize(totalSize)}
+            label={
+              libraryStats
+                ? `${formatBytes(libraryStats.totalSizeBytes)} / ${libraryStats.albumCount} 张专辑`
+                : '大小统计中'
+            }
           />
           <button
             type="button"
-            onClick={() => setReloadKey((key) => key + 1)}
-            disabled={loading}
+            onClick={() => {
+              invalidateLibraryStats()
+              setReloadKey((key) => key + 1)
+            }}
+            disabled={treeLoading}
             title="重新扫描曲库"
             className="inline-flex items-center gap-1.5 rounded-full border border-outline-variant/60 bg-surface-container px-3 py-1.5 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
           >
-            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} strokeWidth={1.8} />
-            {loading ? '扫描中' : '重新扫描'}
+            <RefreshCw
+              className={cn('size-3.5', treeLoading && 'animate-spin')}
+              strokeWidth={1.8}
+            />
+            {treeLoading ? '扫描中' : '重新扫描'}
           </button>
         </div>
       </div>
@@ -482,35 +755,147 @@ export function LibraryWorkbenchPage() {
         {/* 音乐列表 */}
         <section className="flex flex-col overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1 md:min-h-0 md:flex-1">
           <div className="flex flex-wrap items-center gap-3 border-b border-outline-variant/50 px-4 py-3">
-            <div className="min-w-0 flex-1">
+            {/* order：手机端标题行右侧跟刷新按钮，搜索栏整行；sm 起一行内按「搜索|按钮」排列 */}
+            <div className="order-1 min-w-0 flex-1">
               <h2 className="truncate text-[14px] font-medium">{headerTitle}</h2>
               <p className="mt-0.5 truncate text-[11.5px] text-muted-foreground">
                 {headerSubtitle}
               </p>
             </div>
 
-            <div className="relative w-full sm:w-56">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="搜索曲目、歌手、专辑"
-                className="h-9 rounded-full pr-8 pl-9 text-[13px]"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery('')}
-                  className="absolute top-1/2 right-2 grid size-5 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:bg-accent"
-                  aria-label="清空搜索"
-                >
-                  <X className="size-3.5" />
-                </button>
+            <div className="order-2 flex shrink-0 sm:order-3 sm:flex-1 sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setTracksNonce((key) => key + 1)}
+                disabled={tracksLoading}
+                title="刷新歌曲列表（重新扫描当前所选文件夹）"
+                className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={cn('size-4', tracksLoading && 'animate-spin')}
+                  strokeWidth={1.8}
+                />
+              </button>
+            </div>
+
+            {/* sm 起标题与刷新按钮分列两侧，搜索栏定宽居中；手机端搜索栏整行换行 */}
+            <div className="relative order-3 w-full sm:order-2 sm:w-[480px] sm:shrink-0">
+              <div
+                onMouseDown={(event) => {
+                  // 点栏空白处聚焦输入框；点 input 本身则保留原生光标定位
+                  const target = event.target as HTMLElement
+                  if (target.tagName === 'INPUT') return
+                  event.preventDefault()
+                  setSearchFocused(true)
+                  focusSearch()
+                }}
+                className={cn(
+                  'flex min-h-9 flex-wrap items-center gap-1.5 rounded-2xl border bg-surface-lowest px-2 py-1 transition-colors',
+                  searchFocused
+                    ? 'border-primary ring-[3px] ring-ring/30'
+                    : 'border-outline-variant/60',
+                )}
+              >
+                <Search className="ml-1 size-4 shrink-0 text-muted-foreground" />
+                {filters.map((chip, index) => (
+                  <span
+                    key={`${chip.field}:${chip.value}:${index}`}
+                    className="flex items-center gap-1 rounded-full bg-surface-container py-0.5 pr-1 pl-2 text-[11.5px] leading-4"
+                  >
+                    <span className="text-muted-foreground">{CHIP_LABELS[chip.field]}：</span>
+                    <span>{chip.value}</span>
+                    <button
+                      type="button"
+                      // mousedown 抢在 blur 前删除，避免下拉闪断
+                      onMouseDown={(event) => {
+                        event.preventDefault()
+                        removeFilter(index)
+                      }}
+                      className="grid size-4 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+                      aria-label={`删除筛选 ${CHIP_LABELS[chip.field]}：${chip.value}`}
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                ))}
+                {editing.stage === 'value' ? (
+                  /* 值阶段：输入发生在带分类前缀的进行中标签内，回车后该标签定稿 */
+                  <span className="flex items-center gap-0.5 rounded-full border border-primary/50 bg-surface-container py-0.5 pr-2 pl-2 text-[11.5px] leading-4">
+                    <span className="shrink-0 text-muted-foreground">{editing.field.label}：</span>
+                    <input
+                      {...searchInputProps}
+                      aria-label={`${editing.field.label}筛选值`}
+                      placeholder={editing.field.options ? '从候选中选择' : '输入值，回车确认'}
+                      style={{ width: `${Math.max(6, query.length + 2)}ch` }}
+                      className="min-w-0 bg-transparent text-[12px] outline-none placeholder:text-muted-foreground"
+                    />
+                  </span>
+                ) : (
+                  <input
+                    {...searchInputProps}
+                    placeholder={filters.length > 0 ? '继续添加筛选' : '添加筛选，或直接输入关键词'}
+                    aria-label="筛选条件输入"
+                    className="h-7 min-w-[110px] flex-1 bg-transparent text-[12.5px] outline-none placeholder:text-muted-foreground"
+                  />
+                )}
+              </div>
+
+              {searchFocused && suggestItems.length > 0 && (
+                <div className="absolute top-full left-0 z-30 mt-1.5 w-full min-w-[280px] overflow-hidden rounded-xl border border-outline-variant/50 bg-surface-lowest py-1 elevation-3">
+                  <p className="px-3 pt-1 pb-1.5 text-[10.5px] text-muted-foreground">
+                    {editing.stage === 'value'
+                      ? editing.field.options
+                        ? `${editing.field.label} · 从候选中选择`
+                        : `${editing.field.label} · 选择候选或输入后回车`
+                      : '筛选分类'}
+                  </p>
+                  {suggestItems.map((item, index) => {
+                    const Icon =
+                      item.kind === 'field'
+                        ? FIELD_ICONS[item.field]
+                        : item.kind === 'raw'
+                          ? Search
+                          : ListFilter
+                    return (
+                      <button
+                        key={
+                          item.kind === 'field'
+                            ? `field:${item.field}`
+                            : `${item.kind}:${item.value}:${index}`
+                        }
+                        type="button"
+                        // onMouseDown 抢在 blur 前确认，保证焦点不丢
+                        onMouseDown={(event) => {
+                          event.preventDefault()
+                          confirmItem(item)
+                        }}
+                        className={cn(
+                          'flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12.5px] transition-colors hover:bg-accent',
+                          suggestIndex === index && 'bg-accent',
+                        )}
+                      >
+                        <Icon
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                          strokeWidth={1.8}
+                        />
+                        <span className="min-w-0 truncate">
+                          {item.kind === 'field'
+                            ? item.label
+                            : item.kind === 'value'
+                              ? item.value
+                              : editing.stage === 'value'
+                                ? `使用输入：${item.value}`
+                                : `按关键词：${item.value}`}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
               )}
             </div>
           </div>
 
-          {loading ? (
+          {tracksLoading ? (
             <LoadingState />
           ) : error || treeError ? (
             <ErrorState
@@ -528,9 +913,9 @@ export function LibraryWorkbenchPage() {
           ) : (
             <EmptyState
               hasFolders={includedDirs.length > 0}
-              searching={Boolean(query)}
+              searching={filters.length > 0}
               onReset={() => {
-                setQuery('')
+                setFilters([])
                 selectAllFolders()
               }}
             />
@@ -538,7 +923,7 @@ export function LibraryWorkbenchPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant/50 px-4 py-2.5 text-[11.5px] text-muted-foreground">
             <span>
-              共 {filteredTracks.length} 首{query && ` · 已筛选「${query}」`}
+              共 {filteredTracks.length} 首{filters.length > 0 && ` · ${filters.length} 个筛选条件`}
             </span>
             <span className="tabular-nums">
               已选 {selectedIds.size} 首 · {formatSize(selectedSize)}
