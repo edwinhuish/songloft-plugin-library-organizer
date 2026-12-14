@@ -7,7 +7,9 @@
      VITE_API_BASE 指向插件后端（如 http://127.0.0.1:8080/api/v1/jsplugin/library-organizer），
      直连 fetch；鉴权由联调者自行处理（宿主 token 或后端白名单）。
    - mock 模式：**仅开发构建可用**，数据来自 data/mock-data.ts，无网络请求。
-     生产构建里 `import.meta.env.DEV` 为 false，该分支被静态剔除，一定走真实 API。
+     生产构建里 `import.meta.env.DEV` 被替换为 false 字面量，MOCK_ENABLED 折叠为
+     false，全部 mock 分支与对 mock-data 的引用随之被 tree-shaking 剔除，
+     演示数据不进产物（构建后由 scripts/verify-frontend-dist.cjs 断言）。
 
    判定顺序：生产构建直接按宿主桥接判定（无 mock 出口）；开发构建下
    VITE_USE_MOCK=true 优先，其次显式 VITE_API_MODE，最后按宿主桥接存在与否。
@@ -27,15 +29,19 @@ type HostBridge = {
 }
 
 /**
- * 开发构建标记。生产构建里 `import.meta.env.DEV` 被替换为字面量 false，
- * 下面的 mock 分支随之被 tree-shaking 剔除，产物中不存在 mock 出口。
+ * mock 模式总开关：仅「开发构建 + VITE_USE_MOCK=true」时为 true。
+ *
+ * 必须是顶层常量字面量表达式：生产构建里 vite define 把 `import.meta.env.DEV`
+ * 替换为 false，`false && …` 被 rollup 短路折叠为 false，所有 `if (MOCK_ENABLED)`
+ * 分支连同对 mock-data 的静态/动态引用一并剔除，演示数据不进产物。
+ * 之前用 `apiMode === 'mock'` 判定：apiMode 是 detectMode() 的调用结果，
+ * rollup 无法常量折叠，mock 分支和演示数据曾整体留在生产包里。
  */
-const DEV_BUILD = import.meta.env.DEV
+export const MOCK_ENABLED: boolean = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true'
 
 function detectMode(): ApiMode {
-  if (DEV_BUILD) {
-    // 开发期开关：.env 里 VITE_USE_MOCK=true 时用 mock 数据，无需后端即可预览界面
-    if (import.meta.env.VITE_USE_MOCK === 'true') return 'mock'
+  if (MOCK_ENABLED) return 'mock'
+  if (import.meta.env.DEV) {
     // 联调模式也是开发期专属：生产构建不允许把请求指向任意外部地址
     if (import.meta.env.VITE_API_MODE === 'local') return 'local'
   }
@@ -315,13 +321,13 @@ export type LibraryTracksResponse = {
    ============================================================ */
 
 export async function fetchBootstrap(): Promise<BootstrapResponse> {
-  if (apiMode === 'mock') return mockBootstrap()
+  if (MOCK_ENABLED) return mockBootstrap()
   return request<BootstrapResponse>('GET', '/api/bootstrap')
 }
 
 /** 曲库统计（bootstrap 拆分后单独拉取，失败只影响统计卡） */
 export async function fetchLibraryStats(): Promise<BootstrapResponse['stats']> {
-  if (apiMode === 'mock') return (await mockBootstrap()).stats
+  if (MOCK_ENABLED) return (await mockBootstrap()).stats
   const data = await request<{ stats: BootstrapResponse['stats'] }>('GET', '/api/stats')
   return data.stats
 }
@@ -373,7 +379,7 @@ async function mockBootstrap(): Promise<BootstrapResponse> {
 
 /** 曲库文件夹树（只含一级子目录，其余层级按需加载） */
 export async function fetchLibraryTree(): Promise<LibraryTreeResponse> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     const { folderTree, tracks } = await import('@/data/mock-data')
     return { tree: folderTree, trackCount: tracks.length }
   }
@@ -382,7 +388,7 @@ export async function fetchLibraryTree(): Promise<LibraryTreeResponse> {
 
 /** 某目录的直接子目录（目录树逐层展开时调用，避免整棵树一次性递归） */
 export async function fetchLibraryDirs(relPath: string): Promise<LibraryDirsResponse> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     const { folderTree } = await import('@/data/mock-data')
     const node = flattenMockFolder(folderTree, relPath)
     const dirs = (node?.children ?? []).map((child) => ({
@@ -404,7 +410,7 @@ export async function fetchLibraryTracks(
   relPaths: string[],
   excludedRelPaths: string[] = [],
 ): Promise<LibraryTracksResponse> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     const { tracks } = await import('@/data/mock-data')
     if (relPaths.length === 0) return { tracks: [], total: 0 }
     return { tracks, total: tracks.length }
@@ -436,7 +442,7 @@ export async function fetchActivityLogs(params?: {
   level?: RunLogLevel[]
   q?: string
 }): Promise<LogsResponse> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     let logs = [...mockActivityLogs]
     if (params?.level?.length) {
       const levels = new Set(params.level)
@@ -460,30 +466,30 @@ export async function fetchActivityLogs(params?: {
 }
 
 export async function clearActivityLogsApi(): Promise<void> {
-  if (apiMode === 'mock') return
+  if (MOCK_ENABLED) return
   await request<unknown>('DELETE', '/api/logs?type=activity')
 }
 
 export async function saveSettingsApi(settings: BootstrapResponse['settings']): Promise<void> {
-  if (apiMode === 'mock') return
+  if (MOCK_ENABLED) return
   await request<unknown>('PUT', '/api/settings', settings)
 }
 
 export async function saveSourcesApi(sources: BootstrapResponse['sources']): Promise<void> {
-  if (apiMode === 'mock') return
+  if (MOCK_ENABLED) return
   await request<unknown>('PUT', '/api/sources', { sources })
 }
 
 export async function saveCredentialsApi(
   credentials: Record<string, SourceCredentials>,
 ): Promise<void> {
-  if (apiMode === 'mock') return
+  if (MOCK_ENABLED) return
   await request<unknown>('PUT', '/api/credentials', { credentials })
 }
 
 /** 保存 AcoustID client key（声纹反查歌名歌手用） */
 export async function saveAcoustIdKeyApi(key: string): Promise<void> {
-  if (apiMode === 'mock') return
+  if (MOCK_ENABLED) return
   await request<unknown>('PUT', '/api/acoustid-key', { key })
 }
 
@@ -496,7 +502,7 @@ export type AcoustIdTestResult = {
 
 /** 用草稿密钥真实探一次 AcoustID（该服务无专门校验接口，靠错误码区分 key 是否被接受） */
 export async function testAcoustIdKeyApi(key: string): Promise<AcoustIdTestResult> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     return { ok: true, message: 'API 密钥有效', elapsedMs: 210 }
   }
   return request<AcoustIdTestResult>('POST', '/api/acoustid-key/test', { key })
@@ -504,7 +510,7 @@ export async function testAcoustIdKeyApi(key: string): Promise<AcoustIdTestResul
 
 /** 保存每源基础配置（超时/重试/缓存）；声纹以 'voiceprint' 为键 */
 export async function saveSourceOptionsApi(options: Record<string, SourceOptions>): Promise<void> {
-  if (apiMode === 'mock') return
+  if (MOCK_ENABLED) return
   await request<unknown>('PUT', '/api/source-options', { options })
 }
 
@@ -513,7 +519,7 @@ export async function testSourceApi(
   sourceId: string,
   credentials?: SourceCredentials,
 ): Promise<SourceTestResult> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     // 演示模式：给一个固定成功响应，避免设置页在无后端时按钮失效
     return {
       ok: true,
@@ -650,7 +656,7 @@ export type TaskLogRun = {
 }
 
 export async function fetchTasks(): Promise<TasksResponse> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     const tasks = await mockTasks()
     return {
       tasks,
@@ -668,14 +674,14 @@ export async function fetchTasks(): Promise<TasksResponse> {
 
 /** 当前运行状态（供进度条轮询；无任务运行时返回 null） */
 export async function fetchCurrentRun(): Promise<CurrentRun | null> {
-  if (apiMode === 'mock') return mockCurrentRun
+  if (MOCK_ENABLED) return mockCurrentRun
   const data = await request<{ current: CurrentRun | null }>('GET', '/api/tasks/current')
   return data.current
 }
 
 /** 全局队列快照：当前执行项 + 所有等待中的任务和工作台操作 */
 export async function fetchQueue(): Promise<QueueSnapshot> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     return { current: mockActionRun ?? mockCurrentRun, pending: [], running: false }
   }
   return request<QueueSnapshot>('GET', '/api/queue')
@@ -684,7 +690,7 @@ export async function fetchQueue(): Promise<QueueSnapshot> {
 export async function createTask(
   value: Omit<ScheduleTask, 'id' | 'lastRun'>,
 ): Promise<ScheduleTask> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     const created: ScheduleTask = { ...value, id: `task-${Date.now()}`, lastRun: '尚未执行' }
     ;(await mockTasks()).unshift(created)
     return created
@@ -697,7 +703,7 @@ export async function updateTask(
   id: string,
   value: Omit<ScheduleTask, 'id' | 'lastRun'>,
 ): Promise<ScheduleTask> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     const tasks = await mockTasks()
     const index = tasks.findIndex((item) => item.id === id)
     if (index < 0) throw new Error(`任务不存在：${id}`)
@@ -716,7 +722,7 @@ export async function updateTask(
 
 /** 启停/删除等轻量操作只需要发送差异字段 */
 export async function patchTask(id: string, patch: { enabled?: boolean }): Promise<ScheduleTask> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     const tasks = await mockTasks()
     const index = tasks.findIndex((item) => item.id === id)
     if (index < 0) throw new Error(`任务不存在：${id}`)
@@ -729,7 +735,7 @@ export async function patchTask(id: string, patch: { enabled?: boolean }): Promi
 }
 
 export async function deleteTask(id: string): Promise<void> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     const tasks = await mockTasks()
     const index = tasks.findIndex((item) => item.id === id)
     if (index >= 0) tasks.splice(index, 1)
@@ -747,7 +753,7 @@ export type RunTaskResult = {
 }
 
 export async function runTaskApi(id: string, demo?: boolean): Promise<RunTaskResult> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     // mock 模式没有后端调度器，只把当前运行状态置为「运行中」供页面展示
     const task = (await mockTasks()).find((item) => item.id === id)
     if (!task) throw new Error(`任务不存在：${id}`)
@@ -802,7 +808,7 @@ let mockCurrentRun: CurrentRun | null = null
 
 /** 单任务的运行批次列表（最新在前）；mock 回假数据 */
 export async function fetchTaskRuns(taskId: string): Promise<TaskRunLog[]> {
-  if (apiMode === 'mock') return mockTaskRunLogs[taskId] ?? []
+  if (MOCK_ENABLED) return mockTaskRunLogs[taskId] ?? []
   const data = await request<{ runs: Parameters<typeof remoteRunToLocal>[0][] }>(
     'GET',
     `/api/tasks/${taskId}/runs`,
@@ -812,7 +818,7 @@ export async function fetchTaskRuns(taskId: string): Promise<TaskRunLog[]> {
 
 /** 定时任务日志（日志页 schedule 分区）：摊平行的原始批次 */
 export async function fetchTaskLogs(): Promise<TaskLogRun[]> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     const runs: TaskLogRun[] = []
     // 用同一份内存任务表，开发预览里新建的任务也能在日志页看到归属
     for (const task of await mockTasks()) {
@@ -838,7 +844,7 @@ export async function fetchTaskLogs(): Promise<TaskLogRun[]> {
 }
 
 export async function clearTaskLogs(): Promise<void> {
-  if (apiMode === 'mock') return
+  if (MOCK_ENABLED) return
   await request<unknown>('DELETE', '/api/logs?type=task')
 }
 
@@ -881,7 +887,7 @@ export async function runBatchActionApi(input: {
   demo?: boolean
   params?: Record<string, unknown>
 }): Promise<RunActionResponse> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     if (mockActionRun) return { ok: false, started: false, message: '已有批量操作在执行' }
     if (input.trackPaths.length === 0) {
       return { ok: true, started: false, message: '未选择任何曲目' }
@@ -920,7 +926,7 @@ export async function runBatchActionApi(input: {
 
 /** 批量操作当前运行状态（无操作时为 null） */
 export async function fetchActionCurrentRun(): Promise<CurrentRun | null> {
-  if (apiMode === 'mock') {
+  if (MOCK_ENABLED) {
     // 开发预览：轮询时推进进度，跑完自动清空
     if (!mockActionRun) return null
     mockActionRun.processed += Math.max(1, Math.ceil(mockActionRun.total / 10))

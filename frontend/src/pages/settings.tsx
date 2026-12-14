@@ -26,6 +26,7 @@ import type { ScrapeSource, SettingValue, SubtaskSettings } from '@/data/mock-da
 import {
   apiMode,
   fetchBootstrap,
+  MOCK_ENABLED,
   saveAcoustIdKeyApi,
   saveCredentialsApi,
   saveSettingsApi,
@@ -267,7 +268,7 @@ export function SettingsPage() {
         setSourceOptions(data.sourceOptions ?? {})
         setSourceMeta(Object.fromEntries((data.sourceMeta ?? []).map((m) => [m.id, m.requires])))
         // mock 模式下后端保存是空操作，本地存储才是唯一真源，不能被演示默认值覆盖
-        if (apiMode !== 'mock') {
+        if (!MOCK_ENABLED) {
           setGeneral(data.settings)
           // threshold 前后端统一用 0-1 分数，与设置页输入框口径一致
           setVoiceprint({
@@ -429,7 +430,7 @@ export function SettingsPage() {
         enqueueSave(() =>
           saveCredentialsApi(next).then(() => {
             // 配置补齐后后端才允许启用该源，这里同步刷新一次启用态
-            if (apiMode === 'mock') return
+            if (MOCK_ENABLED) return
             return fetchBootstrap().then((data) => setSources(data.sources))
           }),
         )
@@ -455,7 +456,7 @@ export function SettingsPage() {
             <h1 className="text-[22px] leading-7 font-medium tracking-tight">设置</h1>
             <p className="mt-1 text-[12.5px] text-muted-foreground">
               网络检索源、声纹识别与曲库整体状况；改动即时生效
-              {apiMode === 'mock' ? '并保存在当前浏览器' : '并同步到插件后端'}
+              {MOCK_ENABLED ? '并保存在当前浏览器' : '并同步到插件后端'}
             </p>
           </div>
           {/* 后台保存反馈：进行中/失败/重试（串行链，见 enqueueSave） */}
