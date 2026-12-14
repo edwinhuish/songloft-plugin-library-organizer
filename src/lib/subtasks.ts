@@ -3,6 +3,7 @@
    全部实现必须小步 await——同 VM 单线程，长同步块会饿死轮询端点。
    ============================================================ */
 
+import type { Song } from '@songloft/plugin-sdk'
 import { hasAcoustIdKey, lookupAcoustId } from './acoustid'
 import type { AcoustIdMatch } from './acoustid'
 import { copyMusicFiles, listMusicFilesRecursively, validateCopyPlan } from './copy-files'
@@ -190,6 +191,24 @@ const copyAdapter: SubtaskAdapter = async (ctx) => {
 
 /* ---------- 文件整理（宿主 organize 薄封装） ---------- */
 
+/** 目录层级 → 段名解析。宿主 Song 无专辑艺术家/音轨号独立字段，按可得字段回退 */
+const ORGANIZE_LEVEL_RESOLVERS: Record<string, (song: Song) => string> = {
+  专辑艺术家: (song) => song.artist || '未知专辑艺术家',
+  专辑: (song) => song.album || '未知专辑',
+  艺术家: (song) => song.artist || '未知艺术家',
+  年份: (song) => (song.year > 0 ? String(song.year) : '未知年份'),
+  格式: (song) => {
+    const ext = song.format || pathBasename(song.file_path).split('.').pop() || ''
+    return ext.replace(/^\./, '').toUpperCase() || '未知格式'
+  },
+  音轨号: (song) => {
+    // 仅 CUE 切割出的曲目带 cue_track_index，普通曲目无法判断音轨号
+    const track = song.cue_track_index
+    return track && track > 0 ? String(track).padStart(2, '0') : '未知音轨'
+  },
+  标题: (song) => song.title || '未知标题',
+}
+
 const organizeAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
   // 宿主 organize 按「已入库歌曲」为单位操作（id + target_path 相对 music_path），
@@ -202,7 +221,38 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
   entries.push(entry('info', 'organize', `待整理 ${locals.length} 首已入库歌曲`))
   ctx.reportProgress({ subtask: 'organize', processed: 0, total: locals.length })
 
-  // P1 整理策略：专辑艺术家/专辑 两级目录（target_path 相对 music_path）
+  // 自定义根目录：宿主只接受相对 music_path 的目标，因此仅支持音乐根内子目录，
+  // 超出音乐根的值回退音乐根并在日志说明（不静默吞掉）。
+  let rootPrefix = ''
+  const rawRoot = typeof ctx.settings.rootDir === 'string' ? ctx.settings.rootDir.trim() : ''
+  if (rawRoot) {
+    const relRoot = toLibraryRelative(rawRoot, rootAbs)
+    if (relRoot === '') {
+      // 恰好指向音乐根本身
+    } else if (isSafeLibraryRelative(relRoot)) {
+      rootPrefix = `${relRoot}/`
+    } else {
+      entries.push(
+        entry('warn', 'organize', `根目录 ${rawRoot} 不在音乐库内，已按音乐库根目录整理`),
+      )
+    }
+  }
+
+  // 目录层级：按设置构建；未设置或全部无效时回退默认两级
+  const levelKeys = Array.isArray(ctx.settings.levels)
+    ? (ctx.settings.levels as unknown[]).filter(
+        (key): key is string => typeof key === 'string' && key in ORGANIZE_LEVEL_RESOLVERS,
+      )
+    : []
+  if (levelKeys.length === 0) levelKeys.push('专辑艺术家', '专辑')
+  entries.push(
+    entry(
+      'info',
+      'organize',
+      `整理层级：${levelKeys.join(' / ')}${rootPrefix ? `（根目录 music://${rootPrefix.replace(/\/$/, '')}）` : ''}`,
+    ),
+  )
+
   const safeSeg = (value: string) => value.replace(/[/\\:*?"<>|]/g, '_').trim() || '未知'
   const items = locals
     .map((song) => {
@@ -210,9 +260,12 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
       // 先确认该歌曲位于音乐根之内（target_path 必须相对 music_path）
       const relPath = toLibraryRelative(song.file_path, rootAbs)
       if (!isSafeLibraryRelative(relPath)) return null
+      const segments = levelKeys.map((key) => safeSeg(ORGANIZE_LEVEL_RESOLVERS[key](song)))
+      // 相邻同值段只保留一个（如艺术家与专辑同名时不再嵌套重复目录）
+      const deduped = segments.filter((seg, index) => index === 0 || seg !== segments[index - 1])
       return {
         id: song.id,
-        target_path: `${safeSeg(song.artist || '未知艺术家')}/${safeSeg(song.album || '未知专辑')}/${filename}`,
+        target_path: `${rootPrefix}${deduped.join('/')}/${filename}`,
       }
     })
     .filter((item): item is { id: number; target_path: string } => item !== null)

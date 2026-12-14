@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ArrowRight, Plus, X } from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { Input } from '@/components/ui/input'
@@ -283,7 +284,14 @@ function SettingRow({
 
   const label = (
     <div className="min-w-0">
-      <Label className="text-[12.5px] text-foreground">{field.label}</Label>
+      <Label className="text-[12.5px] text-foreground">
+        {field.label}
+        {field.disabled && (
+          <span className="ml-1.5 inline-flex items-center rounded bg-surface-container px-1 py-px align-middle text-[10px] font-normal text-muted-foreground">
+            未实装
+          </span>
+        )}
+      </Label>
       {field.hint && (
         <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{field.hint}</p>
       )}
@@ -298,11 +306,22 @@ function SettingRow({
         <Switch
           checked={value === undefined ? Boolean(field.defaultValue) : Boolean(value)}
           onCheckedChange={onChange}
+          disabled={field.disabled}
           aria-label={field.label}
         />
       </div>
     )
   }
+
+  // 未实装的控件整体禁用交互并降透明度（Switch 自身支持 disabled，其它控件统一包裹）
+  const disabledWrapper = (node: ReactNode) =>
+    field.disabled ? (
+      <div className="pointer-events-none opacity-55" aria-disabled>
+        {node}
+      </div>
+    ) : (
+      node
+    )
 
   const control = (
     <>
@@ -429,7 +448,7 @@ function SettingRow({
     return (
       <div className="flex flex-col gap-2 py-3">
         {label}
-        {control}
+        {disabledWrapper(control)}
       </div>
     )
   }
@@ -443,7 +462,7 @@ function SettingRow({
       )}
     >
       {label}
-      <div className="w-full shrink-0 sm:w-[210px]">{control}</div>
+      <div className="w-full shrink-0 sm:w-[210px]">{disabledWrapper(control)}</div>
     </div>
   )
 }

@@ -371,7 +371,7 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
   {
     type: 'organize',
     label: '文件整理',
-    description: '按选定的目录层级归类，并可清理重复的劣版文件',
+    description: '按选定的目录层级把已入库歌曲归类移动到新目录',
   },
   {
     type: 'index',
@@ -487,6 +487,8 @@ type SettingFieldBase = {
   group?: string
   /** 显隐条件；不满足时整行不渲染，也不参与「分组总开关」判断 */
   showWhen?: FieldCondition
+  /** 后端尚未实装：控件禁用并标注「未实装」，避免 UI 承诺不存在的行为 */
+  disabled?: boolean
 }
 
 export type SettingField = SettingFieldBase &
@@ -727,8 +729,23 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
     },
   ],
   garbled: [
-    { kind: 'select', key: 'encoding', label: '推测编码', options: ['GBK', 'Big5', '自动检测'] },
-    { kind: 'switch', key: 'renameFiles', label: '同时修复标签', hint: '文件名与内嵌标签一起改' },
+    {
+      kind: 'select',
+      key: 'encoding',
+      label: '推测编码',
+      // 自动检测放首位作默认：GBK/Big5 需要码表，本版未实装，选择后仅告警并按自动检测执行
+      options: ['自动检测', 'GBK', 'Big5'],
+      optionHints: {
+        GBK: '本版未实装：插件无码表，选择后按自动检测执行并在日志提示',
+        Big5: '本版未实装：插件无码表，选择后按自动检测执行并在日志提示',
+      },
+    },
+    {
+      kind: 'switch',
+      key: 'renameFiles',
+      label: '同时修复标签',
+      hint: '开启后文件名与内嵌标签一起修；关闭仅还原文件名',
+    },
   ],
   'zh-convert': [
     { kind: 'select', key: 'target', label: '目标写法', options: ['简体', '繁体'] },
@@ -739,14 +756,15 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       kind: 'directory',
       key: 'rootDir',
       label: '根目录',
-      hint: '整理后的文件会落到该目录下',
-      placeholder: '/volume1/媒体库/音乐',
+      // 宿主 organize 只接受相对 music_path 的目标，因此仅支持音乐根内子目录
+      hint: '整理后的文件落到该目录下；仅支持音乐库内子目录，其它值按音乐库根目录处理',
+      placeholder: 'music://媒体库/音乐',
     },
     {
       kind: 'levels',
       key: 'levels',
       label: '目录层级',
-      hint: '自上而下代表目录嵌套顺序，可增删',
+      hint: '自上而下代表目录嵌套顺序，可增删；相邻重复段自动合并',
       options: ['专辑艺术家', '专辑', '艺术家', '年份', '格式', '音轨号', '标题'],
       defaultValue: ['专辑艺术家', '专辑'],
     },
@@ -754,17 +772,19 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       kind: 'switch',
       key: 'songWash',
       label: '音乐洗版',
-      hint: '同一首曲子存在多个版本时，按下列规则保留一个、处理其余',
+      hint: '本版未实装：整理只移动文件，不会删除重复文件',
       group: '音乐洗版',
       groupToggle: true,
       defaultValue: false,
+      disabled: true,
     },
     {
       kind: 'multiselect',
       key: 'formatPriority',
       label: '格式优先级',
-      hint: '勾选参与洗版的格式，需优先保留的排在前面',
+      hint: '需先启用音乐洗版（本版未实装）',
       group: '音乐洗版',
+      disabled: true,
       options: [
         'FLAC',
         'WAV',
@@ -790,6 +810,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       key: 'sizeRule',
       label: '文件大小规则',
       group: '音乐洗版',
+      disabled: true,
       options: ['删除较大文件', '删除较小文件', '不判断'],
       defaultValue: '删除较小文件',
     },
@@ -798,6 +819,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       key: 'bitrateRule',
       label: '比特率规则',
       group: '音乐洗版',
+      disabled: true,
       options: ['删除较大比特率', '删除较小比特率', '不判断'],
       defaultValue: '删除较小比特率',
     },
@@ -806,6 +828,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       key: 'sampleRule',
       label: '采样率/位深规则',
       group: '音乐洗版',
+      disabled: true,
       options: ['删除较大采样率', '删除较小采样率', '不判断'],
       defaultValue: '不判断',
     },
@@ -814,6 +837,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       key: 'nameRule',
       label: '文件名规则',
       group: '音乐洗版',
+      disabled: true,
       options: ['删除含有后缀名', '删除不含后缀名', '不判断'],
       defaultValue: '不判断',
     },
@@ -823,6 +847,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       label: '删除策略',
       hint: '被判定为劣版的重复文件如何处置',
       group: '音乐洗版',
+      disabled: true,
       options: ['删除', '移动'],
       defaultValue: '删除',
     },
