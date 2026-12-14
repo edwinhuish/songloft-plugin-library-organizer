@@ -1,9 +1,9 @@
 /* ============================================================
    日志聚合纯函数
 
-   操作日志：操作类型 group → 单次执行 run → 摘要/逐条日志
+   操作日志：任务/来源 group → 单次执行 run → 摘要/逐条日志
    任务日志：任务 task → 每次运行 run → 子任务日志
-   旧日志没有 runId/groupId 时，从来源与摘要兼容推断。
+   不再按 action/操作类型聚合；旧日志没有 runId/taskId 时按来源兼容归组。
    ============================================================ */
 
 import type { ActivityLogEntry, RunLogEntry, RunLogLevel, SubtaskType } from '@/data/mock-data'
@@ -61,22 +61,7 @@ export type LogFilters = {
   levels: RunLogLevel[]
 }
 
-const ACTION_LABEL_PATTERN = /批量操作(?:失败|完成)：([^（(]+)/
 const TASK_NAME_PATTERN = /任务「([^」]+)」/
-
-/** 旧版日志没有结构化 action，按消息关键词归到常用操作类型 */
-const LEGACY_OPERATION_CATEGORIES: { id: string; label: string; pattern: RegExp }[] = [
-  { id: 'scrape', label: '元数据刮削', pattern: /刮削|检索源|封面|歌词|AcoustID|声纹/i },
-  { id: 'organize', label: '文件整理与重命名', pattern: /整理|重命名|移动|归位|文本替换|文件名/ },
-  { id: 'garbled', label: '乱码与简繁修复', pattern: /乱码|简繁|繁体|简体/ },
-  { id: 'cue', label: 'CUE 切分', pattern: /CUE|切割|切出.*轨/i },
-  { id: 'clean', label: '目录清理', pattern: /空文件夹|清理|删除.*目录/ },
-  { id: 'convert', label: '格式转换', pattern: /转换|转码|FFmpeg/i },
-  { id: 'loudness', label: '响度归一化', pattern: /响度|归一化|loudnorm/i },
-  { id: 'duplicate', label: '重复曲目检查', pattern: /重复|冗余/ },
-  { id: 'index', label: '曲库索引', pattern: /索引/ },
-  { id: 'scan', label: '曲库扫描', pattern: /扫描|曲库根目录/ },
-]
 
 function highestLevel(rows: LogRow[]): RunLogLevel {
   if (rows.some((row) => row.level === 'error')) return 'error'
@@ -105,21 +90,21 @@ function sortNewestFirst<T>(items: T[], getTime: (item: T) => string): T[] {
     .map(({ item }) => item)
 }
 
-function inferOperationGroup(entry: ActivityLogEntry): { id: string; label: string } {
-  if (entry.taskId) return { id: `task:${entry.taskId}`, label: entry.groupLabel ?? entry.source }
-  const taskName = TASK_NAME_PATTERN.exec(entry.message)?.[1]
-  if (entry.source === '刮削任务' && taskName) {
-    return { id: `legacy-task:${taskName}`, label: taskName }
+function inferOperationGroup(entry: ActivityLogEntry): {
+  id: string
+  label: string
+  taskId?: string
+} {
+  const taskName = TASK_NAME_PATTERN.exec(entry.message)?.[1]?.trim()
+  if (entry.taskId) {
+    return {
+      id: `task:${entry.taskId}`,
+      label: entry.groupLabel?.trim() || taskName || entry.source,
+      taskId: entry.taskId,
+    }
   }
-  const actionName = ACTION_LABEL_PATTERN.exec(entry.message)?.[1]?.trim()
-  if (actionName) return { id: `legacy-action:${actionName}`, label: actionName }
-  for (const category of LEGACY_OPERATION_CATEGORIES) {
-    if (category.pattern.test(entry.message))
-      return { id: `legacy:${category.id}`, label: category.label }
-  }
-  if (entry.source === '系统') return { id: 'system', label: '系统事件' }
-  if (entry.source === '刮削任务') return { id: 'task-events', label: '任务配置与触发' }
-  return { id: 'workbench', label: '其他工作台操作' }
+  // 没有 taskId 的旧日志同样按 source 归组；action/groupId 与消息中的任务名均不拆组。
+  return { id: `source:${entry.source}`, label: entry.source }
 }
 
 function activitySummaryRow(entry: ActivityLogEntry): LogRow {
@@ -154,21 +139,23 @@ function activityEntryRows(entry: ActivityLogEntry): LogRow[] {
   }))
 }
 
-/** 操作日志 → 操作类型 → 单次执行 */
+/** 操作日志 → 任务/来源 → 单次执行；action/groupLabel 不再决定分组。 */
 export function buildOperationGroups(entries: ActivityLogEntry[]): LogGroup[] {
   const groupMap = new Map<
     string,
-    { label: string; runs: Map<string, { summaries: ActivityLogEntry[]; rows: LogRow[] }> }
+    {
+      label: string
+      taskId?: string
+      runs: Map<string, { summaries: ActivityLogEntry[]; rows: LogRow[] }>
+    }
   >()
 
   for (const entry of entries) {
     const inferred = inferOperationGroup(entry)
-    const groupId = entry.groupId ?? inferred.id
-    const groupLabel = entry.groupLabel ?? inferred.label
-    let group = groupMap.get(groupId)
+    let group = groupMap.get(inferred.id)
     if (!group) {
-      group = { label: groupLabel, runs: new Map() }
-      groupMap.set(groupId, group)
+      group = { label: inferred.label, taskId: inferred.taskId, runs: new Map() }
+      groupMap.set(inferred.id, group)
     }
     const runKey = entry.runId ?? `legacy:${entry.id}`
     let run = group.runs.get(runKey)
@@ -208,6 +195,7 @@ export function buildOperationGroups(entries: ActivityLogEntry[]): LogGroup[] {
       key: groupId,
       title: rawGroup.label,
       subtitle: `${sortedRuns.length} 次执行`,
+      ...(rawGroup.taskId ? { taskId: rawGroup.taskId } : {}),
       runs: sortedRuns,
       totalRows: allRows.length,
       ...counts,
@@ -286,6 +274,7 @@ function rowMatches(row: LogRow, query: string, context: string[]): boolean {
     row.detail ?? '',
     row.subtask ?? '',
     row.groupLabel ?? '',
+    row.taskId ?? '',
     ...context,
   ]
     .join('\n')
@@ -304,8 +293,7 @@ export function filterLogGroups(
   const query = filters.query.trim().toLowerCase()
   const levels = new Set(filters.levels)
   const filtered: LogGroup[] = []
-  const flatRows: LogRow[] = []
-  let runCount = 0
+  const matchedRuns: LogRunGroup[] = []
 
   for (const group of groups) {
     const groupRuns: LogRunGroup[] = []
@@ -319,14 +307,14 @@ export function filterLogGroups(
         return rowMatches(row, query, contextMatches ? [group.title, run.title] : [])
       })
       if (rows.length === 0) continue
-      groupRuns.push({
+      const matchedRun = {
         ...run,
         rows,
         errorCount: rows.filter((row) => row.level === 'error').length,
         warnCount: rows.filter((row) => row.level === 'warn').length,
-      })
-      flatRows.push(...rows)
-      runCount++
+      }
+      groupRuns.push(matchedRun)
+      matchedRuns.push(matchedRun)
     }
     if (groupRuns.length === 0) continue
     const allRows = groupRuns.flatMap((run) => run.rows)
@@ -339,5 +327,7 @@ export function filterLogGroups(
     })
   }
 
-  return { groups: filtered, rows: flatRows, runCount }
+  // 平铺按执行批次全局新到旧排列；批次内部保留原始日志顺序，避免逐行时间倒置。
+  const rows = sortNewestFirst(matchedRuns, (run) => run.time).flatMap((run) => run.rows)
+  return { groups: filtered, rows, runCount: matchedRuns.length }
 }

@@ -6,7 +6,6 @@ import {
   Download,
   FileWarning,
   Folder,
-  Layers3,
   List,
   Play,
   RefreshCw,
@@ -37,7 +36,7 @@ import { cn } from '@/lib/utils'
 
 /** 日志页的两个分区 */
 type LogSection = 'operation' | 'schedule'
-type ViewMode = 'grouped' | 'timeline'
+type ViewMode = 'task' | 'timeline'
 
 const SECTION_META: Record<LogSection, { label: string; hint: string }> = {
   operation: { label: '操作日志', hint: '曲库工作台的人工操作与系统事件' },
@@ -46,13 +45,14 @@ const SECTION_META: Record<LogSection, { label: string; hint: string }> = {
 
 export function ActivityLogPage() {
   const [section, setSection] = useState<LogSection>('operation')
-  const [viewMode, setViewMode] = useState<ViewMode>('grouped')
+  const [viewMode, setViewMode] = useState<ViewMode>('task')
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
   const [collapsedRuns, setCollapsedRuns] = useState<Set<string>>(new Set())
   const [query, setQuery] = useState('')
   const [levels, setLevels] = useState<RunLogLevel[]>([])
   const [cleared, setCleared] = useState(false)
   const [pendingClear, setPendingClear] = useState<LogSection | null>(null)
+  const [clearing, setClearing] = useState(false)
   /** 从后端拉取的操作日志；null 表示尚未返回 */
   const [remoteLogs, setRemoteLogs] = useState<ActivityLogEntry[] | null>(null)
   /** 从后端拉取的定时任务日志；null 表示尚未返回 */
@@ -148,14 +148,28 @@ export function ActivityLogPage() {
     toast.success('日志已导出', { description: `共 ${visible.length} 条，已下载为文本文件` })
   }
 
-  const confirmClear = () => {
-    if (!pendingClear) return
-    setCleared(true)
-    setPendingClear(null)
-    resetFilters()
-    if (pendingClear === 'operation') void clearActivityLogsApi()
-    if (pendingClear === 'schedule') void clearTaskLogs()
-    toast.success('日志已清空', { description: SECTION_META[pendingClear].label })
+  const confirmClear = async () => {
+    const sectionToClear = pendingClear
+    if (!sectionToClear || clearing) return
+    setClearing(true)
+    try {
+      if (sectionToClear === 'operation') await clearActivityLogsApi()
+      else await clearTaskLogs()
+
+      // 仅在服务端确认删除成功后更新界面，避免失败时假清空。
+      if (sectionToClear === 'operation') setRemoteLogs([])
+      else setRemoteTaskRuns([])
+      setCleared(true)
+      setPendingClear(null)
+      resetFilters()
+      toast.success('日志已清空', { description: SECTION_META[sectionToClear].label })
+    } catch (error) {
+      toast.error('清空失败', {
+        description: error instanceof Error ? error.message : '请稍后重试',
+      })
+    } finally {
+      setClearing(false)
+    }
   }
 
   const levelCount = (level: RunLogLevel) => rows.filter((row) => row.level === level).length
@@ -272,16 +286,17 @@ export function ActivityLogPage() {
           >
             <button
               type="button"
-              aria-pressed={viewMode === 'grouped'}
-              onClick={() => setViewMode('grouped')}
+              aria-pressed={viewMode === 'task'}
+              onClick={() => setViewMode('task')}
               className={cn(
                 'flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40',
-                viewMode === 'grouped'
+                viewMode === 'task'
                   ? 'bg-surface-container font-medium text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              <Layers3 className="size-3.5" />按{section === 'operation' ? '操作' : '任务'}聚合
+              <Folder className="size-3.5" />
+              按任务
             </button>
             <button
               type="button"
@@ -295,11 +310,11 @@ export function ActivityLogPage() {
               )}
             >
               <List className="size-3.5" />
-              时间平铺
+              平铺
             </button>
           </div>
 
-          {viewMode === 'grouped' && filtered.groups.length > 0 && (
+          {viewMode === 'task' && filtered.groups.length > 0 && (
             <Button variant="ghost" size="sm" onClick={() => setAllCollapsed(!allCollapsed)}>
               {allCollapsed ? '全部展开' : '全部折叠'}
             </Button>
@@ -388,14 +403,28 @@ export function ActivityLogPage() {
         <p className="px-1 text-[11px] text-muted-foreground">
           {filtering
             ? `筛选出 ${filtered.runCount} 个批次、${visible.length} / ${rows.length} 条`
-            : `共 ${groups.length} 个${section === 'operation' ? '操作' : '任务'}、${filtered.runCount} 个批次、${rows.length} 条`}{' '}
+            : `共 ${groups.length} 个分组、${filtered.runCount} 个批次、${rows.length} 条`}{' '}
           · 日志已持久化到插件数据目录（JSONL），超出保留条数自动轮转
         </p>
       </div>
 
       {/* 清空确认 */}
-      <Dialog open={Boolean(pendingClear)} onOpenChange={(open) => !open && setPendingClear(null)}>
-        <DialogContent className="max-w-sm">
+      <Dialog
+        open={Boolean(pendingClear)}
+        onOpenChange={(open) => {
+          if (!open && !clearing) setPendingClear(null)
+        }}
+      >
+        <DialogContent
+          className="max-w-sm"
+          showCloseButton={!clearing}
+          onEscapeKeyDown={(event) => {
+            if (clearing) event.preventDefault()
+          }}
+          onInteractOutside={(event) => {
+            if (clearing) event.preventDefault()
+          }}
+        >
           <DialogHeader>
             <DialogTitle className="text-lg">
               清空{pendingClear && SECTION_META[pendingClear].label}
@@ -406,11 +435,11 @@ export function ActivityLogPage() {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setPendingClear(null)}>
+            <Button variant="ghost" disabled={clearing} onClick={() => setPendingClear(null)}>
               取消
             </Button>
-            <Button variant="destructive" onClick={confirmClear}>
-              清空
+            <Button variant="destructive" disabled={clearing} onClick={confirmClear}>
+              {clearing ? '清空中…' : '清空'}
             </Button>
           </DialogFooter>
         </DialogContent>

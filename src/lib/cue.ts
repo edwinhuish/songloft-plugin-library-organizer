@@ -3,7 +3,7 @@
    子任务 split-cue 与批量操作 /api/actions 共用本模块
    ============================================================ */
 
-import { musicFileExists, readMusicTextFile } from './music-root'
+import { musicFileExists, readMusicTextFile, removeMusicFile } from './music-root'
 
 /** CUE 文件中的一条音轨 */
 export type CueTrack = {
@@ -127,6 +127,8 @@ export type SplitCueOptions = {
   fadeMs: number
   /** 保留字段：实际删除由宿主数据库确认后的延迟同步流程执行 */
   deleteSource?: boolean
+  /** 默认 false：发现同名音轨时跳过，绝不默认覆盖用户文件 */
+  overwriteExisting?: boolean
 }
 
 export type SplitCueOutcome = {
@@ -135,8 +137,12 @@ export type SplitCueOutcome = {
   count: number
   /** 输出文件名列表（相对整轨所在目录） */
   outputs: string[]
-  /** 全部轨成功时的绝对输出路径，供入库确认使用 */
+  /** 全部需要的新轨均成功时的绝对输出路径，供入库确认使用 */
   outputAbsPaths?: string[]
+  /** 因同名冲突跳过的轨数 */
+  skippedExisting?: number
+  /** 本次失败清理的半成品数量 */
+  cleanedPartial?: number
   /** 全部轨成功后可延迟删除的源文件（整轨 + CUE） */
   sourcePaths?: string[]
   message?: string
@@ -187,12 +193,43 @@ export async function splitCueFile(
 
   const outputs: string[] = []
   const outputAbsPaths: string[] = []
+  const createdAbsPaths = new Set<string>()
+  let skippedExisting = 0
+  let cleanedPartial = 0
+
+  const cleanupPartialOutputs = async (): Promise<number> => {
+    let removed = 0
+    // 只删除本次确认新创建的输出，绝不触碰预检时已存在的同名文件。
+    for (const created of createdAbsPaths) {
+      try {
+        await removeMusicFile(created, rootAbs)
+        removed++
+      } catch {
+        // 清理失败保留文件并由消息告知；不能因此删除源文件。
+      }
+    }
+    return removed
+  }
+
   for (const track of sheet.tracks) {
     const safeTitle = track.title.replace(/[/\\:*?"<>|]/g, '_') || `Track ${pad2(track.no)}`
     const outName = `${pad2(track.no)} - ${safeTitle}.${outExt}`
     const outAbs = `${dir}/${outName}`
 
-    const args = ['-hide_banner', '-nostats', '-y', '-ss', String(track.start)]
+    if (!options.overwriteExisting && (await musicFileExists(outAbs, rootAbs))) {
+      skippedExisting++
+      outputs.push(outName)
+      outputAbsPaths.push(outAbs)
+      continue
+    }
+
+    const args = [
+      '-hide_banner',
+      '-nostats',
+      ...(options.overwriteExisting ? ['-y'] : ['-n']),
+      '-ss',
+      String(track.start),
+    ]
     const duration = track.end !== null ? Math.max(track.end - track.start, 0) : null
     if (duration !== null) args.push('-t', String(duration))
     args.push('-i', audioAbs)
@@ -215,22 +252,30 @@ export async function splitCueFile(
 
     const run = await songloft.command.exec('ffmpeg', args, { timeout: 300_000 })
     if (run.exitCode !== 0) {
+      cleanedPartial = await cleanupPartialOutputs()
       const hint = run.stderr.trim().split('\n').slice(-2).join(' ').slice(0, 200)
       return {
         ok: false,
         count: outputs.length,
         outputs,
-        message: `第 ${track.no} 轨切割失败${hint ? `：${hint}` : ''}`,
+        skippedExisting,
+        cleanedPartial,
+        message: `第 ${track.no} 轨切割失败${hint ? `：${hint}` : ''}；已清理 ${cleanedPartial} 个本次半成品，源文件保留`,
       }
     }
     if (!(await musicFileExists(outAbs, rootAbs))) {
+      cleanedPartial = await cleanupPartialOutputs()
       return {
         ok: false,
         count: outputs.length,
         outputs,
-        message: `第 ${track.no} 轨命令返回成功但输出文件不存在，已停止且不删除源文件`,
+        skippedExisting,
+        cleanedPartial,
+        message: `第 ${track.no} 轨命令返回成功但输出文件不存在；已停止，源文件保留`,
       }
     }
+    // 只有实际执行 ffmpeg 的输出才登记为“本次创建”，冲突跳过的旧文件不在集合内。
+    createdAbsPaths.add(outAbs)
     outputs.push(outName)
     outputAbsPaths.push(outAbs)
   }
@@ -242,6 +287,11 @@ export async function splitCueFile(
     count: outputs.length,
     outputs,
     outputAbsPaths,
+    skippedExisting,
     sourcePaths: options.deleteSource ? [audioAbs, cueAbsPath] : [],
+    message:
+      skippedExisting > 0
+        ? `${skippedExisting} 轨已存在并跳过；仅当全部输出确认入库后才允许删除源文件`
+        : undefined,
   }
 }

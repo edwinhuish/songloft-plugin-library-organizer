@@ -595,6 +595,13 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
     { kind: 'number', key: 'fadeMs', label: '轨间淡入淡出', min: 0, max: 2000, suffix: 'ms' },
     {
       kind: 'switch',
+      key: 'overwriteExisting',
+      label: '覆盖已有同名音轨',
+      hint: '默认关闭：已存在的音轨跳过；开启后 ffmpeg 将覆盖同名文件，请先确认已有备份',
+      defaultValue: false,
+    },
+    {
+      kind: 'switch',
       key: 'deleteSource',
       label: '新轨入库后删除整轨与 CUE',
       hint: '全部新轨被宿主扫描确认后才删；扫描失败或部分入库时保留源文件',
@@ -1754,7 +1761,7 @@ export const GENERAL_SETTINGS: SettingField[] = [
     kind: 'switch',
     key: 'writeBackToLibrary',
     label: '刮削结果写回曲库',
-    hint: '通过宿主 songs.write 接口更新曲目元数据与封面；关闭后只写入文件标签',
+    hint: '通过宿主 songs.update 更新曲库中的标题、艺术家、专辑与封面；关闭后仅记录匹配结果，不写回曲库',
     defaultValue: true,
   },
   {

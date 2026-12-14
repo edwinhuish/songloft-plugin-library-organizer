@@ -70,71 +70,158 @@ const activity = [
     runId: 'run-3',
     groupId: 'action:loudness',
     groupLabel: '响度归一化',
+    action: 'loudness',
     entries: [{ time: '12:00:00', level: 'success', message: '完成 C' }],
+  },
+  {
+    id: 'task-event',
+    time: '2026-12-13T13:00:00.000Z',
+    level: 'info',
+    source: '刮削任务',
+    message: '定时触发任务「夜间整理」',
+    runId: 'schedule-run',
+    groupId: 'task:t9',
+    groupLabel: '夜间整理',
+    action: 'schedule-trigger',
+    taskId: 't9',
   },
   {
     id: 'legacy1',
     time: '2026-12-13T09:00:00.000Z',
     level: 'info',
     source: '刮削任务',
-    message: `创建任务「夜间整理」`,
+    message: '创建任务「夜间整理」',
   },
   {
     id: 'legacy2',
     time: '2026-12-13T09:01:00.000Z',
     level: 'info',
     source: '刮削任务',
-    message: `更新任务「夜间整理」`,
+    message: '更新任务「夜间整理」',
+  },
+  {
+    id: 'system1',
+    time: '2026-12-13T08:00:00.000Z',
+    level: 'info',
+    source: '系统',
+    message: '操作日志已清空',
+    groupId: 'action:clear',
+    groupLabel: '清空日志',
   },
 ]
 
 const groups = buildOperationGroups(activity)
-const replace = groups.find((group) => group.key === 'action:replace')
+const workbench = groups.find((group) => group.key === 'source:曲库工作台')
 check(
-  '同操作聚合为一组',
-  replace?.title === '文本替换' && groups.length === 3,
-  groups.map((g) => g.title),
+  '不同操作类型不再拆组，统一按来源聚合',
+  workbench?.title === '曲库工作台' &&
+    workbench.runs.length === 3 &&
+    !groups.some((group) => group.key.startsWith('action:')),
+  groups.map((g) => ({ key: g.key, title: g.title, runs: g.runs.length })),
 )
-check('同操作的两次执行分成两个运行组', replace.runs.length === 2, replace?.runs.length)
+check(
+  '同一来源的每次 runId 仍是一次执行',
+  workbench.runs.map((run) => run.key).join(',') === 'run-3,run-2,run-1',
+  workbench?.runs.map((r) => r.key),
+)
 check(
   '运行按最新在前',
-  replace.runs[0].key === 'run-2',
-  replace.runs.map((r) => r.key),
+  workbench.runs[0].key === 'run-3' && workbench.runs[1].key === 'run-2',
+  workbench.runs.map((r) => r.key),
 )
 check(
   '结构化 entries 进入同次执行',
-  replace.runs[0].rows.some((row) => row.message.includes('重命名失败')),
-  replace.runs[0].rows,
+  workbench.runs[1].rows.some((row) => row.message.includes('重命名失败')),
+  workbench.runs[1].rows,
 )
-check('错误数按逐条日志统计', replace.runs[0].errorCount === 1, replace.runs[0].errorCount)
+check('错误数按逐条日志统计', workbench.runs[1].errorCount === 1, workbench.runs[1].errorCount)
 
-const legacyTask = groups.find((group) => group.title === '夜间整理')
-check('旧任务日志按任务名兼容聚合', legacyTask?.runs.length === 2, legacyTask)
+const taskEvent = groups.find((group) => group.key === 'task:t9')
+check(
+  '有 taskId 的操作日志按任务 ID 与任务名归组',
+  taskEvent?.taskId === 't9' &&
+    taskEvent.title === '夜间整理' &&
+    taskEvent.runs[0].key === 'schedule-run',
+  taskEvent,
+)
+
+const legacyTask = groups.find((group) => group.key === 'source:刮削任务' && !group.taskId)
+check('旧任务事件没有 taskId 时按来源兼容归组', legacyTask?.runs.length === 2, legacyTask)
 check(
   '旧日志无 runId 时每条独立批次且保留详情',
   legacyTask.runs.every((run) => run.rows.length === 1),
 )
+check(
+  '无 taskId 的系统日志按来源归组',
+  groups.some((group) => group.key === 'source:系统' && group.title === '系统'),
+)
+
+const sharedRunGroups = buildOperationGroups([
+  {
+    id: 'shared-1',
+    time: '2026-12-13T14:00:00.000Z',
+    level: 'info',
+    source: '曲库工作台',
+    message: '同一执行的第一条摘要',
+    runId: 'shared-run',
+  },
+  {
+    id: 'shared-2',
+    time: '2026-12-13T14:00:01.000Z',
+    level: 'info',
+    source: '曲库工作台',
+    message: '同一执行的第二条摘要',
+    runId: 'shared-run',
+  },
+])
+check(
+  '相同 runId 的多条记录合并为一次执行',
+  sharedRunGroups.length === 1 &&
+    sharedRunGroups[0].runs.length === 1 &&
+    sharedRunGroups[0].runs[0].rows.length === 2,
+  sharedRunGroups,
+)
 
 const errorOnly = filterLogGroups(groups, { query: '', levels: ['error'] })
-const errorReplace = errorOnly.groups.find((group) => group.key === 'action:replace')
+const errorWorkbench = errorOnly.groups.find((group) => group.key === 'source:曲库工作台')
 check(
-  '错误级别筛选保留错误行',
-  errorReplace?.runs[0].rows.every((row) => row.level === 'error'),
-  errorReplace,
+  '错误级别筛选只保留错误行',
+  errorOnly.rows.length === 1 &&
+    errorWorkbench?.runs.length === 1 &&
+    errorWorkbench.runs[0].rows.every((row) => row.level === 'error'),
+  errorOnly,
 )
-check('错误筛选不把其他成功批次带出', errorReplace?.runs.length === 1, errorReplace?.runs.length)
-check('无错误的操作组被过滤', !errorOnly.groups.some((group) => group.key === 'action:loudness'))
+check(
+  '错误筛选不把其他成功批次或来源带出',
+  !errorOnly.groups.some((group) => group.key !== 'source:曲库工作台'),
+  errorOnly.groups.map((g) => g.key),
+)
 
 const searched = filterLogGroups(groups, { query: '夜间整理', levels: [] })
 check(
-  '搜索任务名可命中兼容旧组',
-  searched.groups.some((group) => group.title === '夜间整理' && group.runs.length === 2),
+  '搜索任务名同时命中任务组与旧来源组并保留对应执行',
+  searched.groups.some((group) => group.key === 'source:刮削任务' && group.runs.length === 2) &&
+    searched.groups.some((group) => group.key === 'task:t9' && group.runs.length === 1),
   searched.groups,
 )
 const searchedEntry = filterLogGroups(groups, { query: '重命名失败：B', levels: [] })
 check(
-  '搜索逐条错误可定位所属操作',
-  searchedEntry.groups[0]?.key === 'action:replace' && searchedEntry.runCount === 1,
+  '搜索逐条错误可定位所属来源与执行',
+  searchedEntry.groups[0]?.key === 'source:曲库工作台' && searchedEntry.runCount === 1,
+)
+
+const timeline = filterLogGroups(groups, { query: '', levels: [] })
+const timelineMessages = timeline.rows.map((row) => row.message)
+check(
+  '平铺跨分组按执行时间全局新到旧排列',
+  timelineMessages[0] === '定时触发任务「夜间整理」' &&
+    timelineMessages[1] === '完成 C' &&
+    timelineMessages[2] === '重命名失败：B' &&
+    timelineMessages[3] === '开始处理' &&
+    timelineMessages[4] === '已重命名 A' &&
+    timelineMessages[5] === '更新任务「夜间整理」' &&
+    timelineMessages[6] === '创建任务「夜间整理」',
+  timelineMessages,
 )
 
 const taskRuns = [

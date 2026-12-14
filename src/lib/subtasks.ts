@@ -341,6 +341,7 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
       typeof ctx.settings.outputFormat === 'string' ? ctx.settings.outputFormat : '维持源格式',
     fadeMs: typeof ctx.settings.fadeMs === 'number' ? ctx.settings.fadeMs : 0,
     deleteSource: ctx.settings.deleteSource === true,
+    overwriteExisting: ctx.settings.overwriteExisting === true,
   }
   entries.push(
     entry(
@@ -362,6 +363,7 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
   }
 
   let okCount = 0
+  let failedCount = 0
   let totalTracks = 0
   let deferredDeleteCount = 0
   const syncDirectories = new Set<string>()
@@ -383,6 +385,7 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
       }
       entries.push(entry('success', 'split-cue', `${cues[i].name}：切出 ${outcome.count} 轨`))
     } else {
+      failedCount++
       entries.push(entry('error', 'split-cue', `${cues[i].name}：${outcome.message ?? '切割失败'}`))
     }
     ctx.reportProgress({ processed: i + 1 })
@@ -423,12 +426,12 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
     entries: [
       ...entries,
       entry(
-        okCount === cues.length ? 'success' : 'warn',
+        failedCount === 0 ? 'success' : 'error',
         'split-cue',
-        `切割完成：${okCount}/${cues.length} 个 CUE 成功，共 ${totalTracks} 轨${syncMessage}`,
+        `切割完成：${okCount}/${cues.length} 个 CUE 成功，${failedCount} 个失败，共 ${totalTracks} 轨${syncMessage}`,
       ),
     ],
-    failed: okCount === 0 && cues.length > 0,
+    failed: failedCount > 0,
   }
 }
 
@@ -591,12 +594,12 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
 
   entries.push(
     entry(
-      failed === 0 ? 'success' : 'warn',
+      failed === 0 ? 'success' : 'error',
       'loudness',
       `响度归一化完成：${normalized} 已处理，${skipped} 跳过，${failed} 失败（目标 ${options.target}）`,
     ),
   )
-  return { entries, failed: failed > 0 && normalized === 0 }
+  return { entries, failed: failed > 0 }
 }
 
 /* ---------- 乱码修复（P2：双重编码还原 + organize 重命名） ---------- */
