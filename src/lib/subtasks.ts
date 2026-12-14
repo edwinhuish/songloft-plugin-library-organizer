@@ -933,6 +933,7 @@ const scrapeAdapter: SubtaskAdapter = async (ctx) => {
     ctx.demo,
     enabledSourceNames,
     credentials,
+    general.writeBackToLibrary,
   )
   ctx.reportProgress({ processed: filteredPending.length })
   return { entries: outcome.entries, failed: outcome.failed }
