@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import {
+  AlertCircle,
   CalendarClock,
   CalendarPlus,
   Clock3,
@@ -59,6 +60,10 @@ export function ScheduledTasksPage() {
   const [logTask, setLogTask] = useState<ScheduleTask | null>(null)
   /** 从后端拉取的任务清单；null 表示尚未返回 */
   const [remoteTasks, setRemoteTasks] = useState<ScheduleTask[] | null>(null)
+  /** 最近一次清单读取失败原因；有值时展示错误与重试入口 */
+  const [loadError, setLoadError] = useState<string | null>(null)
+  /** 清单请求序号：慢响应/失败响应不得覆盖更新的状态 */
+  const tasksRequestSeq = useRef(0)
   const queue = useQueue()
   const currentRun = queue.current && !queue.current.actionKey ? queue.current : null
   const queuedTaskByRun = useMemo(() => {
@@ -68,14 +73,17 @@ export function ScheduledTasksPage() {
   }, [queue])
 
   const loadTasks = () => {
+    const seq = ++tasksRequestSeq.current
     return fetchTasks()
       .then((data) => {
+        if (seq !== tasksRequestSeq.current) return
         setRemoteTasks(data.tasks)
+        setLoadError(null)
       })
       .catch((err) => {
-        toast.error('无法连接插件后端，任务清单暂不可用', {
-          description: err instanceof Error ? err.message : String(err),
-        })
+        // 仅最新一次请求的结果生效；旧失败不覆盖新数据，也不重复弹错
+        if (seq !== tasksRequestSeq.current) return
+        setLoadError(err instanceof Error ? err.message : '任务清单读取失败')
       })
   }
 
@@ -225,6 +233,18 @@ export function ScheduledTasksPage() {
           />
         </div>
 
+        {/* 最近一次刷新失败时提示，已有数据仍照常展示（避免清空列表） */}
+        {loadError && displayTasks.length > 0 && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-2.5">
+            <span className="min-w-0 truncate text-[12px] text-destructive">
+              任务清单刷新失败：{loadError}
+            </span>
+            <Button variant="ghost" size="sm" onClick={() => void loadTasks()}>
+              重试
+            </Button>
+          </div>
+        )}
+
         {/* 运行进度：仅在执行器有任务在跑时出现 */}
         {currentRun && (
           <RunningTaskCard
@@ -252,16 +272,29 @@ export function ScheduledTasksPage() {
           {displayTasks.length === 0 ? (
             <div className="flex flex-col items-center gap-3 px-6 py-20 text-center">
               <span className="grid size-14 place-items-center rounded-full bg-surface-container text-muted-foreground">
-                {remoteTasks === null ? (
+                {remoteTasks === null && !loadError ? (
                   <RefreshCw className="size-6 animate-spin" strokeWidth={1.6} />
+                ) : remoteTasks === null ? (
+                  <AlertCircle className="size-6" strokeWidth={1.6} />
                 ) : (
                   <CalendarPlus className="size-6" strokeWidth={1.6} />
                 )}
               </span>
               <p className="text-[14px] font-medium">
-                {remoteTasks === null ? '正在读取任务清单…' : '还没有刮削任务'}
+                {remoteTasks === null && !loadError
+                  ? '正在读取任务清单…'
+                  : remoteTasks === null
+                    ? '任务清单读取失败'
+                    : '还没有刮削任务'}
               </p>
-              {remoteTasks === null ? null : (
+              {remoteTasks === null && loadError ? (
+                <>
+                  <p className="max-w-xs text-[12px] text-muted-foreground">{loadError}</p>
+                  <Button variant="tonal" size="sm" onClick={() => void loadTasks()}>
+                    重试
+                  </Button>
+                </>
+              ) : remoteTasks === null ? null : (
                 <>
                   <p className="max-w-xs text-[12px] text-muted-foreground">
                     创建第一个任务，让曲库在后台自动整理、匹配与转换
