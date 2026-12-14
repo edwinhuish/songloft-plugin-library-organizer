@@ -469,7 +469,6 @@ export function LibraryWorkbenchPage() {
         <aside className="flex max-h-[46vh] shrink-0 flex-col overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1 md:max-h-none md:w-[280px] lg:w-[320px]">
           <FolderTree
             root={tree}
-            tracks={allTracks}
             selection={folderSelection}
             onToggle={toggleFolder}
             onSelectAll={selectAllFolders}

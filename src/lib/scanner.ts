@@ -85,6 +85,7 @@ type HostSongLike = {
   fileSize?: number
   bitRate?: number
   sampleRate?: number
+  coverUrl?: string
 }
 
 /** 单层目录读取：返回直接子项（相对路径），供目录树逐层懒加载 */
@@ -283,6 +284,7 @@ async function mergeTracks(
       path: absPath,
       hostSongId: host?.id ?? null,
       ...(sizeBytes > 0 ? { sizeBytes } : {}),
+      ...(host?.coverUrl ? { coverUrl: host.coverUrl } : {}),
       ...(host ? {} : { orphan: true }),
     })
   }

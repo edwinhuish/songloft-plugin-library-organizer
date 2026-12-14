@@ -74,6 +74,8 @@ export type LibraryTrack = {
   path: string
   /** 宿主歌曲 id（仅已入库歌曲有；未入库文件为 null） */
   hostSongId: number | null
+  /** 封面地址：宿主歌曲元数据的 cover_url（主 API 相对路径或远程直链）；无封面时省略 */
+  coverUrl?: string
   /** 未入库：磁盘上存在但宿主 songs 里没有 */
   orphan?: boolean
 }

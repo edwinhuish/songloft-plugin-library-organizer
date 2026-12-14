@@ -33,6 +33,8 @@ export type Track = {
   path: string
   /** 宿主歌曲 id（未入库文件为 null） */
   hostSongId?: number | null
+  /** 封面地址：宿主歌曲元数据的 cover_url（主 API 相对路径或远程直链）；无封面时省略 */
+  coverUrl?: string
   /** 磁盘上存在但宿主曲库里没有 */
   orphan?: boolean
 }

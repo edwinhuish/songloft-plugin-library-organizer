@@ -1,16 +1,13 @@
 import { useMemo, useState } from 'react'
 import { ChevronRight, Folder, FolderOpen, Loader2 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
-import type { FolderNode, Track } from '@/data/library'
+import type { FolderNode } from '@/data/library'
 import { folderRelPath, selectionStateForRel } from '@/lib/folder-selection'
 import type { FolderSelection, FolderSelectionState } from '@/lib/folder-selection'
-import { buildTrackCountIndex, countTracksFromIndex } from '@/lib/library'
 import { cn } from '@/lib/utils'
 
 type FolderTreeProps = {
   root: FolderNode
-  /** 已扫描的曲目，用于统计每个文件夹下的曲目数 */
-  tracks: Track[]
   selection: FolderSelection
   onToggle: (id: string) => void
   onSelectAll: () => void
@@ -25,7 +22,6 @@ type FolderTreeProps = {
 
 export function FolderTree({
   root,
-  tracks,
   selection,
   onToggle,
   onSelectAll,
@@ -40,8 +36,6 @@ export function FolderTree({
   )
 
   const loading = useMemo(() => new Set(loadingIds), [loadingIds])
-  // 目录计数一次聚合：曲目变化时遍历一遍建索引，节点渲染时 O(子树目录数) 查询
-  const counts = useMemo(() => buildTrackCountIndex(tracks), [tracks])
   const ruleCount = selection.included.length + selection.excluded.length
 
   const toggleExpand = (id: string) => {
@@ -89,7 +83,6 @@ export function FolderTree({
             root={root}
             node={child}
             depth={0}
-            counts={counts}
             selection={selection}
             expanded={expanded}
             onToggle={onToggle}
@@ -114,7 +107,6 @@ function TreeNode({
   root,
   node,
   depth,
-  counts,
   selection,
   expanded,
   onToggle,
@@ -125,8 +117,6 @@ function TreeNode({
   root: FolderNode
   node: FolderNode
   depth: number
-  /** 曲目按 folderId 聚合的计数索引 */
-  counts: Map<string, number>
   selection: FolderSelection
   expanded: Set<string>
   onToggle: (id: string) => void
@@ -143,7 +133,6 @@ function TreeNode({
   const selectionState = rel ? selectionStateForRel(selection, rel) : 'none'
   const isSelected = selectionState === 'selected'
   const isExcluded = selectionState === 'excluded'
-  const count = countTracksFromIndex(node, counts)
 
   // 展开过（含确认无子目录）即视为已加载，不再重复请求；标记由 onExpand 写入
   const handleExpand = () => {
@@ -239,16 +228,6 @@ function TreeNode({
               排除
             </span>
           )}
-          <span
-            className={cn(
-              'ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] tabular-nums',
-              isSelected
-                ? 'bg-primary/15 text-on-primary-container'
-                : 'text-muted-foreground/80 group-hover:text-muted-foreground',
-            )}
-          >
-            {count}
-          </span>
         </button>
       </div>
 
@@ -260,7 +239,6 @@ function TreeNode({
               root={root}
               node={child}
               depth={depth + 1}
-              counts={counts}
               selection={selection}
               expanded={expanded}
               onToggle={onToggle}

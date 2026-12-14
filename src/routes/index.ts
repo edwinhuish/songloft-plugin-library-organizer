@@ -127,6 +127,7 @@ export type HostSong = {
   fileSize: number
   bitRate: number
   sampleRate: number
+  coverUrl: string
 }
 
 /** 拉取全部本地歌曲；完整分页由 host-songs 统一处理 */
@@ -145,6 +146,7 @@ async function fetchHostSongs(): Promise<HostSong[]> {
       fileSize: s.file_size ?? 0,
       bitRate: s.bit_rate ?? 0,
       sampleRate: s.sample_rate ?? 0,
+      coverUrl: s.cover_url ?? '',
     })
   }
   return out

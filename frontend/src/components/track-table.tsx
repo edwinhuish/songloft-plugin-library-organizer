@@ -182,7 +182,7 @@ export function TrackTable({
               <div className="flex min-w-0 items-center gap-2.5">
                 <span
                   className={cn(
-                    'grid size-8 shrink-0 place-items-center rounded-lg',
+                    'relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg',
                     isSelected
                       ? 'bg-primary/15 text-primary'
                       : 'bg-surface-container text-muted-foreground',
@@ -194,6 +194,18 @@ export function TrackTable({
                     <AudioLines className="size-4" strokeWidth={1.8} />
                   ) : (
                     <Music2 className="size-4" strokeWidth={1.8} />
+                  )}
+                  {track.coverUrl && (
+                    <img
+                      src={track.coverUrl}
+                      alt=""
+                      loading="lazy"
+                      className="absolute inset-0 size-full object-cover"
+                      onError={(event) => {
+                        // 封面加载失败（跨源联调 404、链接失效等）时退回图标
+                        event.currentTarget.style.display = 'none'
+                      }}
+                    />
                   )}
                 </span>
                 <div className="min-w-0">
