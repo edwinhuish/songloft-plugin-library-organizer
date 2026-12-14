@@ -75,6 +75,22 @@ const ACTIONS: ActionMeta[] = [
   { key: 'loudness', label: '音量均衡', icon: AudioLines, hint: '响度归一化到 -14 LUFS' },
 ]
 
+/**
+ * 写盘型操作的风险说明：二次确认里向用户讲清「会写什么」。
+ * duplicate / index 只读，不出现在此表，点击后直接执行。
+ */
+const WRITE_RISKS: Partial<Record<BatchActionKey, string>> = {
+  garbled: '按检测到的编码重命名文件并写回标签',
+  split: '将整轨按 CUE 切割为独立曲目并写入新音频文件',
+  zh: '把简繁转换结果写回标签与文件名',
+  voiceprint: '把识别出的歌名、歌手、歌词与封面写回文件',
+  scrape: '把联网匹配到的元数据与封面写回文件，可能覆盖现有标签',
+  organize: '按目录规则移动并重命名文件',
+  convert: '生成转码后的新音频文件',
+  replace: '批量替换文件名与标签中的指定文本',
+  loudness: '把响度分析结果写回文件',
+}
+
 type SelectionToolbarProps = {
   /** 本次操作覆盖的曲目：显式勾选优先，否则取选中文件夹下的全部曲目 */
   selectedTracks: Track[]
@@ -235,6 +251,33 @@ export function SelectionToolbar({
     }
   }
 
+  /** 按操作分发确认：清理用专用文案，写盘操作用通用文案，只读操作不确认 */
+  const buildConfirmation = (action: ActionMeta) => {
+    if (action.key === 'clean') return buildCleanConfirmation
+    const risk = WRITE_RISKS[action.key]
+    if (!risk) return undefined
+    return (values: Record<string, SettingValue>): BatchActionConfirmation => {
+      const scope = tracksSelected
+        ? `已选 ${selectedCount} 首 · ${totalSize.toFixed(1)} MB`
+        : `已选 ${selectedFolders.length} 个文件夹（含 ${selectedCount} 首）`
+      const details = [`影响范围：${scope}`, `本次将${risk}`]
+      // 删源类开关一旦打开，确认里必须显式点名
+      if (action.key === 'convert' && values.keepSource === false) {
+        details.push('「保留源文件」已关闭：转码成功后将删除源文件')
+      }
+      if (action.key === 'split' && values.deleteSource === true) {
+        details.push('「删除源文件」已开启：全部新轨入库确认后将删除整轨源文件')
+      }
+      details.push('操作直接写入磁盘，不会自动备份；建议先用演练模式预览影响')
+      return {
+        title: `确认执行「${action.label}」？`,
+        description: '该操作会写入所选文件，请确认范围后再继续。',
+        details,
+        confirmLabel: '确认执行',
+      }
+    }
+  }
+
   /** 点击操作按钮：打开对应的设置抽屉，再次点击同一个按钮收起 */
   const openDrawer = (key: BatchActionKey) => {
     setConfiguring((prev) => (prev === key ? null : key))
@@ -258,7 +301,7 @@ export function SelectionToolbar({
               : `已选 ${selectedFolders.length} 个文件夹 · ${selectedCount} 首 · ${totalSize.toFixed(1)} MB`
           }
           onCancel={() => setConfiguring(null)}
-          confirm={activeAction.key === 'clean' ? buildCleanConfirmation : undefined}
+          confirm={activeAction ? buildConfirmation(activeAction) : undefined}
           onConfirm={(values) => {
             setConfiguring(null)
             onAction(activeAction.key, values)

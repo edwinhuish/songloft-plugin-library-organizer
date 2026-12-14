@@ -91,6 +91,11 @@ export function BatchActionDrawer({
 
   /** 点「开始执行」：需要确认的操作先弹二次确认，其余直接执行 */
   const handleStart = () => {
+    // 演练模式零写盘：直接执行，不走危险操作二次确认
+    if (demo) {
+      onConfirm({ ...values, demo })
+      return
+    }
     const next = confirm?.(values) ?? null
     if (!next) {
       onConfirm({ ...values, demo })
