@@ -39,16 +39,17 @@
 
 ## E. 工程与发布
 
-- [ ] E1. 增加统一测试入口，CI 运行质量门禁、故障注入和产物检查。
-- [ ] E2. 修正 `validate` 指向实际构建目录；统一 pnpm workspace、`packageManager` 与 README。
-- [ ] E3. 冒烟沙箱移除真实 QuickJS 不存在的 `TextDecoder`。
-- [ ] E4. 发布工作流限制标签来源，避免普通分支手动发布或回写 main。
-- [ ] E5. 处理 Linux `@songloft/jsc` 可执行位并显式报告 JSC 启用状态；审计构建链 moderate 公告。
-- [ ] E6. 更新过时的 README 与 AGENTS 验证说明，保持命令和当前架构一致。
+- [x] E1. 增加统一测试入口，CI 运行质量门禁、故障注入和产物检查。
+- [x] E2. 修正 `validate` 指向实际构建目录；统一 pnpm workspace、`packageManager` 与 README。
+- [x] E3. 冒烟沙箱移除真实 QuickJS 不存在的 `TextDecoder`。
+- [x] E4. 发布工作流限制标签来源，避免普通分支手动发布或回写 main。
+- [x] E5. 处理 Linux `@songloft/jsc` 可执行位并显式报告 JSC 启用状态；审计构建链 moderate 公告。
+- [x] E6. 更新过时的 README 与 AGENTS 验证说明，保持命令和当前架构一致。
 
 ## 验证记录
 
 - 静态门禁：`npm run verify`。
-- 构建与实际打包目录校验：`npm run build`、`cd dist/_build && ../../node_modules/.bin/songloft-plugin validate`。
-- 故障注入：smoke、copy-files、library-sync、loudness-rollback、log-grouping、storage-guard 及其它回归脚本。
+- 回归测试：`npm run test`（14 个 `scripts/test-*.cjs`，含故障注入，172 项断言）。
+- 构建与实际打包目录校验：`npm run build`（前端产物断言 → JSC 字节码 → `verify:plugin-dist` 显式报告 JSC 状态 → `validate`）；产物在 `dist/_build/`。
+- 发布触发：`v*` 标签须指向 main 历史；CI（`.github/workflows/ci.yml`）在 push main 与 PR 上跑 verify + test + build。
 - 真机边界：无真实宿主时不得声称 ffmpeg、文件移动/删除、数据库写入已完成端到端验证。
