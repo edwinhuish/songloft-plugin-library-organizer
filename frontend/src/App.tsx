@@ -78,7 +78,7 @@ function AppContent() {
       </AppShell>
 
       <Toaster
-        position="top-right"
+        position="top-center"
         theme={theme}
         closeButton
         toastOptions={{
@@ -90,9 +90,9 @@ function AppContent() {
             // 关闭按钮只在悬停整条 toast（或按钮自身获得焦点）时浮现；
             // 配色与边框沿用 sonner 主题变量，这里只管显隐与过渡。
             // 用 hover:hover 媒体查询兜底触屏设备：那里没有悬停态，按钮保持常显可点。
-            // sonner 默认把按钮排在左侧，这里移到右上角并让正文留出空间。
+            // sonner 默认把按钮排在左侧，这里移到右上角最边缘并让正文留出空间。
             closeButton:
-              '!left-auto !right-2 transition-opacity duration-150 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100',
+              '!left-auto !right-1 transition-opacity duration-150 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100',
           },
         }}
       />
