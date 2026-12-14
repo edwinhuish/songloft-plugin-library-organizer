@@ -64,6 +64,16 @@ async function readJson<T>(key: string, fallback: T): Promise<T> {
 }
 
 /**
+ * 严格读：仅在键不存在时回退默认值；storage 读取失败（宿主存储瞬时故障、
+ * 权限问题等）直接抛错。用于「读列表 → 修改 → 写回」路径：宽松读会把
+ * 失败当成空列表写回，一次性抹掉全部真实配置。
+ */
+async function readJsonStrict<T>(key: string, fallback: T): Promise<T> {
+  const value = (await songloft.storage.get(key)) as T | null
+  return value === null || value === undefined ? fallback : value
+}
+
+/**
  * 写配置。宿主 storage 写失败会抛错，调用方（路由）若不捕获会让整次保存 500，
  * 表现为设置页「保存失败」且用户输入丢失，因此这里统一转成可读错误信息。
  */
@@ -194,6 +204,21 @@ export async function getTasks(): Promise<ScheduleTask[]> {
     STORAGE_KEYS.tasks,
     [],
   )
+  return normalizeTasks(raw)
+}
+
+/** 严格读任务清单：storage 读取失败抛错而非空列表，供读改写路径防整库覆盖 */
+export async function getTasksStrict(): Promise<ScheduleTask[]> {
+  const raw = await readJsonStrict<(ScheduleTask | (Partial<ScheduleTask> & { id?: string }))[]>(
+    STORAGE_KEYS.tasks,
+    [],
+  )
+  return normalizeTasks(raw)
+}
+
+function normalizeTasks(
+  raw: (ScheduleTask | (Partial<ScheduleTask> & { id?: string }))[],
+): ScheduleTask[] {
   return raw
     .map((item) => normalizeTask(item as Partial<ScheduleTask> & { id?: string }))
     .filter((item): item is ScheduleTask => item !== null)
@@ -221,6 +246,11 @@ export type ScheduleTaskRunSummary = {
 
 export async function getRunHistory(): Promise<RunHistory> {
   return readJson<RunHistory>(STORAGE_KEYS.runHistory, {})
+}
+
+/** 严格读运行历史：appendRunSummary 的读改写前置，读取失败抛错防整键覆盖 */
+export async function getRunHistoryStrict(): Promise<RunHistory> {
+  return readJsonStrict<RunHistory>(STORAGE_KEYS.runHistory, {})
 }
 
 export async function setRunHistory(value: RunHistory): Promise<void> {
@@ -263,10 +293,10 @@ export type LibrarySyncBatch = {
   lastError?: string
 }
 
-const MAX_SYNC_BATCHES = 100
+/** 已完成批次保留上限；未完成批次不受此限（见 setLibrarySyncBatches） */
+const MAX_DONE_SYNC_BATCHES = 100
 
-export async function getLibrarySyncBatches(): Promise<LibrarySyncBatch[]> {
-  const raw = await readJson<LibrarySyncBatch[]>(STORAGE_KEYS.librarySync, [])
+function normalizeBatches(raw: unknown): LibrarySyncBatch[] {
   if (!Array.isArray(raw)) return []
   return raw
     .filter((item) => item && typeof item.id === 'string' && Array.isArray(item.directories))
@@ -279,14 +309,36 @@ export async function getLibrarySyncBatches(): Promise<LibrarySyncBatch[]> {
     }))
 }
 
+export async function getLibrarySyncBatches(): Promise<LibrarySyncBatch[]> {
+  return normalizeBatches(await readJson<LibrarySyncBatch[]>(STORAGE_KEYS.librarySync, []))
+}
+
+/** 严格读批次：库同步全程读改写，读取失败抛错而非空列表（防把待删源凭据整体抹掉） */
+export async function getLibrarySyncBatchesStrict(): Promise<LibrarySyncBatch[]> {
+  return normalizeBatches(await readJsonStrict<LibrarySyncBatch[]>(STORAGE_KEYS.librarySync, []))
+}
+
 export async function setLibrarySyncBatches(value: LibrarySyncBatch[]): Promise<void> {
-  // 已完成批次也只保留最近 100 条，避免 storage 无限增长。
-  await writeJson(STORAGE_KEYS.librarySync, value.slice(-MAX_SYNC_BATCHES))
+  // 未完成批次（pending/scanning/waiting/error）携带延迟删源凭据与重试状态，
+  // 必须全量保留：按条数淘汰会永久丢失「新路径入库后删旧源」的依据。
+  // 条数上限只裁剪已完成批次（数组序即创建序，从旧到新丢），避免 storage 无限增长。
+  const done = value.filter((batch) => batch.status === 'done')
+  const excess = done.length - MAX_DONE_SYNC_BATCHES
+  if (excess <= 0) {
+    await writeJson(STORAGE_KEYS.librarySync, value)
+    return
+  }
+  const drop = new Set(done.slice(0, excess))
+  await writeJson(
+    STORAGE_KEYS.librarySync,
+    value.filter((batch) => !drop.has(batch)),
+  )
 }
 
 /** 追加一条运行摘要到对应任务的历史（保留最近 50 条） */
 export async function appendRunSummary(summary: ScheduleTaskRunSummary): Promise<void> {
-  const history = await getRunHistory()
+  // 严格读：历史读失败时宁可让本次写入失败，也不能把空历史写回覆盖全部记录
+  const history = await getRunHistoryStrict()
   const list = history[summary.taskId] ?? []
   list.push(summary)
   history[summary.taskId] = list.slice(-50)

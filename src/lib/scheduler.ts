@@ -7,7 +7,7 @@ import { HEARTBEAT_MS, enqueueRun } from './executor'
 import { processPendingLibrarySync } from './library-sync'
 import { logActivity } from './logger'
 import { isTaskDue } from './schedule-due'
-import { getTasks, setTasks } from './storage'
+import { getTasksStrict, setTasks } from './storage'
 
 let timerId: ReturnType<typeof setInterval> | null = null
 let syncRunning = false
@@ -38,7 +38,9 @@ async function runTick(): Promise<void> {
     }
   }
   try {
-    const tasks = await getTasks()
+    // 严格读：tick 会回写 lastRun 状态，读取失败时宁可本轮失败（心跳日志可见），
+    // 也不能把空清单写回抹掉全部任务
+    const tasks = await getTasksStrict()
     const now = new Date()
     for (const task of tasks) {
       if (!isTaskDue(task, now, HEARTBEAT_MS)) continue

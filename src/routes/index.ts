@@ -34,6 +34,7 @@ import {
   getSourceOptionsMap,
   getSources,
   getTasks,
+  getTasksStrict,
   setAcoustIdKey,
   setGeneralSettings,
   setSourceOptionsMap,
@@ -727,7 +728,9 @@ route('POST', '/api/tasks', async (req) => {
     schedule: patch.schedule ?? { kind: 'daily', time: '02:00' },
     lastRunAt: null,
   }
-  const tasks = await getTasks()
+  // 任务增删改都是读改写：storage 读取失败时抛错（请求返回 500），
+  // 而不是把空清单 + 新任务写回抹掉全部已有任务
+  const tasks = await getTasksStrict()
   tasks.push(task)
   await setTasks(tasks)
   await logActivity({
@@ -767,7 +770,7 @@ route('PUT', '/api/tasks/:id', async (req) => {
   if (!id) return jsonResponse({ error: 'bad id' }, 400)
   const body = parseBody(req)
   const patch = sanitizeTaskBody(body)
-  const tasks = await getTasks()
+  const tasks = await getTasksStrict()
   const idx = tasks.findIndex((t) => t.id === id)
   if (idx < 0) return jsonResponse({ error: 'task not found' }, 404)
   tasks[idx] = { ...tasks[idx], ...patch }
@@ -788,7 +791,7 @@ route('PUT', '/api/tasks/:id', async (req) => {
 route('DELETE', '/api/tasks/:id', async (req) => {
   const id = taskIdFromPath(req.path)
   if (!id) return jsonResponse({ error: 'bad id' }, 400)
-  const tasks = await getTasks()
+  const tasks = await getTasksStrict()
   const idx = tasks.findIndex((t) => t.id === id)
   if (idx < 0) return jsonResponse({ error: 'task not found' }, 404)
   const [removed] = tasks.splice(idx, 1)

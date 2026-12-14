@@ -14,7 +14,12 @@
 import { listAllHostSongs } from './host-songs'
 import { normalizePath, removeMusicFile, resolveMusicRoot } from './music-root'
 import { isRunLocked } from './run-lock'
-import { genId, getLibrarySyncBatches, setLibrarySyncBatches } from './storage'
+import {
+  genId,
+  getLibrarySyncBatches,
+  getLibrarySyncBatchesStrict,
+  setLibrarySyncBatches,
+} from './storage'
 import type { LibrarySyncBatch, PendingSourceDeletion } from './storage'
 
 const SCAN_TIMEOUT_MS = 10_000
@@ -26,6 +31,21 @@ const SCAN_DEFER_RETRY_MS = 2 * 60 * 1000
 
 function nowIso(): string {
   return new Date().toISOString()
+}
+
+/**
+ * 批次读改写串行链：心跳 tick、手动重试、扫描确认可能并发触发，
+ * 「读列表 → 改 → 写回」不串行会互相覆盖丢更新。所有批次写路径都走这条链。
+ */
+let writeChain: Promise<unknown> = Promise.resolve()
+
+function withWriteLock<T>(op: () => Promise<T>): Promise<T> {
+  const next = writeChain.then(op, op)
+  writeChain = next.then(
+    () => undefined,
+    () => undefined,
+  )
+  return next
 }
 
 function errorMessage(err: unknown): string {
@@ -53,11 +73,15 @@ export function compactScanDirectories(directories: string[]): string[] {
 }
 
 async function updateBatch(id: string, patch: Partial<LibrarySyncBatch>): Promise<void> {
-  const batches = await getLibrarySyncBatches()
-  const index = batches.findIndex((batch) => batch.id === id)
-  if (index < 0) return
-  batches[index] = { ...batches[index], ...patch, updatedAt: nowIso() }
-  await setLibrarySyncBatches(batches)
+  // 严格读 + 串行：storage 读取失败抛错（比把空列表写回抹掉全部批次安全），
+  // 并发更新在锁内排队，后到者基于最新列表合并 patch
+  await withWriteLock(async () => {
+    const batches = await getLibrarySyncBatchesStrict()
+    const index = batches.findIndex((batch) => batch.id === id)
+    if (index < 0) return
+    batches[index] = { ...batches[index], ...patch, updatedAt: nowIso() }
+    await setLibrarySyncBatches(batches)
+  })
 }
 
 export type LibraryChangeRequest = {
@@ -92,15 +116,19 @@ export async function recordLibraryChanges(req: LibraryChangeRequest): Promise<L
     confirmedDeletes: 0,
     attempts: 0,
   }
-  const batches = await getLibrarySyncBatches()
-  batches.push(batch)
-  await setLibrarySyncBatches(batches)
+  // 新批次登记走串行链并严格读：登记成功但写回被并发覆盖，待删源凭据就丢了
+  await withWriteLock(async () => {
+    const batches = await getLibrarySyncBatchesStrict()
+    batches.push(batch)
+    await setLibrarySyncBatches(batches)
+  })
   return requestScan(batch.id)
 }
 
 /** 调用宿主主 API 请求目录级增量扫描；不会 reimport 或重置手动元数据 */
 export async function requestScan(id: string): Promise<LibrarySyncBatch> {
-  const batches = await getLibrarySyncBatches()
+  // 严格读：批次列表读取失败时让调用方拿到真实错误，而不是「批次不存在」
+  const batches = await getLibrarySyncBatchesStrict()
   const batch = batches.find((item) => item.id === id)
   if (!batch) throw new Error('同步批次不存在')
 
@@ -181,7 +209,7 @@ async function updateAndReturn(
   patch: Partial<LibrarySyncBatch>,
 ): Promise<LibrarySyncBatch> {
   await updateBatch(id, patch)
-  const batches = await getLibrarySyncBatches()
+  const batches = await getLibrarySyncBatchesStrict()
   const batch = batches.find((item) => item.id === id)
   if (!batch) throw new Error('同步批次在更新后丢失')
   return batch
@@ -193,7 +221,8 @@ async function updateAndReturn(
  * 但为避免全库扫描代价，普通批次只要求扫描已受理，不主动全量 list。
  */
 export async function verifyBatch(id: string, force = false): Promise<LibrarySyncBatch> {
-  const batches = await getLibrarySyncBatches()
+  // 严格读：核对与延迟删源依据批次数据，读取失败必须抛错而不是按空列表跳过
+  const batches = await getLibrarySyncBatchesStrict()
   const batch = batches.find((item) => item.id === id)
   if (!batch) throw new Error('同步批次不存在')
   if (batch.status === 'done') return batch
@@ -289,7 +318,8 @@ export async function verifyBatch(id: string, force = false): Promise<LibrarySyn
 
 /** 心跳：优先重试失败扫描，再核对等待中的延迟删源 */
 export async function processPendingLibrarySync(): Promise<void> {
-  const batches = await getLibrarySyncBatches()
+  // 严格读：storage 故障时让心跳明确失败，而不是把「看不到批次」当成无事发生
+  const batches = await getLibrarySyncBatchesStrict()
   let verified = 0
   for (const batch of batches) {
     if (batch.status === 'done') continue

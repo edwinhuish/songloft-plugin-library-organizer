@@ -7,7 +7,7 @@ import { appendTaskRunLog } from './logger'
 import { enqueueJob, getCurrentRun as getQueueCurrentRun, setCurrentRun } from './run-queue'
 import type { QueueJob } from './run-queue'
 import { shouldAutoDisable } from './schedule-due'
-import { appendRunSummary, genId, getTasks, setTasks } from './storage'
+import { appendRunSummary, genId, getTasks, getTasksStrict, setTasks } from './storage'
 import { SUBTASK_ADAPTERS } from './subtasks'
 import type { RunLogEntry, RunTrigger, ScheduleTask } from './types'
 
@@ -216,7 +216,9 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
     // 日志写失败不影响任务状态更新
   }
 
-  const latestTasks = await getTasks()
+  // 严格读：运行结束回写 lastRunAt 是读改写路径，storage 读取失败时
+  // 抛错比把空清单写回（抹掉全部任务）安全
+  const latestTasks = await getTasksStrict()
   const idx = latestTasks.findIndex((t) => t.id === task.id)
   if (idx >= 0) {
     latestTasks[idx].lastRunAt = finishedAt.toISOString()

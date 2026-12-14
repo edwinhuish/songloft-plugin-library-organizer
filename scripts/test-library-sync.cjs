@@ -45,6 +45,7 @@ async function main() {
   const storageStub = {
     genId: (prefix) => `${prefix}-${++idCounter}`,
     getLibrarySyncBatches: async () => JSON.parse(JSON.stringify(batches)),
+    getLibrarySyncBatchesStrict: async () => JSON.parse(JSON.stringify(batches)),
     setLibrarySyncBatches: async (value) => {
       batches = JSON.parse(JSON.stringify(value))
     },
