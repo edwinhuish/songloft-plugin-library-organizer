@@ -939,3 +939,131 @@ export async function fetchActionCurrentRun(): Promise<CurrentRun | null> {
   const data = await request<{ current: CurrentRun | null }>('GET', '/api/actions/current')
   return data.current
 }
+
+/* ============================================================
+   歌曲元数据编辑（曲库工作台抽屉 → PUT /api/songs/:id）
+
+   宿主 songs.update 仅开放 title/artist/album/coverUrl/duration/isVideo，
+   前端编辑范围收窄到标题/艺术家/专辑/视频标记；year/genre/isrc 等字段
+   宿主不开放更新，抽屉内保持只读。
+   ============================================================ */
+
+/** 抽屉编辑提交的字段（hostSongId 为必填锚点，由调用方单独传） */
+export type TrackMetaPatch = {
+  title: string
+  artist: string
+  album: string
+}
+
+/** 更新后的时间戳（宿主返回 updated_at 时用于刷新「入库/更新时间」展示） */
+export async function updateTrackMetaApi(
+  hostSongId: number,
+  patch: TrackMetaPatch,
+): Promise<{ updatedAt?: string }> {
+  if (MOCK_ENABLED) {
+    const { tracks } = await import('@/data/mock-data')
+    const target = tracks.find((t) => t.hostSongId === hostSongId)
+    if (!target) throw new Error('演示曲目不存在')
+    target.title = patch.title
+    target.artist = patch.artist
+    target.album = patch.album
+    target.updatedAt = new Date().toISOString()
+    return { updatedAt: target.updatedAt }
+  }
+  const data = await request<{ song: { updatedAt?: string } }>(
+    'PUT',
+    `/api/songs/${hostSongId}`,
+    patch,
+  )
+  return { updatedAt: data.song?.updatedAt }
+}
+
+/** 歌词种类：api=songloft 宿主歌词链路；file=音频同目录同名 .lrc 文件 */
+export type LyricKind = 'api' | 'file'
+
+/** 歌曲扩展元数据（插件 storage；宿主 songs 表未覆盖的字段，按 hostSongId 索引） */
+export type SongMeta = {
+  artists?: string[]
+  albumArtist?: string
+  year?: number
+  genre?: string
+  language?: string
+  albumType?: string
+  intro?: string
+  description?: string
+  discNumber?: number
+  trackNumber?: number
+  totalTracks?: number
+  totalDiscs?: number
+}
+
+/** 读取歌曲扩展元数据（无记录时返回空对象） */
+export async function fetchSongMetaApi(hostSongId: number): Promise<SongMeta> {
+  if (MOCK_ENABLED) return {}
+  const data = await request<{ meta: SongMeta }>(`GET`, `/api/songs/${hostSongId}/meta`)
+  return data.meta ?? {}
+}
+
+/** 保存歌曲扩展元数据（整体覆盖；字段白名单在后端过滤） */
+export async function saveSongMetaApi(hostSongId: number, meta: SongMeta): Promise<SongMeta> {
+  if (MOCK_ENABLED) return meta
+  const data = await request<{ meta: SongMeta }>('PUT', `/api/songs/${hostSongId}/meta`, { meta })
+  return data.meta ?? meta
+}
+
+/**
+ * 音频免鉴权下载地址（publicPaths 前缀匹配）：插件 302 到宿主 play 端点
+ * （附插件 token），浏览器 <a download> 直接触发保存。
+ */
+export function songDownloadUrl(hostSongId: number): string {
+  if (apiMode === 'local') return `${API_BASE}/api/download/${hostSongId}`
+  return `${window.location.origin}/api/v1/jsplugin/${PLUGIN_ENTRY_PATH}/api/download/${hostSongId}`
+}
+
+/** 读取歌词（kind=file 不存在时 lyric 为空串且 exists=false） */
+export async function fetchLyricApi(
+  hostSongId: number,
+  kind: LyricKind,
+): Promise<{ lyric: string; exists?: boolean }> {
+  if (MOCK_ENABLED) {
+    const { tracks } = await import('@/data/mock-data')
+    const target = tracks.find((t) => t.hostSongId === hostSongId)
+    return {
+      lyric: kind === 'file' ? (target ? `[00:01.00]${target.title} 演示歌词` : '') : '',
+      exists: kind === 'file',
+    }
+  }
+  return request<{ lyric: string; exists?: boolean }>(
+    'GET',
+    `/api/songs/${hostSongId}/lyric?kind=${kind}`,
+  )
+}
+
+/** 保存歌词；失败抛错由调用方提示 */
+export async function saveLyricApi(
+  hostSongId: number,
+  kind: LyricKind,
+  lyric: string,
+): Promise<void> {
+  if (MOCK_ENABLED) return
+  await request('PUT', `/api/songs/${hostSongId}/lyric?kind=${kind}`, { lyric })
+}
+
+/** 插件在宿主的 entry_path（与 plugin.json 保持一致），用于拼插件 API 绝对前缀 */
+const PLUGIN_ENTRY_PATH = 'library-organizer'
+
+/**
+ * 封面 <img> 可直接使用的地址：
+ * - data:/http(s): 原样（mock 演示数据与远程封面）
+ * - 相对代理路径（api/cover/{id}）：
+ *   - host 模式：显式构造插件 API 绝对路径（/api/v1/jsplugin/<entry>/api/...），
+ *     不依赖页面 URL 是否带尾斜杠；代理端 302 跳转到宿主封面端点
+ *   - local 联调模式：页面在 Vite dev server 上，补 VITE_API_BASE 前缀
+ */
+export function coverSrcUrl(url: string | undefined): string | undefined {
+  if (!url) return undefined
+  if (/^(data|https?):/i.test(url)) return url
+  const rel = url.replace(/^\/+/, '')
+  if (apiMode === 'local') return `${API_BASE}/${rel}`
+  return `${window.location.origin}/api/v1/jsplugin/${PLUGIN_ENTRY_PATH}/${rel}`
+}

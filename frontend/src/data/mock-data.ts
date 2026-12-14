@@ -84,6 +84,7 @@ export const folderTree: FolderNode = {
   ],
 }
 
+/** t01–t15 模拟已入库歌曲（含宿主元数据）；t16–t19 模拟待整理目录里的未入库文件 */
 export const tracks: Track[] = [
   {
     id: 't01',
@@ -96,6 +97,16 @@ export const tracks: Track[] = [
     bitrate: '1411 kbps',
     folderId: 'eason',
     path: `${LIBRARY_ROOT}/华语流行/陈奕迅 - 认了吧 (2007)/01 富士山下.flac`,
+    hostSongId: 101,
+    addedAt: '2025-08-14T02:11:00.000Z',
+    updatedAt: '2025-08-20T09:35:00.000Z',
+    fileModifiedAt: '2025-08-14T02:05:00.000Z',
+    year: 2007,
+    genre: '流行',
+    isrc: 'CNE040600287',
+    lyricUrl: '/songs/101/lyrics.lrc',
+    coverUrl:
+      "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23647eff'/><stop offset='1' stop-color='%232b3ac7'/></linearGradient></defs><rect width='200' height='200' fill='url(%23g)'/><circle cx='158' cy='46' r='26' fill='white' opacity='0.14'/><text x='100' y='126' font-family='sans-serif' font-size='76' font-weight='600' fill='white' text-anchor='middle'>富</text></svg>",
   },
   {
     id: 't02',
@@ -108,6 +119,11 @@ export const tracks: Track[] = [
     bitrate: '1411 kbps',
     folderId: 'eason',
     path: `${LIBRARY_ROOT}/华语流行/陈奕迅 - 认了吧 (2007)/02 好久不见.flac`,
+    hostSongId: 102,
+    addedAt: '2025-08-14T02:11:00.000Z',
+    updatedAt: '2025-08-20T09:35:00.000Z',
+    year: 2007,
+    genre: '流行',
   },
   {
     id: 't03',
@@ -120,6 +136,12 @@ export const tracks: Track[] = [
     bitrate: '1411 kbps',
     folderId: 'eason',
     path: `${LIBRARY_ROOT}/华语流行/陈奕迅 - 认了吧 (2007)/03 白玫瑰.flac`,
+    hostSongId: 103,
+    addedAt: '2025-08-14T02:12:00.000Z',
+    updatedAt: '2025-11-02T15:08:00.000Z',
+    year: 2007,
+    genre: '流行',
+    lyricUrl: '/songs/103/lyrics.lrc',
   },
   {
     id: 't04',
@@ -132,6 +154,14 @@ export const tracks: Track[] = [
     bitrate: '1411 kbps',
     folderId: 'jay',
     path: `${LIBRARY_ROOT}/华语流行/周杰伦 - 叶惠美 (2003)/01 以父之名.flac`,
+    hostSongId: 104,
+    addedAt: '2025-09-06T11:40:00.000Z',
+    updatedAt: '2025-09-06T11:40:00.000Z',
+    year: 2003,
+    genre: '国语流行',
+    lyricRemoteUrl: 'https://music.163.com/lyric?id=185809',
+    coverUrl:
+      "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23403557'/><stop offset='1' stop-color='%23141022'/></linearGradient></defs><rect width='200' height='200' fill='url(%23g)'/><circle cx='44' cy='158' r='30' fill='white' opacity='0.1'/><text x='100' y='126' font-family='sans-serif' font-size='76' font-weight='600' fill='white' text-anchor='middle'>以</text></svg>",
   },
   {
     id: 't05',
@@ -144,6 +174,12 @@ export const tracks: Track[] = [
     bitrate: '1411 kbps',
     folderId: 'jay',
     path: `${LIBRARY_ROOT}/华语流行/周杰伦 - 叶惠美 (2003)/02 晴天.flac`,
+    hostSongId: 105,
+    addedAt: '2025-09-06T11:40:00.000Z',
+    updatedAt: '2025-09-06T11:40:00.000Z',
+    year: 2003,
+    genre: '国语流行',
+    isrc: 'CNE040300452',
   },
   {
     id: 't06',
@@ -156,6 +192,11 @@ export const tracks: Track[] = [
     bitrate: '1411 kbps',
     folderId: 'jay',
     path: `${LIBRARY_ROOT}/华语流行/周杰伦 - 叶惠美 (2003)/03 东风破.flac`,
+    hostSongId: 106,
+    addedAt: '2025-09-06T11:41:00.000Z',
+    updatedAt: '2025-09-06T11:41:00.000Z',
+    year: 2003,
+    genre: '国语流行',
   },
   {
     id: 't07',
@@ -168,6 +209,11 @@ export const tracks: Track[] = [
     bitrate: '1058 kbps',
     folderId: 'radiohead',
     path: `${LIBRARY_ROOT}/欧美摇滚/Radiohead - OK Computer/03 Paranoid Android.flac`,
+    hostSongId: 107,
+    addedAt: '2025-06-21T18:03:00.000Z',
+    updatedAt: '2025-06-21T18:03:00.000Z',
+    year: 1997,
+    genre: 'Alternative Rock',
   },
   {
     id: 't08',
@@ -180,6 +226,10 @@ export const tracks: Track[] = [
     bitrate: '320 kbps',
     folderId: 'radiohead',
     path: `${LIBRARY_ROOT}/欧美摇滚/Radiohead - OK Computer/06 Karma Police.mp3`,
+    hostSongId: 108,
+    addedAt: '2025-06-21T18:03:00.000Z',
+    updatedAt: '2025-06-21T18:03:00.000Z',
+    year: 1997,
   },
   {
     id: 't09',
@@ -192,6 +242,9 @@ export const tracks: Track[] = [
     bitrate: '320 kbps',
     folderId: 'radiohead',
     path: `${LIBRARY_ROOT}/欧美摇滚/Radiohead - OK Computer/10 No Surprises.mp3`,
+    hostSongId: 109,
+    addedAt: '2025-06-21T18:04:00.000Z',
+    updatedAt: '2025-06-21T18:04:00.000Z',
   },
   {
     id: 't10',
@@ -204,6 +257,13 @@ export const tracks: Track[] = [
     bitrate: '256 kbps',
     folderId: 'coldplay',
     path: `${LIBRARY_ROOT}/欧美摇滚/Coldplay - Parachutes/01 Yellow.m4a`,
+    hostSongId: 110,
+    addedAt: '2025-10-01T08:22:00.000Z',
+    updatedAt: '2025-10-01T08:22:00.000Z',
+    year: 2000,
+    genre: 'Britpop',
+    isVideo: true,
+    isrc: 'GBCAA0001234',
   },
   {
     id: 't11',
@@ -216,6 +276,11 @@ export const tracks: Track[] = [
     bitrate: '256 kbps',
     folderId: 'coldplay',
     path: `${LIBRARY_ROOT}/欧美摇滚/Coldplay - Parachutes/02 Trouble.m4a`,
+    hostSongId: 111,
+    addedAt: '2025-10-01T08:22:00.000Z',
+    updatedAt: '2025-10-01T08:22:00.000Z',
+    year: 2000,
+    genre: 'Britpop',
   },
   {
     id: 't12',
@@ -228,6 +293,12 @@ export const tracks: Track[] = [
     bitrate: '1411 kbps',
     folderId: 'bach',
     path: `${LIBRARY_ROOT}/古典音乐/Bach - Cello Suites/CD1/01 Suite No.1.wav`,
+    hostSongId: 112,
+    addedAt: '2025-03-09T07:15:00.000Z',
+    updatedAt: '2025-03-09T07:15:00.000Z',
+    fileModifiedAt: '2024-12-30T13:47:00.000Z',
+    year: 1991,
+    genre: 'Classical',
   },
   {
     id: 't13',
@@ -240,6 +311,11 @@ export const tracks: Track[] = [
     bitrate: '958 kbps',
     folderId: 'bach',
     path: `${LIBRARY_ROOT}/古典音乐/Bach - Cello Suites/CD1/02 Suite No.2.ape`,
+    hostSongId: 113,
+    addedAt: '2025-03-09T07:16:00.000Z',
+    updatedAt: '2025-03-09T07:16:00.000Z',
+    year: 1991,
+    genre: 'Classical',
   },
   {
     id: 't14',
@@ -252,6 +328,13 @@ export const tracks: Track[] = [
     bitrate: '1012 kbps',
     folderId: 'hisaishi',
     path: `${LIBRARY_ROOT}/古典音乐/影视原声/久石让 - 千与千寻/01 あの夏へ.flac`,
+    hostSongId: 114,
+    addedAt: '2025-05-30T21:47:00.000Z',
+    updatedAt: '2025-05-30T21:47:00.000Z',
+    year: 2001,
+    genre: '原声带',
+    coverUrl:
+      "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%2327a48f'/><stop offset='1' stop-color='%23126456'/></linearGradient></defs><rect width='200' height='200' fill='url(%23g)'/><circle cx='150' cy='150' r='34' fill='white' opacity='0.12'/><text x='100' y='126' font-family='sans-serif' font-size='76' font-weight='600' fill='white' text-anchor='middle'>夏</text></svg>",
   },
   {
     id: 't15',
@@ -264,6 +347,11 @@ export const tracks: Track[] = [
     bitrate: '1012 kbps',
     folderId: 'hisaishi',
     path: `${LIBRARY_ROOT}/古典音乐/影视原声/久石让 - 千与千寻/02 いつも何度でも.flac`,
+    hostSongId: 115,
+    addedAt: '2025-05-30T21:47:00.000Z',
+    updatedAt: '2025-05-30T21:47:00.000Z',
+    year: 2001,
+    genre: '原声带',
   },
   {
     id: 't16',
@@ -276,6 +364,7 @@ export const tracks: Track[] = [
     bitrate: '1411 kbps',
     folderId: 'inbox',
     path: `${LIBRARY_ROOT}/待整理/02 - Track 02.flac`,
+    orphan: true,
   },
   {
     id: 't17',
@@ -288,6 +377,7 @@ export const tracks: Track[] = [
     bitrate: '320 kbps',
     folderId: 'inbox',
     path: `${LIBRARY_ROOT}/待整理/Ã¤Â¸Â­æ–‡æ­Œæ›².mp3`,
+    orphan: true,
   },
   {
     id: 't18',
@@ -300,6 +390,7 @@ export const tracks: Track[] = [
     bitrate: '1411 kbps',
     folderId: 'inbox',
     path: `${LIBRARY_ROOT}/待整理/2019 红馆演唱会.cue`,
+    orphan: true,
   },
   {
     id: 't19',
@@ -312,6 +403,7 @@ export const tracks: Track[] = [
     bitrate: '320 kbps',
     folderId: 'inbox',
     path: `${LIBRARY_ROOT}/待整理/04 - Track 04.mp3`,
+    orphan: true,
   },
 ]
 

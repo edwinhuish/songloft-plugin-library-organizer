@@ -16,6 +16,7 @@ import {
 import { toast } from 'sonner'
 import { FolderTree } from '@/components/folder-tree'
 import { SelectionToolbar } from '@/components/selection-toolbar'
+import { TrackMetadataDrawer } from '@/components/track-metadata-drawer'
 import { TrackTable } from '@/components/track-table'
 import type { FolderNode, Track } from '@/data/library'
 import { BATCH_ACTION_SETTINGS } from '@/data/mock-data'
@@ -25,8 +26,9 @@ import {
   fetchLibraryTracks,
   fetchLibraryTree,
   runBatchActionApi,
+  updateTrackMetaApi,
 } from '@/lib/api'
-import type { BatchActionRequestKey } from '@/lib/api'
+import type { BatchActionRequestKey, TrackMetaPatch } from '@/lib/api'
 import {
   EMPTY_FOLDER_SELECTION,
   folderRelPath,
@@ -187,6 +189,10 @@ export function LibraryWorkbenchPage() {
   const [toolbarDismissed, setToolbarDismissed] = useState(false)
   /** 控制栏本体的顶部视口坐标；null 表示无遮挡 */
   const [toolbarOverlayTop, setToolbarOverlayTop] = useState<number | null>(null)
+  /** 点击歌曲行时展示元数据抽屉的曲目；null 表示关闭 */
+  const [metaTrack, setMetaTrack] = useState<Track | null>(null)
+  // 关闭引用保持稳定：抽屉的历史/手势 effect 依赖该回调
+  const closeMetaDrawer = useCallback(() => setMetaTrack(null), [])
   // 保持回调引用稳定，避免浮层测量 effect 因页面重渲染而反复解绑
   const handleToolbarOverlayTopChange = useCallback((top: number | null) => {
     setToolbarOverlayTop((prev) => (prev === top ? prev : top))
@@ -294,6 +300,42 @@ export function LibraryWorkbenchPage() {
   const [tracks, setTracks] = useState<TracksState>({ key: '', status: 'ready', tracks: [] })
   // 结果批次与请求批次不一致即为加载中，effect 内无需同步 setState
   const trackRequestKey = `${tracksNonce}:${includedKey}:${excludedKey}`
+
+  /**
+   * 保存抽屉元数据编辑：乐观更新列表与抽屉状态（同曲目引用更新不会打断编辑态），
+   * 请求失败回滚到保存前值并抛错（抽屉保持编辑态并 toast 提示）。
+   */
+  const handleSaveTrackMeta = useCallback(async (track: Track, patch: TrackMetaPatch) => {
+    if (track.hostSongId == null) throw new Error('未入库文件暂不支持编辑')
+    const apply = (t: Track): Track => ({
+      ...t,
+      title: patch.title,
+      artist: patch.artist,
+      album: patch.album,
+    })
+    const rollback = (t: Track): Track => ({
+      ...t,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+    })
+    const applyAll = (fn: (t: Track) => Track) => {
+      setTracks((prev) =>
+        prev.status === 'ready'
+          ? { ...prev, tracks: prev.tracks.map((t) => (t.id === track.id ? fn(t) : t)) }
+          : prev,
+      )
+      setMetaTrack((prev) => (prev && prev.id === track.id ? fn(prev) : prev))
+    }
+    applyAll(apply)
+    try {
+      const { updatedAt } = await updateTrackMetaApi(track.hostSongId, patch)
+      if (updatedAt) applyAll((t) => ({ ...t, updatedAt }))
+    } catch (err) {
+      applyAll(rollback)
+      throw err
+    }
+  }, [])
   const tracksLoaded = tracks.key === trackRequestKey && tracks.status === 'ready'
   const tracksLoading = includedDirs.length > 0 && tracks.key !== trackRequestKey
   // 目录树只在「重新扫描」或整队完成后重扫；勾选文件夹只影响曲目列表，
@@ -908,6 +950,7 @@ export function LibraryWorkbenchPage() {
               selectedIds={selectedIds}
               onToggle={toggleTrack}
               onToggleAll={toggleAllTracks}
+              onOpenMeta={setMetaTrack}
               overlayTop={toolbarOverlayTop}
             />
           ) : (
@@ -947,6 +990,13 @@ export function LibraryWorkbenchPage() {
           onOverlayTopChange={handleToolbarOverlayTopChange}
         />
       )}
+
+      {/* 歌曲详情抽屉：桌面左侧滑出，移动端全屏呈现；已入库曲目支持编辑 */}
+      <TrackMetadataDrawer
+        track={metaTrack}
+        onClose={closeMetaDrawer}
+        onSave={handleSaveTrackMeta}
+      />
     </div>
   )
 }

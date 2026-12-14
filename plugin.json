@@ -19,6 +19,7 @@
     "fs",
     "fs:music"
   ],
+  "publicPaths": ["/api/cover", "/api/download"],
   "updateUrl": "https://raw.githubusercontent.com/edwinhuish/songloft-plugin-library-organizer/main/plugin.json",
   "download_url": "https://github.com/edwinhuish/songloft-plugin-library-organizer/releases/download/v0.1.4/library-organizer.jsplugin.zip",
   "entryHash": "",

@@ -257,6 +257,50 @@ export async function setRunHistory(value: RunHistory): Promise<void> {
   await writeJson(STORAGE_KEYS.runHistory, value)
 }
 
+/* ---------- 歌曲扩展元数据（宿主 songs 表未覆盖的字段） ---------- */
+
+export type SongMeta = {
+  /** 多艺术家（tag 编辑）；宿主 artist 字段按 '/' 连接同步 */
+  artists?: string[]
+  /** 专辑艺术家（单个） */
+  albumArtist?: string
+  /** 发行年份（未知为 0） */
+  year?: number
+  /** 风格（流行/摇滚/…，单选） */
+  genre?: string
+  /** 语言（中文/英文/…，单选） */
+  language?: string
+  /** 专辑类型（普通/EP/…，单选） */
+  albumType?: string
+  /** 简介 */
+  intro?: string
+  /** 描述 */
+  description?: string
+  /** 光盘编号 */
+  discNumber?: number
+  /** 音轨号 */
+  trackNumber?: number
+  /** 总音轨数 */
+  totalTracks?: number
+  /** 总光盘数 */
+  totalDiscs?: number
+}
+
+/** 每首歌一个 storage 键，避免单键过大；id 为宿主数字 id，键名字符合法 */
+function songMetaKey(songId: number): string {
+  return `song_meta__${songId}`
+}
+
+export async function getSongMeta(songId: number): Promise<SongMeta> {
+  const stored = await readJson<Partial<SongMeta> | null>(songMetaKey(songId), null)
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {}
+  return stored
+}
+
+export async function setSongMeta(songId: number, meta: SongMeta): Promise<void> {
+  await writeJson(songMetaKey(songId), meta)
+}
+
 /* ---------- 曲库变更同步批次 ---------- */
 
 export type LibrarySyncStatus = 'pending' | 'scanning' | 'waiting' | 'done' | 'error'

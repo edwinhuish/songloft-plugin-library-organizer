@@ -33,8 +33,26 @@ export type Track = {
   path: string
   /** 宿主歌曲 id（未入库文件为 null） */
   hostSongId?: number | null
-  /** 封面地址：宿主歌曲元数据的 cover_url（主 API 相对路径或远程直链）；无封面时省略 */
+  /** 封面地址：宿主 cover_url 需鉴权，前端拿到的是插件免鉴权代理路径（api/cover/{id}）；无封面时省略 */
   coverUrl?: string
   /** 磁盘上存在但宿主曲库里没有 */
   orphan?: boolean
+  /** 入库时间（宿主 added_at，ISO 字符串；未入库或老宿主缺省时省略） */
+  addedAt?: string
+  /** 元数据最近更新时间（宿主 updated_at） */
+  updatedAt?: string
+  /** 音频文件最后修改时间（宿主未探测时省略） */
+  fileModifiedAt?: string
+  /** 发行年份（未知时省略） */
+  year?: number
+  /** 流派（未知时省略） */
+  genre?: string
+  /** 是否含视频画面 */
+  isVideo?: boolean
+  /** ISRC 编码（宿主未记录时省略） */
+  isrc?: string
+  /** 本地歌词文件地址（宿主未关联时省略） */
+  lyricUrl?: string
+  /** 远程歌词地址（宿主未关联时省略） */
+  lyricRemoteUrl?: string
 }

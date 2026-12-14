@@ -9,7 +9,7 @@ import { executeActionJob, getActionCurrentRun, runBatchAction } from '../lib/ac
 import type { ActionRunPayload, BatchActionKey, RunActionRequest } from '../lib/actions'
 import { enqueueRun, executeTaskJob, getCurrentRun } from '../lib/executor'
 import { utf8BytesToString } from '../lib/garbled'
-import { listAllHostSongs } from '../lib/host-songs'
+import { invalidateHostSongsCache, listAllHostSongs } from '../lib/host-songs'
 import { retryLibrarySync } from '../lib/library-sync'
 import {
   clearActivityLogs,
@@ -24,12 +24,13 @@ import { getQueueSnapshot, registerQueueHandler } from '../lib/run-queue'
 import { folderId, getOrScanLibrary, listMusicDir, scanTracksIn } from '../lib/scanner'
 import { startScheduler } from '../lib/scheduler'
 import { SCRAPE_SOURCE_DEFS, findSourceDefById } from '../lib/scrape-sources'
-import { getLibrarySyncBatches } from '../lib/storage'
 import {
   genId,
   getAcoustIdKey,
   getGeneralSettings,
+  getLibrarySyncBatches,
   getRunHistory,
+  getSongMeta,
   getSourceCredentials,
   getSourceOptionsMap,
   getSources,
@@ -37,12 +38,14 @@ import {
   getTasksStrict,
   setAcoustIdKey,
   setGeneralSettings,
+  setSongMeta,
   setSourceOptionsMap,
   setRunHistory,
   setSourceCredentials,
   setSources,
   setTasks,
 } from '../lib/storage'
+import type { SongMeta } from '../lib/storage'
 import { NETEASE_LYRIC_FORMATS } from '../lib/types'
 import type {
   FolderNode,
@@ -127,7 +130,26 @@ export type HostSong = {
   fileSize: number
   bitRate: number
   sampleRate: number
+  /** 封面地址：宿主 cover_url 需鉴权，前端拿到的是本插件免鉴权代理路径（api/cover/{id}） */
   coverUrl: string
+  /** 入库时间（宿主 added_at，ISO 字符串） */
+  addedAt: string
+  /** 元数据最近更新时间（宿主 updated_at） */
+  updatedAt: string
+  /** 音频文件最后修改时间（宿主未探测时省略） */
+  fileModifiedAt?: string
+  /** 发行年份（未知为 0） */
+  year: number
+  /** 流派（未知为空串） */
+  genre: string
+  /** 是否含视频画面 */
+  isVideo: boolean
+  /** ISRC 编码（宿主未记录为空串） */
+  isrc: string
+  /** 本地歌词文件地址（宿主未关联为空串） */
+  lyricUrl: string
+  /** 远程歌词地址（宿主未关联为空串） */
+  lyricRemoteUrl: string
 }
 
 /** 拉取全部本地歌曲；完整分页由 host-songs 统一处理 */
@@ -146,11 +168,333 @@ async function fetchHostSongs(): Promise<HostSong[]> {
       fileSize: s.file_size ?? 0,
       bitRate: s.bit_rate ?? 0,
       sampleRate: s.sample_rate ?? 0,
-      coverUrl: s.cover_url ?? '',
+      // 宿主 cover_url 需要鉴权，浏览器 <img> 无法携带 Authorization 头（会 401）；
+      // 统一改指本插件的免鉴权代理路径，由 GET /api/cover/:id 用插件 token 转发字节
+      coverUrl: s.cover_url ? `api/cover/${s.id}` : '',
+      addedAt: s.added_at ?? '',
+      updatedAt: s.updated_at ?? '',
+      ...(s.file_modified_at ? { fileModifiedAt: s.file_modified_at } : {}),
+      year: s.year ?? 0,
+      genre: s.genre ?? '',
+      isVideo: s.is_video ?? false,
+      isrc: s.isrc ?? '',
+      lyricUrl: s.lyric_url ?? '',
+      lyricRemoteUrl: s.lyric_remote_url ?? '',
     })
   }
   return out
 }
+
+/* ---------- 路由表基础设施（必须先于任何顶层 route(...) 调用） ----------
+   jsc 字节码按源码顺序执行顶层语句：route 是函数声明会提升，但 routes
+   是 const 不会提升。若有 route(...) 调用写在本定义之前，eval 字节码时
+   routes 仍是 undefined，宿主报 "cannot read property 'push' of
+   undefined"，runtime 启动失败，所有请求 503。 */
+
+type RouteHandler = (req: HTTPRequest) => Promise<HTTPResponse>
+
+const routes: { method: string; test: RegExp; handler: RouteHandler }[] = []
+
+function route(
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  handler: RouteHandler,
+): void {
+  const pattern = new RegExp(`^${path.replace(/:[^/]+/g, '[^/]+')}$`)
+  routes.push({ method, test: pattern, handler })
+}
+
+/* ---------- 封面代理 / 歌曲元数据更新 ---------- */
+
+/** 宿主 songs.update 的字段类型（SDK 未导出该 interface，从方法签名反推） */
+type SongUpdateFields = Parameters<typeof songloft.songs.update>[1]
+
+/**
+ * 封面代理：宿主歌曲的 cover_url 需要鉴权，浏览器 <img> 无法带 Authorization
+ * 头（401）。插件 HTTP 响应 body 只支持字符串（宿主 Go 侧 HTTPResponseData
+ * 的 Body 为 string），无法直接转发图片字节，因此 302 跳转到宿主封面端点：
+ * 指向宿主的地址追加插件 token 的 query 形式（与宿主 serveFile 转发 play
+ * 端点同一模式），由宿主直接向浏览器下发字节；第三方 CDN 地址原样跳转。
+ * 本路由在 plugin.json publicPaths 中声明，免 JWT 访问。
+ */
+route('GET', '/api/cover/:id', async (req) => {
+  const match = req.path.match(/^\/api\/cover\/([^/]+)$/)
+  const id = match ? Number.parseInt(match[1] ?? '', 10) : NaN
+  if (!Number.isFinite(id)) return jsonResponse({ error: 'bad id' }, 400)
+  try {
+    const song = await songloft.songs.getById(id)
+    if (!song?.cover_url) return jsonResponse({ error: 'cover not found' }, 404)
+
+    const hostUrl = (await songloft.plugin.getHostUrl()).replace(/\/+$/, '')
+    let url = song.cover_url
+    if (/^https?:\/\//i.test(url)) {
+      // 绝对地址：宿主自身的绝对 URL（可能是 localhost 等内部主机名）转相对，
+      // 让浏览器按当前请求的 host 解析；第三方 CDN 原样放行
+      if (url.startsWith(hostUrl)) url = url.slice(hostUrl.length) || '/'
+    } else {
+      url = `/${url.replace(/^\/+/, '')}`
+    }
+    // 相对路径必然指向宿主自身，追加插件 token 的 query 形式；第三方 CDN 不外泄
+    if (url.startsWith('/')) {
+      const token = await songloft.plugin.getToken()
+      url += `${url.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(token)}`
+    }
+    return {
+      statusCode: 302,
+      headers: { Location: url, 'Cache-Control': 'private, max-age=3600' },
+      body: '',
+    }
+  } catch {
+    // 宿主对不存在的歌曲可能直接抛错而非返回 null
+    return jsonResponse({ error: 'cover not found' }, 404)
+  }
+})
+
+/** 宿主 songs.update 支持的字段中开放给前端的白名单（year/genre/isrc 宿主不开放更新） */
+route('PUT', '/api/songs/:id', async (req) => {
+  const match = req.path.match(/^\/api\/songs\/([^/]+)$/)
+  const id = match ? Number.parseInt(match[1] ?? '', 10) : NaN
+  if (!Number.isFinite(id)) return jsonResponse({ error: 'bad id' }, 400)
+  const body = parseBody(req)
+  const fields: SongUpdateFields = {}
+  if (typeof body.title === 'string') {
+    const title = body.title.trim()
+    if (!title) return jsonResponse({ error: '标题不能为空' }, 400)
+    fields.title = title
+  }
+  if (typeof body.artist === 'string') fields.artist = body.artist.trim()
+  // 多艺术家：前端 tag 编辑后的字符串数组，宿主 artist 为单字符串，按 ' / ' 连接
+  if (Array.isArray(body.artists)) {
+    const list = body.artists
+      .filter((a): a is string => typeof a === 'string')
+      .map((a) => a.trim())
+      .filter((a) => a !== '')
+    fields.artist = list.join(' / ')
+  }
+  if (typeof body.album === 'string') fields.album = body.album.trim()
+  if (typeof body.isVideo === 'boolean') fields.isVideo = body.isVideo
+  if (Object.keys(fields).length === 0) return jsonResponse({ error: '没有可更新的字段' }, 400)
+
+  const song = await songloft.songs.update(id, fields)
+  invalidateHostSongsCache()
+  await logActivity({
+    level: 'info',
+    source: '曲库工作台',
+    message: `更新歌曲元数据「${song.title}」`,
+    detail: Object.keys(fields).join('、'),
+  })
+  return jsonResponse({
+    song: {
+      id: song.id,
+      title: song.title,
+      artist: song.artist ?? '',
+      album: song.album ?? '',
+      isVideo: song.is_video ?? false,
+      updatedAt: song.updated_at ?? '',
+    },
+  })
+})
+
+/* ---------- 歌词读写（API 歌词 / 歌词文件） ---------- */
+
+/** 宿主歌词 payload（GET /api/v1/songs/{id}/lyric 返回的 LyricPayload） */
+type HostLyricPayload = { lyric?: string; tlyric?: string; rlyric?: string; lxlyric?: string }
+
+/** 宿主歌词端点鉴权头（插件 token 的 Bearer 形式） */
+async function hostAuthHeaders(): Promise<Record<string, string>> {
+  const token = await songloft.plugin.getToken()
+  return { Authorization: `Bearer ${token}` }
+}
+
+/** 读取宿主 API 歌词（songloft 歌词链路：DB payload / url 拉取 / 旁挂 .lrc 汇总） */
+async function fetchHostLyric(id: number): Promise<HostLyricPayload> {
+  const [host, headers] = await Promise.all([songloft.plugin.getHostUrl(), hostAuthHeaders()])
+  const res = await fetch(`${host.replace(/\/+$/, '')}/api/v1/songs/${id}/lyric`, { headers })
+  if (!res.ok) throw new Error(`宿主歌词接口 ${res.status}`)
+  return (await res.json()) as HostLyricPayload
+}
+
+/** 写回宿主 API 歌词：lyric_source=manual 标记手动编辑，扫描器不会覆盖 */
+async function putHostLyric(id: number, lyric: string): Promise<string> {
+  const [host, headers] = await Promise.all([songloft.plugin.getHostUrl(), hostAuthHeaders()])
+  const res = await fetch(`${host.replace(/\/+$/, '')}/api/v1/songs/${id}/lyrics`, {
+    method: 'PUT',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lyric_source: 'manual', lyric }),
+  })
+  if (!res.ok) throw new Error(`宿主歌词保存接口 ${res.status}`)
+  const data = (await res.json()) as { file_write_status?: string }
+  return data.file_write_status ?? ''
+}
+
+/** 歌词文件路径：与音频同目录同名的 .lrc（宿主 sidecar 规则） */
+function sidecarLyricUri(filePath: string): string | null {
+  const idx = filePath.lastIndexOf('/')
+  if (idx <= 0) return null
+  const dir = filePath.slice(0, idx)
+  const base = filePath.slice(idx + 1)
+  const dot = base.lastIndexOf('.')
+  const stem = dot > 0 ? base.slice(0, dot) : base
+  return `music://${dir}/${stem}.lrc`
+}
+
+route('GET', '/api/songs/:id/lyric', async (req) => {
+  const match = req.path.match(/^\/api\/songs\/([^/]+)\/lyric$/)
+  const id = match ? Number.parseInt(match[1] ?? '', 10) : NaN
+  if (!Number.isFinite(id)) return jsonResponse({ error: 'bad id' }, 400)
+  const kind = new URL(`http://x${req.path}${req.query ? `?${req.query}` : ''}`).searchParams.get(
+    'kind',
+  )
+  if (kind === 'file') {
+    // 歌词文件：音频同目录同名 .lrc，经宿主 fs（music://）读取
+    const song = await songloft.songs.getById(id)
+    if (!song?.file_path) return jsonResponse({ error: 'not a local song' }, 404)
+    const uri = sidecarLyricUri(song.file_path)
+    if (!uri) return jsonResponse({ error: 'no sidecar path' }, 404)
+    let content = ''
+    try {
+      content = await songloft.fs.readFile(uri, { encoding: 'utf8' })
+    } catch {
+      return jsonResponse({ lyric: '', exists: false })
+    }
+    return jsonResponse({ lyric: content, exists: true })
+  }
+  // 默认 API 歌词：songloft 宿主歌词链路
+  try {
+    const payload = await fetchHostLyric(id)
+    return jsonResponse({ lyric: payload.lyric ?? '' })
+  } catch (err) {
+    return jsonResponse({ error: err instanceof Error ? err.message : '歌词读取失败' }, 502)
+  }
+})
+
+route('PUT', '/api/songs/:id/lyric', async (req) => {
+  const match = req.path.match(/^\/api\/songs\/([^/]+)\/lyric$/)
+  const id = match ? Number.parseInt(match[1] ?? '', 10) : NaN
+  if (!Number.isFinite(id)) return jsonResponse({ error: 'bad id' }, 400)
+  const body = parseBody(req)
+  if (typeof body.lyric !== 'string') return jsonResponse({ error: '缺少歌词内容' }, 400)
+  const song = await songloft.songs.getById(id).catch(() => null)
+  const title = song?.title ?? `#${id}`
+  const kind = new URL(`http://x${req.path}${req.query ? `?${req.query}` : ''}`).searchParams.get(
+    'kind',
+  )
+  if (kind === 'file') {
+    if (!song?.file_path) return jsonResponse({ error: 'not a local song' }, 404)
+    const uri = sidecarLyricUri(song.file_path)
+    if (!uri) return jsonResponse({ error: 'no sidecar path' }, 404)
+    await songloft.fs.writeFile(uri, body.lyric, { encoding: 'utf8' })
+  } else {
+    try {
+      const status = await putHostLyric(id, body.lyric)
+      if (status === 'failed') return jsonResponse({ error: '歌词已入库但文件回写失败' }, 207)
+    } catch (err) {
+      return jsonResponse({ error: err instanceof Error ? err.message : '歌词保存失败' }, 502)
+    }
+  }
+  invalidateHostSongsCache()
+  await logActivity({
+    level: 'info',
+    source: '曲库工作台',
+    message: `更新歌词（${kind === 'file' ? '歌词文件' : 'API 歌词'}）「${title}」`,
+  })
+  return jsonResponse({ ok: true })
+})
+
+/* ---------- 歌曲扩展元数据（插件 storage：宿主 songs 表未覆盖的字段） ---------- */
+
+/** 数字字段白名单：非负整数校验，非法值丢弃 */
+function sanitizeInt(value: unknown, max = 100000): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined
+  return Math.min(max, Math.round(value))
+}
+
+/** 字符串字段白名单：限长防 storage 膨胀 */
+function sanitizeStr(value: unknown, maxLen: number): string | undefined {
+  if (typeof value !== 'string') return undefined
+  return value.slice(0, maxLen)
+}
+
+/** GET /api/songs/:id/meta：返回插件侧扩展元数据（albumArtist/分类/光盘音轨等） */
+route('GET', '/api/songs/:id/meta', async (req) => {
+  const match = req.path.match(/^\/api\/songs\/([^/]+)\/meta$/)
+  const id = match ? Number.parseInt(match[1] ?? '', 10) : NaN
+  if (!Number.isFinite(id)) return jsonResponse({ error: 'bad id' }, 400)
+  const meta = await getSongMeta(id)
+  return jsonResponse({ meta })
+})
+
+/** PUT /api/songs/:id/meta：整体保存扩展元数据（字段白名单过滤，未知字段丢弃） */
+route('PUT', '/api/songs/:id/meta', async (req) => {
+  const match = req.path.match(/^\/api\/songs\/([^/]+)\/meta$/)
+  const id = match ? Number.parseInt(match[1] ?? '', 10) : NaN
+  if (!Number.isFinite(id)) return jsonResponse({ error: 'bad id' }, 400)
+  const song = await songloft.songs.getById(id).catch(() => null)
+  if (!song) return jsonResponse({ error: 'song not found' }, 404)
+  const body = (parseBody(req).meta ?? {}) as Record<string, unknown>
+  const next: SongMeta = {}
+  if (Array.isArray(body.artists)) {
+    next.artists = body.artists
+      .filter((a): a is string => typeof a === 'string')
+      .map((a) => a.trim().slice(0, 80))
+      .filter((a) => a !== '')
+  }
+  const albumArtist = sanitizeStr(body.albumArtist, 120)
+  if (albumArtist !== undefined) next.albumArtist = albumArtist
+  const year = sanitizeInt(body.year, 3000)
+  if (year !== undefined) next.year = year
+  const genre = sanitizeStr(body.genre, 40)
+  if (genre !== undefined) next.genre = genre
+  const language = sanitizeStr(body.language, 20)
+  if (language !== undefined) next.language = language
+  const albumType = sanitizeStr(body.albumType, 20)
+  if (albumType !== undefined) next.albumType = albumType
+  const intro = sanitizeStr(body.intro, 4000)
+  if (intro !== undefined) next.intro = intro
+  const description = sanitizeStr(body.description, 4000)
+  if (description !== undefined) next.description = description
+  const discNumber = sanitizeInt(body.discNumber, 999)
+  if (discNumber !== undefined) next.discNumber = discNumber
+  const trackNumber = sanitizeInt(body.trackNumber, 9999)
+  if (trackNumber !== undefined) next.trackNumber = trackNumber
+  const totalTracks = sanitizeInt(body.totalTracks, 9999)
+  if (totalTracks !== undefined) next.totalTracks = totalTracks
+  const totalDiscs = sanitizeInt(body.totalDiscs, 999)
+  if (totalDiscs !== undefined) next.totalDiscs = totalDiscs
+  await setSongMeta(id, next)
+  invalidateHostSongsCache()
+  await logActivity({
+    level: 'info',
+    source: '曲库工作台',
+    message: `更新歌曲扩展信息「${song.title}」`,
+    detail: Object.keys(next).join('、'),
+  })
+  return jsonResponse({ meta: next })
+})
+
+/**
+ * 音频下载：宿主文件端点需鉴权，浏览器 <a download> 无法带 Authorization 头
+ * （401）。与封面代理同一模式：302 跳转到宿主 play 端点并追加插件 token 的
+ * query 形式，由宿主直接向浏览器下发音频字节（支持 Range）。publicPaths 免 JWT。
+ */
+route('GET', '/api/download/:id', async (req) => {
+  const match = req.path.match(/^\/api\/download\/([^/]+)$/)
+  const id = match ? Number.parseInt(match[1] ?? '', 10) : NaN
+  if (!Number.isFinite(id)) return jsonResponse({ error: 'bad id' }, 400)
+  try {
+    const song = await songloft.songs.getById(id)
+    if (!song?.file_path) return jsonResponse({ error: 'not a local song' }, 404)
+    const token = await songloft.plugin.getToken()
+    const url = `/api/v1/songs/${id}/play?access_token=${encodeURIComponent(token)}`
+    return {
+      statusCode: 302,
+      headers: { Location: url, 'Content-Disposition': 'attachment' },
+      body: '',
+    }
+  } catch {
+    return jsonResponse({ error: 'not a local song' }, 404)
+  }
+})
 
 /* ---------- 曲库统计聚合 ---------- */
 
@@ -212,21 +556,6 @@ function normalizeVoiceprintSettings(
         ? body.threshold
         : current.threshold,
   }
-}
-
-/* ---------- 路由表 ---------- */
-
-type RouteHandler = (req: HTTPRequest) => Promise<HTTPResponse>
-
-const routes: { method: string; test: RegExp; handler: RouteHandler }[] = []
-
-function route(
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
-  path: string,
-  handler: RouteHandler,
-): void {
-  const pattern = new RegExp(`^${path.replace(/:[^/]+/g, '[^/]+')}$`)
-  routes.push({ method, test: pattern, handler })
 }
 
 route('GET', '/api/bootstrap', async () => {

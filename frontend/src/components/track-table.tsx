@@ -3,21 +3,11 @@ import type { UIEvent } from 'react'
 import { AudioLines, Disc3, Music2 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { Track } from '@/data/library'
+import { DEFAULT_FORMAT_STYLE, FORMAT_STYLE } from '@/lib/format-style'
 import { cn } from '@/lib/utils'
 
 const GRID =
   'grid grid-cols-[32px_minmax(0,1fr)_56px_56px] items-center gap-2 md:grid-cols-[32px_minmax(0,1fr)_140px_56px_56px_76px] xl:grid-cols-[32px_minmax(0,1fr)_170px_64px_64px_88px_92px]'
-
-const FORMAT_STYLE: Record<string, string> = {
-  FLAC: 'border-primary/35 bg-primary/15 text-primary',
-  WAV: 'border-amber-500/30 bg-amber-500/12 text-amber-700 dark:text-amber-300',
-  APE: 'border-violet-500/30 bg-violet-500/12 text-violet-700 dark:text-violet-300',
-  MP3: 'border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
-  M4A: 'border-sky-500/30 bg-sky-500/12 text-sky-700 dark:text-sky-300',
-  CUE: 'border-orange-500/30 bg-orange-500/12 text-orange-700 dark:text-orange-300',
-}
-
-const DEFAULT_FORMAT_STYLE = 'border-outline-variant/60 bg-surface-container text-muted-foreground'
 
 /** 行高（h-14 = 56px，含 border）：虚拟化按固定行高切片 */
 const ROW_HEIGHT = 56
@@ -30,6 +20,8 @@ type TrackTableProps = {
   selectedIds: Set<string>
   onToggle: (id: string) => void
   onToggleAll: () => void
+  /** 点击歌曲行时打开该曲目的元数据抽屉（勾选仍由复选框承担） */
+  onOpenMeta: (track: Track) => void
   /** 控制栏本体的上沿视口坐标；null 表示没有悬浮层。仅 md 及以上用于末尾占位 */
   overlayTop?: number | null
 }
@@ -39,6 +31,7 @@ export function TrackTable({
   selectedIds,
   onToggle,
   onToggleAll,
+  onOpenMeta,
   overlayTop,
 }: TrackTableProps) {
   const scrollerRef = useRef<HTMLDivElement>(null)
@@ -165,7 +158,8 @@ export function TrackTable({
           return (
             <div
               key={track.id}
-              onClick={() => onToggle(track.id)}
+              onClick={() => onOpenMeta(track)}
+              title="查看歌曲详情"
               className={cn(
                 GRID,
                 'h-14 cursor-pointer border-b border-outline-variant/25 px-4 text-[13px] transition-colors',

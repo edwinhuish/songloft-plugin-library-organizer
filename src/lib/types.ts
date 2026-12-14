@@ -78,6 +78,24 @@ export type LibraryTrack = {
   coverUrl?: string
   /** 未入库：磁盘上存在但宿主 songs 里没有 */
   orphan?: boolean
+  /** 入库时间（宿主 added_at，ISO 字符串；未入库或老宿主缺省时省略） */
+  addedAt?: string
+  /** 元数据最近更新时间（宿主 updated_at） */
+  updatedAt?: string
+  /** 音频文件最后修改时间（宿主未探测时省略） */
+  fileModifiedAt?: string
+  /** 发行年份（未知时省略） */
+  year?: number
+  /** 流派（未知时省略） */
+  genre?: string
+  /** 是否含视频画面 */
+  isVideo?: boolean
+  /** ISRC 编码（宿主未记录时省略） */
+  isrc?: string
+  /** 本地歌词文件地址（宿主未关联时省略） */
+  lyricUrl?: string
+  /** 远程歌词地址（宿主未关联时省略） */
+  lyricRemoteUrl?: string
 }
 
 export type FolderNode = {

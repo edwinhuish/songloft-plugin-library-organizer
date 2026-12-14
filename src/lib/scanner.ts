@@ -86,6 +86,24 @@ type HostSongLike = {
   bitRate?: number
   sampleRate?: number
   coverUrl?: string
+  /** 入库时间（宿主 added_at，ISO 字符串；老宿主可能缺省） */
+  addedAt?: string
+  /** 元数据最近更新时间（宿主 updated_at） */
+  updatedAt?: string
+  /** 音频文件最后修改时间（宿主未探测时省略） */
+  fileModifiedAt?: string
+  /** 发行年份（未知为 0） */
+  year?: number
+  /** 流派（未知为空串） */
+  genre?: string
+  /** 是否含视频画面 */
+  isVideo?: boolean
+  /** ISRC 编码（宿主未记录时省略） */
+  isrc?: string
+  /** 本地歌词文件地址（宿主未关联时省略） */
+  lyricUrl?: string
+  /** 远程歌词地址（宿主未关联时省略） */
+  lyricRemoteUrl?: string
 }
 
 /** 单层目录读取：返回直接子项（相对路径），供目录树逐层懒加载 */
@@ -286,6 +304,20 @@ async function mergeTracks(
       ...(sizeBytes > 0 ? { sizeBytes } : {}),
       ...(host?.coverUrl ? { coverUrl: host.coverUrl } : {}),
       ...(host ? {} : { orphan: true }),
+      // 宿主侧完整元数据：未入库文件没有这些信息，全部省略
+      ...(host
+        ? {
+            addedAt: host.addedAt,
+            updatedAt: host.updatedAt,
+            ...(host.fileModifiedAt ? { fileModifiedAt: host.fileModifiedAt } : {}),
+            ...(host.year ? { year: host.year } : {}),
+            ...(host.genre ? { genre: host.genre } : {}),
+            ...(host.isVideo ? { isVideo: true } : {}),
+            ...(host.isrc ? { isrc: host.isrc } : {}),
+            ...(host.lyricUrl ? { lyricUrl: host.lyricUrl } : {}),
+            ...(host.lyricRemoteUrl ? { lyricRemoteUrl: host.lyricRemoteUrl } : {}),
+          }
+        : {}),
     })
   }
   return tracks
