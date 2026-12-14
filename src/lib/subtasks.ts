@@ -10,7 +10,7 @@ import { copyMusicFiles, listMusicFilesRecursively, validateCopyPlan } from './c
 import type { CopyConflictPolicy } from './copy-files'
 import { splitCueFile } from './cue'
 import { repairGarbledText } from './garbled'
-import { listAllHostSongs } from './host-songs'
+import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
 import { writeCacheManifest, writeLibraryIndex } from './library-index'
 import { recordLibraryChanges } from './library-sync'
 import { normalizeFileLoudness, parseLoudnessSettings } from './loudness'
@@ -308,6 +308,8 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
       return { entries }
     }
     const results = await songloft.songs.organize(items)
+    // organize 已变更路径：失效宿主歌曲缓存，后续子任务读到最新路径
+    invalidateHostSongsCache()
     const songsById = new Map(locals.map((song) => [song.id, song]))
     const summary = validateOrganizeResults(items, songsById, results, rootAbs)
     entries.push(
@@ -714,6 +716,7 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
           ...(repairedArtist ? { artist: repairedArtist } : {}),
           ...(repairedAlbum ? { album: repairedAlbum } : {}),
         })
+        invalidateHostSongsCache()
       } catch (err) {
         entries.push(
           entry(
@@ -750,6 +753,7 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
       try {
         const requested = renameItems.map((r) => ({ id: r.id, target_path: r.target_path }))
         const results = await songloft.songs.organize(requested)
+        invalidateHostSongsCache()
         const songsById = new Map(locals.map((song) => [song.id, song]))
         const summary = validateOrganizeResults(requested, songsById, results, rootAbs)
         entries.push(
@@ -843,6 +847,7 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
           ...(artist !== song.artist ? { artist } : {}),
           ...(album !== song.album ? { album } : {}),
         })
+        invalidateHostSongsCache()
       } catch (err) {
         entries.push(
           entry(
@@ -879,6 +884,7 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
     try {
       const requested = renameItems.map((r) => ({ id: r.id, target_path: r.target_path }))
       const results = await songloft.songs.organize(requested)
+      invalidateHostSongsCache()
       const songsById = new Map(locals.map((song) => [song.id, song]))
       const summary = validateOrganizeResults(requested, songsById, results, rootAbs)
       entries.push(
@@ -1183,6 +1189,7 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
           if (writeBackCover && coverUrl) {
             try {
               await songloft.songs.update(song.id, { coverUrl })
+              invalidateHostSongsCache()
               written += 1
             } catch (err) {
               failures.push(
@@ -1221,6 +1228,7 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
               ...(hit.artist ? { artist: hit.artist } : {}),
               ...(hit.album ? { album: hit.album } : {}),
             })
+            invalidateHostSongsCache()
             written += 1
             entries.push(
               entry(

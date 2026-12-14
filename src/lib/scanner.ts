@@ -29,14 +29,27 @@ const SKIP_DIRS = new Set(['attachments', '.@#local'])
 /**
  * 实时性要求：目录树必须反映磁盘当前状态，不做结果缓存；
  * 每次请求都重新遍历。性能靠 walk 的并发 readdir 保证。
+ * 并发合并：统计页同时被多个前端入口触发时，进行中的整库扫描直接共享，
+ * 避免同一时刻多棵树并发遍历把 VM 打满。
  */
+let scanInFlight: Promise<ScanResult> | null = null
+
 export async function getOrScanLibrary(
   hostSongs: Parameters<typeof scanLibrary>[0],
 ): Promise<ScanResult> {
-  // 延后一个 tick 再开始扫描：请求先拿到响应，扫描在 VM 空闲时执行，
-  // 避免同一 VM 上排队的设置页请求被整棵目录树遍历阻塞
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  return scanLibrary(hostSongs)
+  if (scanInFlight) return scanInFlight
+  const promise = (async () => {
+    // 延后一个 tick 再开始扫描：请求先拿到响应，扫描在 VM 空闲时执行，
+    // 避免同一 VM 上排队的设置页请求被整棵目录树遍历阻塞
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    return scanLibrary(hostSongs)
+  })()
+  scanInFlight = promise
+  const clear = () => {
+    if (scanInFlight === promise) scanInFlight = null
+  }
+  promise.then(clear, clear)
+  return promise
 }
 
 type ScanEntry = {

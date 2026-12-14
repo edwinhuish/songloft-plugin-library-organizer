@@ -11,7 +11,7 @@ import {
   normalizeFolderScope,
   topLevelIncludedRels,
 } from './folder-scope'
-import { listAllHostSongs } from './host-songs'
+import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
 import { recordLibraryChanges } from './library-sync'
 import { logActivity } from './logger'
 import {
@@ -272,6 +272,9 @@ async function executeAction(
   })
 
   setCurrentRun(null)
+
+  // 操作可能改过磁盘/数据库：失效宿主歌曲缓存，保证前端紧随其后的刷新读到最新状态
+  invalidateHostSongsCache()
 
   // 写入操作日志（日志页「操作日志」分区）。详情只保留尾部有限行，
   // 防止万级曲目演练一次写入数 MB、把 activity.jsonl 推到宿主 10MB 上限。

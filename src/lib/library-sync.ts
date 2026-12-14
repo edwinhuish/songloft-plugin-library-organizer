@@ -11,7 +11,7 @@
    - 所有未完成批次持久化，宿主重启后仍可重试。
    ============================================================ */
 
-import { listAllHostSongs } from './host-songs'
+import { invalidateHostSongsCache, listAllHostSongsFresh } from './host-songs'
 import { normalizePath, removeMusicFile, resolveMusicRoot } from './music-root'
 import { isRunLocked } from './run-lock'
 import {
@@ -95,6 +95,8 @@ export type LibraryChangeRequest = {
 
 /** 登记一次文件系统变更并立即尝试请求扫描；失败不影响已完成的文件操作 */
 export async function recordLibraryChanges(req: LibraryChangeRequest): Promise<LibrarySyncBatch> {
+  // 变更可能改过文件与宿主数据库：失效宿主歌曲缓存，后续核对读最新状态
+  invalidateHostSongsCache()
   const directories = compactScanDirectories(req.directories)
   const deferredDeletes = req.deferredDeletes ?? []
   let musicRoot = req.musicRoot ?? null
@@ -251,7 +253,8 @@ export async function verifyBatch(id: string, force = false): Promise<LibrarySyn
   }
 
   try {
-    const songs = await listAllHostSongs()
+    // 延迟删源必须看到最新数据库：跳过缓存立即翻页
+    const songs = await listAllHostSongsFresh()
     const byPath = new Set(songs.map((song) => pathCompareKey(song.file_path)))
     const stillPending: PendingSourceDeletion[] = []
     let confirmed = batch.confirmedDeletes ?? 0

@@ -3,6 +3,7 @@
    排队、去重与当前状态由 run-queue.ts 统一负责。
    ============================================================ */
 
+import { invalidateHostSongsCache } from './host-songs'
 import { appendTaskRunLog } from './logger'
 import { enqueueJob, getCurrentRun as getQueueCurrentRun, setCurrentRun } from './run-queue'
 import type { QueueJob } from './run-queue'
@@ -184,6 +185,9 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
   })
 
   setCurrentRun(null)
+
+  // 任务可能改过磁盘/数据库：失效宿主歌曲缓存，保证紧随其后的前端刷新读到最新状态
+  invalidateHostSongsCache()
 
   // 写批次日志 + 摘要 + 更新 lastRunAt
   const duration = humanDuration(finishedAt.getTime() - startedAt.getTime())

@@ -209,7 +209,9 @@ async function main() {
 
   const librarySync = loadModule('src/lib/library-sync.ts', sandbox, (id) => {
     if (id === './storage') return storage
-    if (id === './host-songs') return { listAllHostSongs: async () => [] }
+    if (id === './host-songs') {
+      return { listAllHostSongs: async () => [], invalidateHostSongsCache: () => {} }
+    }
     if (id === './music-root') {
       return {
         normalizePath: (p) => p,
