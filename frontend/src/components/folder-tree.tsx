@@ -4,7 +4,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import type { FolderNode, Track } from '@/data/library'
 import { folderRelPath, selectionStateForRel } from '@/lib/folder-selection'
 import type { FolderSelection, FolderSelectionState } from '@/lib/folder-selection'
-import { countTracks } from '@/lib/library'
+import { buildTrackCountIndex, countTracksFromIndex } from '@/lib/library'
 import { cn } from '@/lib/utils'
 
 type FolderTreeProps = {
@@ -40,6 +40,8 @@ export function FolderTree({
   )
 
   const loading = useMemo(() => new Set(loadingIds), [loadingIds])
+  // 目录计数一次聚合：曲目变化时遍历一遍建索引，节点渲染时 O(子树目录数) 查询
+  const counts = useMemo(() => buildTrackCountIndex(tracks), [tracks])
   const ruleCount = selection.included.length + selection.excluded.length
 
   const toggleExpand = (id: string) => {
@@ -87,7 +89,7 @@ export function FolderTree({
             root={root}
             node={child}
             depth={0}
-            tracks={tracks}
+            counts={counts}
             selection={selection}
             expanded={expanded}
             onToggle={onToggle}
@@ -112,7 +114,7 @@ function TreeNode({
   root,
   node,
   depth,
-  tracks,
+  counts,
   selection,
   expanded,
   onToggle,
@@ -123,7 +125,8 @@ function TreeNode({
   root: FolderNode
   node: FolderNode
   depth: number
-  tracks: Track[]
+  /** 曲目按 folderId 聚合的计数索引 */
+  counts: Map<string, number>
   selection: FolderSelection
   expanded: Set<string>
   onToggle: (id: string) => void
@@ -140,7 +143,7 @@ function TreeNode({
   const selectionState = rel ? selectionStateForRel(selection, rel) : 'none'
   const isSelected = selectionState === 'selected'
   const isExcluded = selectionState === 'excluded'
-  const count = countTracks(node, tracks)
+  const count = countTracksFromIndex(node, counts)
 
   // 展开过（含确认无子目录）即视为已加载，不再重复请求；标记由 onExpand 写入
   const handleExpand = () => {
@@ -257,7 +260,7 @@ function TreeNode({
               root={root}
               node={child}
               depth={depth + 1}
-              tracks={tracks}
+              counts={counts}
               selection={selection}
               expanded={expanded}
               onToggle={onToggle}

@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { UIEvent } from 'react'
 import { AudioLines, Disc3, Music2 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { Track } from '@/data/library'
@@ -18,9 +19,15 @@ const FORMAT_STYLE: Record<string, string> = {
 
 const DEFAULT_FORMAT_STYLE = 'border-outline-variant/60 bg-surface-container text-muted-foreground'
 
+/** 行高（h-14 = 56px，含 border）：虚拟化按固定行高切片 */
+const ROW_HEIGHT = 56
+/** 视口外多渲染的行数，滚动时避免边缘露白 */
+const OVERSCAN_ROWS = 10
+
 type TrackTableProps = {
   tracks: Track[]
-  selectedIds: string[]
+  /** 已选曲目 id 集合；用 Set 保证万首选择下的 O(1) 命中 */
+  selectedIds: Set<string>
   onToggle: (id: string) => void
   onToggleAll: () => void
   /** 控制栏本体的上沿视口坐标；null 表示没有悬浮层。仅 md 及以上用于末尾占位 */
@@ -37,6 +44,34 @@ export function TrackTable({
   const scrollerRef = useRef<HTMLDivElement>(null)
   const bottomSpacerRef = useRef<HTMLDivElement>(null)
   const previousInsetRef = useRef(0)
+
+  // 万首虚拟化：按固定行高只渲染视口附近行。
+  // 手机视图页面整体滚动时 scroller 高度即内容全高，测量后回退为全量渲染。
+  const [scrollOffset, setScrollOffset] = useState(0)
+  const [viewportHeight, setViewportHeight] = useState(800)
+  const scrollRafRef = useRef(0)
+
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current
+    if (!scroller) return
+    const measure = () => setViewportHeight(scroller.clientHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(scroller)
+    return () => {
+      observer.disconnect()
+      if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current)
+    }
+  }, [])
+
+  const handleScroll = (event: UIEvent<HTMLDivElement>) => {
+    const top = event.currentTarget.scrollTop
+    if (scrollRafRef.current) return
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = 0
+      setScrollOffset(top)
+    })
+  }
 
   useLayoutEffect(() => {
     const scroller = scrollerRef.current
@@ -84,9 +119,22 @@ export function TrackTable({
     }
   }, [overlayTop, tracks.length])
 
-  const selected = new Set(selectedIds)
-  const allSelected = tracks.length > 0 && tracks.every((track) => selected.has(track.id))
-  const someSelected = tracks.some((track) => selected.has(track.id))
+  // 全选/部分选判定只随列表与选择集变化重算，滚动重渲染时走缓存
+  const allSelected = useMemo(
+    () => tracks.length > 0 && tracks.every((track) => selectedIds.has(track.id)),
+    [tracks, selectedIds],
+  )
+  const someSelected = useMemo(
+    () => tracks.some((track) => selectedIds.has(track.id)),
+    [tracks, selectedIds],
+  )
+
+  const startIndex = Math.max(0, Math.floor(scrollOffset / ROW_HEIGHT) - OVERSCAN_ROWS)
+  const endIndex = Math.min(
+    tracks.length,
+    Math.ceil((scrollOffset + viewportHeight) / ROW_HEIGHT) + OVERSCAN_ROWS,
+  )
+  const visibleTracks = tracks.slice(startIndex, endIndex)
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -110,9 +158,10 @@ export function TrackTable({
         <span className="hidden text-right xl:block">码率</span>
       </div>
 
-      <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto">
-        {tracks.map((track) => {
-          const isSelected = selected.has(track.id)
+      <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto" onScroll={handleScroll}>
+        {startIndex > 0 && <div style={{ height: startIndex * ROW_HEIGHT }} aria-hidden="true" />}
+        {visibleTracks.map((track) => {
+          const isSelected = selectedIds.has(track.id)
           return (
             <div
               key={track.id}
@@ -184,6 +233,9 @@ export function TrackTable({
             </div>
           )
         })}
+        {endIndex < tracks.length && (
+          <div style={{ height: (tracks.length - endIndex) * ROW_HEIGHT }} aria-hidden="true" />
+        )}
         <div
           ref={bottomSpacerRef}
           aria-hidden="true"

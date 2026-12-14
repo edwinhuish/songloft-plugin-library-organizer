@@ -34,10 +34,20 @@ export function tracksUnderFolders(
   return allTracks.filter((track) => allowed.has(track.folderId))
 }
 
-/** 某文件夹（含子文件夹）下的曲目数量 */
-export function countTracks(folder: FolderNode, allTracks: Track[]): number {
-  const ids = new Set(collectFolderIds(folder))
-  return allTracks.filter((track) => ids.has(track.folderId)).length
+/** 一次遍历曲目按 folderId 聚合计数，供目录树 O(1) 查询每个文件夹的曲目数 */
+export function buildTrackCountIndex(allTracks: Track[]): Map<string, number> {
+  const byFolder = new Map<string, number>()
+  for (const track of allTracks) {
+    byFolder.set(track.folderId, (byFolder.get(track.folderId) ?? 0) + 1)
+  }
+  return byFolder
+}
+
+/** 用聚合计数索引查某文件夹（含子文件夹）下的曲目数量 */
+export function countTracksFromIndex(folder: FolderNode, index: Map<string, number>): number {
+  let total = 0
+  for (const id of collectFolderIds(folder)) total += index.get(id) ?? 0
+  return total
 }
 
 const SIZE_UNIT_TO_MB: Record<string, number> = {

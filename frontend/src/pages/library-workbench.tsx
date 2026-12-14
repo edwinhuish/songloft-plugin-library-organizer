@@ -33,6 +33,8 @@ import { cn } from '@/lib/utils'
 const EMPTY_TREE: FolderNode = { id: '', name: '', path: '', children: [] }
 /** 稳定的空曲目列表，避免 useMemo 依赖每次渲染都变 */
 const NO_TRACKS: Track[] = []
+/** 选择集未绑定到当前目录批次时的空集（保持引用稳定避免 memo 失效） */
+const EMPTY_SELECTION = new Set<string>()
 
 /** music:// 路径 → 相对曲库根的路径（后端按相对路径扫描） */
 function relOf(path: string): string {
@@ -67,11 +69,11 @@ export function LibraryWorkbenchPage() {
   const [relPaths, setRelPaths] = useState<Record<string, string>>({})
   /** 正在按需加载子目录的目录 id */
   const [loadingDirs, setLoadingDirs] = useState<string[]>([])
-  /** 曲目多选，绑定在产生它的文件夹集合上 */
+  /** 曲目多选，绑定在产生它的文件夹集合上；ids 用 Set 支撑万首选择 */
   const [trackSelection, setTrackSelection] = useState<{
     owner: string
-    ids: string[]
-  }>({ owner: '', ids: [] })
+    ids: Set<string>
+  }>({ owner: '', ids: new Set() })
   /** 控制栏是否被用户手动收起；选择变化时自动恢复显示 */
   const [toolbarDismissed, setToolbarDismissed] = useState(false)
   /** 控制栏本体的顶部视口坐标；null 表示无遮挡 */
@@ -232,12 +234,13 @@ export function LibraryWorkbenchPage() {
   const selectionOwner = trackRequestKey
 
   // 曲目选择绑定在产生它的文件夹集合与数据批次上：目录或刷新变化后旧选择立即失效。
-  const selectedTrackIds = useMemo(
-    () => (trackSelection.owner === selectionOwner ? trackSelection.ids : []),
+  // ids 用 Set：万首曲库下勾选/合并都是 O(1)。
+  const selectedIds = useMemo(
+    () => (trackSelection.owner === selectionOwner ? trackSelection.ids : EMPTY_SELECTION),
     [trackSelection, selectionOwner],
   )
-  const setSelectedTrackIds = (updater: (prev: string[]) => string[]) => {
-    setTrackSelection({ owner: selectionOwner, ids: updater(selectedTrackIds) })
+  const setSelectedIds = (updater: (prev: Set<string>) => Set<string>) => {
+    setTrackSelection({ owner: selectionOwner, ids: updater(selectedIds) })
   }
 
   // 曲目清单已按选中目录扫描，无需再按 folderId 过滤
@@ -252,20 +255,20 @@ export function LibraryWorkbenchPage() {
   }, [visibleTracks, query])
 
   const selectedTracks = useMemo(
-    () => visibleTracks.filter((track) => selectedTrackIds.includes(track.id)),
-    [visibleTracks, selectedTrackIds],
+    () => visibleTracks.filter((track) => selectedIds.has(track.id)),
+    [visibleTracks, selectedIds],
   )
 
   /** 是否显式勾选了曲目；否则控制栏按「选中文件夹」口径工作，覆盖该文件夹下全部曲目 */
   const tracksSelected = selectedTracks.length > 0
   const scopedTracks = tracksSelected ? selectedTracks : visibleTracks
-  const hasSelection = includedDirs.length > 0 || selectedTrackIds.length > 0
+  const hasSelection = includedDirs.length > 0 || selectedIds.size > 0
 
   /**
    * 选择变化时重新显示被 × 收起的控制栏。
    * 用渲染期状态调整（对比上一次的选择指纹），不写 useEffect + setState。
    */
-  const selectionKey = `${includedKey}|${excludedKey}|${selectedTrackIds.join(',')}`
+  const selectionKey = `${includedKey}|${excludedKey}|${selectedIds.size}`
   const [renderedSelectionKey, setRenderedSelectionKey] = useState(selectionKey)
   if (renderedSelectionKey !== selectionKey) {
     setRenderedSelectionKey(selectionKey)
@@ -301,21 +304,25 @@ export function LibraryWorkbenchPage() {
   }
 
   const toggleTrack = (id: string) => {
-    setSelectedTrackIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    )
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
   }
 
   const toggleAllTracks = () => {
-    const allIds = filteredTracks.map((track) => track.id)
-    const everySelected =
-      filteredTracks.length > 0 &&
-      filteredTracks.every((track) => selectedTrackIds.includes(track.id))
-    setSelectedTrackIds((prev) =>
-      everySelected
-        ? prev.filter((id) => !allIds.includes(id))
-        : Array.from(new Set([...prev, ...allIds])),
-    )
+    setSelectedIds((prev) => {
+      const everySelected =
+        filteredTracks.length > 0 && filteredTracks.every((track) => prev.has(track.id))
+      const next = new Set(prev)
+      for (const track of filteredTracks) {
+        if (everySelected) next.delete(track.id)
+        else next.add(track.id)
+      }
+      return next
+    })
   }
 
   /** 前端操作 key → 后端 /api/actions 的 action key */
@@ -518,7 +525,7 @@ export function LibraryWorkbenchPage() {
           ) : filteredTracks.length > 0 ? (
             <TrackTable
               tracks={filteredTracks}
-              selectedIds={selectedTrackIds}
+              selectedIds={selectedIds}
               onToggle={toggleTrack}
               onToggleAll={toggleAllTracks}
               overlayTop={toolbarOverlayTop}
@@ -539,7 +546,7 @@ export function LibraryWorkbenchPage() {
               共 {filteredTracks.length} 首{query && ` · 已筛选「${query}」`}
             </span>
             <span className="tabular-nums">
-              已选 {selectedTrackIds.length} 首 · {formatSize(selectedSize)}
+              已选 {selectedIds.size} 首 · {formatSize(selectedSize)}
             </span>
           </div>
         </section>
