@@ -2,6 +2,8 @@ name: Release Plugin
 
 # 本地 `pnpm release`（bumpp）递增版本、提交并推送 `v*` 标签；
 # 本工作流在标签提交上构建产物、发布 GitHub Release，并把下载地址写回清单。
+# 触发来源受限：只接受 v* 标签推送，以及 main 分支上的手动补发；
+# 标签提交还必须位于 main 历史内，防止在其他分支打版发布。
 on:
   push:
     tags:
@@ -15,6 +17,8 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    # 标签推送之外仅允许 main 手动触发，杜绝普通分支手动发布或回写 main
+    if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
     permissions:
       contents: write
     steps:
@@ -36,6 +40,17 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # 标签来源限制：标签提交必须是 origin/main 的祖先，
+      # 防止在功能/修复分支上打 v* 标签发布未经合入的代码
+      - name: Verify tag commit is on main
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "标签 ${GITHUB_REF_NAME} 指向的提交不在 main 历史中，拒绝发布" >&2
+            exit 1
+          fi
 
       - name: Resolve manifest
         id: manifest
