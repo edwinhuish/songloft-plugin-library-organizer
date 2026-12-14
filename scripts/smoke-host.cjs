@@ -58,8 +58,6 @@ const sandbox = {
   },
   URLSearchParams,
   URL,
-  TextEncoder,
-  TextDecoder,
   Date,
   Math,
   JSON,
