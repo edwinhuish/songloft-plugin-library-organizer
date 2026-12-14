@@ -38,7 +38,15 @@ import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { subtaskLabel } from '@/data/mock-data'
 import type { ScheduleTask, SubtaskType } from '@/data/mock-data'
-import { createTask, deleteTask, fetchTasks, patchTask, runTaskApi, updateTask } from '@/lib/api'
+import {
+  createTask,
+  deleteTask,
+  fetchBootstrap,
+  fetchTasks,
+  patchTask,
+  runTaskApi,
+  updateTask,
+} from '@/lib/api'
 import type { CurrentRun } from '@/lib/api'
 import { onQueueComplete, pokeQueue, useQueue } from '@/lib/queue-store'
 import { computeNextRuns, describeSchedule, formatRunTime, scheduleToCron } from '@/lib/schedule'
@@ -66,6 +74,8 @@ export function ScheduledTasksPage() {
   const tasksRequestSeq = useRef(0)
   /** 任务创建/更新请求进行中：防止重复提交 */
   const [savingTask, setSavingTask] = useState(false)
+  /** 「新建任务默认开启演练模式」设置；读取失败时按关闭处理 */
+  const [defaultDemo, setDefaultDemo] = useState(false)
   const queue = useQueue()
   const currentRun = queue.current && !queue.current.actionKey ? queue.current : null
   const queuedTaskByRun = useMemo(() => {
@@ -93,6 +103,10 @@ export function ScheduledTasksPage() {
   useEffect(() => {
     void loadTasks()
     pokeQueue()
+    // 新建任务弹窗需要「默认演练」设置；读取失败不影响任务清单，按关闭处理
+    fetchBootstrap()
+      .then((data) => setDefaultDemo(data.settings.demoByDefault === true))
+      .catch(() => setDefaultDemo(false))
     return onQueueComplete(() => {
       invalidateFolderPaths()
       void loadTasks()
@@ -472,6 +486,7 @@ export function ScheduledTasksPage() {
         onOpenChange={setDialogOpen}
         task={editing}
         submitting={savingTask}
+        defaultDemo={defaultDemo}
         onSubmit={submitTask}
       />
 

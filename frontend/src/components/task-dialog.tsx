@@ -34,6 +34,7 @@ import {
   subtaskLabel,
 } from '@/data/mock-data'
 import type {
+  ReplaceRule,
   ScheduleSpec,
   ScheduleTask,
   SettingValue,
@@ -44,7 +45,7 @@ import type {
 } from '@/data/mock-data'
 import { validateSchedule } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
-import { cn } from '@/lib/utils'
+import { cn, isValidRegExp } from '@/lib/utils'
 
 type TaskDialogProps = {
   open: boolean
@@ -52,6 +53,8 @@ type TaskDialogProps = {
   task: ScheduleTask | null
   /** 保存请求进行中：禁用按钮并提示，防止重复提交 */
   submitting?: boolean
+  /** 新建任务时子任务默认开启演练模式（来自设置 demoByDefault；只作用于新建） */
+  defaultDemo?: boolean
   onSubmit: (value: Omit<ScheduleTask, 'id' | 'lastRun'>) => void
 }
 
@@ -98,6 +101,47 @@ function draftFor(task: ScheduleTask | null, open: boolean): Draft {
   }
 }
 
+/** 提交前校验子任务设置：数值须在 schema 范围内；正则替换的查找内容必须可编译 */
+function validateSubtaskSettings(
+  subtasks: SubtaskType[],
+  settings: SubtaskSettings,
+): string | null {
+  for (const type of subtasks) {
+    const label = subtaskLabel(type)
+    const fields = SUBTASK_SETTINGS[type] ?? []
+    const values = settings[type] ?? {}
+    for (const field of fields) {
+      if (field.kind === 'number') {
+        const raw = values[field.key]
+        if (typeof raw !== 'number') continue
+        if (field.min !== undefined && raw < field.min)
+          return `${label}：「${field.label}」不能小于 ${field.min}${field.suffix ?? ''}`
+        if (field.max !== undefined && raw > field.max)
+          return `${label}：「${field.label}」不能大于 ${field.max}${field.suffix ?? ''}`
+      }
+      if (field.kind === 'rules') {
+        // 替换方式：设置值优先，回落到 schema 默认，与表单渲染和执行端一致
+        const modeField = fields.find((item) => item.key === field.modeKey)
+        const fallbackMode =
+          modeField && (modeField.kind === 'select' || modeField.kind === 'radio')
+            ? modeField.defaultValue
+            : undefined
+        const mode =
+          typeof values[field.modeKey] === 'string' ? values[field.modeKey] : fallbackMode
+        if (mode !== '正则替换') continue
+        const raw = values[field.key]
+        if (!Array.isArray(raw) || raw.some((item) => typeof item !== 'object' || item === null))
+          continue
+        for (const [index, rule] of (raw as ReplaceRule[]).entries()) {
+          if (rule.from !== '' && !isValidRegExp(rule.from))
+            return `${label}：第 ${index + 1} 条替换规则的正则表达式无法解析`
+        }
+      }
+    }
+  }
+  return null
+}
+
 /** 拖拽会话：位移与避让都在 ref 里同步计算，pointermove 不触发 React 重渲染 */
 type DragSession = {
   type: SubtaskType
@@ -120,7 +164,14 @@ const ROW_GAP = 6
 /** 松手后归位、以及其余卡片避让的过渡时长 */
 const SETTLE_DURATION = 180
 
-export function TaskDialog({ open, onOpenChange, task, submitting, onSubmit }: TaskDialogProps) {
+export function TaskDialog({
+  open,
+  onOpenChange,
+  task,
+  submitting,
+  defaultDemo,
+  onSubmit,
+}: TaskDialogProps) {
   const [draft, setDraft] = useState<Draft>(draftFor(task, open))
   const [renderedOpen, setRenderedOpen] = useState(open)
   const [renderedTask, setRenderedTask] = useState(task)
@@ -206,7 +257,16 @@ export function TaskDialog({ open, onOpenChange, task, submitting, onSubmit }: T
           subtaskFlags: nextFlags,
         }
       }
-      return { ...prev, subtasks: [...prev.subtasks, type], error: null }
+      return {
+        ...prev,
+        subtasks: [...prev.subtasks, type],
+        // 新建任务且设置开启「默认演练」时，启用的子任务自动带上演练开关
+        subtaskFlags:
+          !task && defaultDemo
+            ? { ...prev.subtaskFlags, [type]: { demo: true } }
+            : prev.subtaskFlags,
+        error: null,
+      }
     })
     if (expandedType === type) setExpandedType(null)
   }
@@ -340,7 +400,8 @@ export function TaskDialog({ open, onOpenChange, task, submitting, onSubmit }: T
         ...prev.subtaskFlags,
         [type]: {
           stopOnError: false,
-          demo: false,
+          // 新建任务遵循「新建任务默认开启演练模式」设置；编辑已有任务保持全 false 基线
+          demo: !task && defaultDemo ? true : false,
           ...prev.subtaskFlags[type],
           [key]: value,
         },
@@ -364,6 +425,11 @@ export function TaskDialog({ open, onOpenChange, task, submitting, onSubmit }: T
     }
     if (subtasks.length === 0) {
       setError('至少添加一个子任务')
+      return
+    }
+    const settingsError = validateSubtaskSettings(subtasks, subtaskSettings)
+    if (settingsError) {
+      setError(settingsError)
       return
     }
     onSubmit({

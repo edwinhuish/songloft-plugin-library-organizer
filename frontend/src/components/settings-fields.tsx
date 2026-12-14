@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import type { ReplaceRule, SettingField, SettingValue } from '@/data/mock-data'
-import { cn } from '@/lib/utils'
+import { cn, isValidRegExp } from '@/lib/utils'
 
 /** 一组设置字段，按传入的 `SettingField[]` schema 渲染；刮削子任务与批量操作共用 */
 export function SettingsFields({
@@ -233,16 +233,6 @@ function RulesInput({
       </button>
     </div>
   )
-}
-
-/** 正则合法性：构造 RegExp 失败即视为非法 */
-function isValidRegExp(pattern: string): boolean {
-  try {
-    new RegExp(pattern)
-    return true
-  } catch {
-    return false
-  }
 }
 
 function SettingRow({
