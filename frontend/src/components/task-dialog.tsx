@@ -50,6 +50,8 @@ type TaskDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   task: ScheduleTask | null
+  /** 保存请求进行中：禁用按钮并提示，防止重复提交 */
+  submitting?: boolean
   onSubmit: (value: Omit<ScheduleTask, 'id' | 'lastRun'>) => void
 }
 
@@ -118,7 +120,7 @@ const ROW_GAP = 6
 /** 松手后归位、以及其余卡片避让的过渡时长 */
 const SETTLE_DURATION = 180
 
-export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogProps) {
+export function TaskDialog({ open, onOpenChange, task, submitting, onSubmit }: TaskDialogProps) {
   const [draft, setDraft] = useState<Draft>(draftFor(task, open))
   const [renderedOpen, setRenderedOpen] = useState(open)
   const [renderedTask, setRenderedTask] = useState(task)
@@ -655,10 +657,12 @@ export function TaskDialog({ open, onOpenChange, task, onSubmit }: TaskDialogPro
         </div>
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             取消
           </Button>
-          <Button onClick={handleSubmit}>{task ? '保存修改' : '创建任务'}</Button>
+          <Button onClick={handleSubmit} disabled={submitting}>
+            {submitting ? '保存中…' : task ? '保存修改' : '创建任务'}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

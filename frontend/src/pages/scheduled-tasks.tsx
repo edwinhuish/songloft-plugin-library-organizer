@@ -64,6 +64,8 @@ export function ScheduledTasksPage() {
   const [loadError, setLoadError] = useState<string | null>(null)
   /** 清单请求序号：慢响应/失败响应不得覆盖更新的状态 */
   const tasksRequestSeq = useRef(0)
+  /** 任务创建/更新请求进行中：防止重复提交 */
+  const [savingTask, setSavingTask] = useState(false)
   const queue = useQueue()
   const currentRun = queue.current && !queue.current.actionKey ? queue.current : null
   const queuedTaskByRun = useMemo(() => {
@@ -126,24 +128,27 @@ export function ScheduledTasksPage() {
   }
 
   const submitTask = (value: Omit<ScheduleTask, 'id' | 'lastRun'>) => {
-    if (editing) {
-      updateTask(editing.id, value)
-        .then((updated) => {
+    if (savingTask) return
+    setSavingTask(true)
+    const request = editing ? updateTask(editing.id, value) : createTask(value)
+    request
+      .then((saved) => {
+        if (editing) {
           setRemoteTasks((prev) =>
-            (prev ?? displayTasks).map((task) => (task.id === editing.id ? updated : task)),
+            (prev ?? displayTasks).map((task) => (task.id === editing.id ? saved : task)),
           )
           toast.success('任务已更新', { description: value.name })
-        })
-        .catch(() => toast.error('任务更新失败，请检查后端连接'))
-    } else {
-      createTask(value)
-        .then((created) => {
-          setRemoteTasks((prev) => [created, ...(prev ?? displayTasks)])
-          toast.success('任务已创建', { description: created.name })
-        })
-        .catch(() => toast.error('任务创建失败，请检查后端连接'))
-    }
-    setDialogOpen(false)
+        } else {
+          setRemoteTasks((prev) => [saved, ...(prev ?? displayTasks)])
+          toast.success('任务已创建', { description: saved.name })
+        }
+        setDialogOpen(false)
+      })
+      .catch(() => {
+        // 保存失败保持弹窗打开，表单草稿不丢，可直接重试
+        toast.error(editing ? '任务更新失败，请检查后端连接' : '任务创建失败，请检查后端连接')
+      })
+      .finally(() => setSavingTask(false))
   }
 
   const toggleTask = (task: ScheduleTask, enabled: boolean) => {
@@ -174,10 +179,19 @@ export function ScheduledTasksPage() {
 
   const removeTask = () => {
     if (!pendingDelete) return
-    setRemoteTasks((prev) => (prev ?? displayTasks).filter((task) => task.id !== pendingDelete.id))
-    deleteTask(pendingDelete.id).catch(() => toast.error('删除请求失败，请刷新页面核对'))
-    toast.success('任务已删除', { description: pendingDelete.name })
+    const target = pendingDelete
     setPendingDelete(null)
+    setRemoteTasks((prev) => (prev ?? displayTasks).filter((task) => task.id !== target.id))
+    deleteTask(target.id)
+      .then(() => toast.success('任务已删除', { description: target.name }))
+      .catch(() => {
+        // 删除失败回滚列表，不假成功
+        setRemoteTasks((prev) => {
+          const base = prev ?? displayTasks
+          return base.some((task) => task.id === target.id) ? base : [...base, target]
+        })
+        toast.error('任务删除失败，已恢复任务', { description: target.name })
+      })
   }
 
   const runTask = (task: ScheduleTask) => {
@@ -457,6 +471,7 @@ export function ScheduledTasksPage() {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         task={editing}
+        submitting={savingTask}
         onSubmit={submitTask}
       />
 

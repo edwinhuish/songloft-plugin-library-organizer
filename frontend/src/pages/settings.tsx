@@ -7,6 +7,7 @@ import {
   Fingerprint,
   Info,
   KeyRound,
+  Loader2,
   Music2,
   RefreshCw,
   Server,
@@ -229,6 +230,27 @@ export function SettingsPage() {
   const [acoustidResult, setAcoustidResult] = useState<AcoustIdTestResult | null>(null)
   /** 每源基础配置（key=源 id，声纹用 'voiceprint'） */
   const [sourceOptions, setSourceOptions] = useState<Record<string, SourceOptions>>({})
+  /** 设置保存状态：任意一次后台保存失败即进入 error，提供重试入口 */
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'error'>('idle')
+  /** 保存串行链与最近载荷：失败重试时重放最后一次保存 */
+  const saveChainRef = useRef<Promise<unknown>>(Promise.resolve())
+  const lastSaveRef = useRef<(() => Promise<unknown>) | null>(null)
+
+  /** 后台保存统一入口：串行执行、失败置 error 并保留重试入口 */
+  const enqueueSave = (op: () => Promise<unknown>) => {
+    lastSaveRef.current = op
+    setSaveStatus('saving')
+    const run = async () => {
+      try {
+        await op()
+        // 链上若有更早的失败，保持 error 直到重试成功
+        setSaveStatus((prev) => (prev === 'error' ? 'error' : 'idle'))
+      } catch {
+        setSaveStatus('error')
+      }
+    }
+    saveChainRef.current = saveChainRef.current.then(run, run)
+  }
 
   // 挂载时拉取 bootstrap（版本号、曲库统计、已存设置、源清单）
   // set-state-in-effect 例外说明：这里只在挂载时发起一次异步请求，同步 setState
@@ -312,7 +334,7 @@ export function SettingsPage() {
     setGeneral(next)
     setVoiceprint((prev) => ({ ...(prev ?? {}), [key]: value }))
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-    void saveSettingsApi(next)
+    enqueueSave(() => saveSettingsApi(next))
   }
 
   /** AcoustID key：防抖 800ms 保存（与凭据同节奏，避免每敲一个字符打一次请求） */
@@ -323,7 +345,7 @@ export function SettingsPage() {
     setAcoustidResult(null)
     if (acoustidTimerRef.current) clearTimeout(acoustidTimerRef.current)
     acoustidTimerRef.current = setTimeout(() => {
-      void saveAcoustIdKeyApi(value.trim()).catch(() => toast.error('保存 AcoustID key 失败'))
+      enqueueSave(() => saveAcoustIdKeyApi(value.trim()))
     }, 800)
   }
 
@@ -359,7 +381,7 @@ export function SettingsPage() {
   ) => {
     setSourceOptions((prev) => {
       const next = { ...prev, [sourceId]: { ...prev[sourceId], [key]: value } }
-      void saveSourceOptionsApi(next).catch(() => toast.error('保存该源配置失败'))
+      enqueueSave(() => saveSourceOptionsApi(next))
       return next
     })
   }
@@ -382,7 +404,7 @@ export function SettingsPage() {
         ...prev,
         [sourceId]: { ...current, custom: { ...current.custom, ...patch } },
       }
-      void saveSourceOptionsApi(next).catch(() => toast.error('保存该源配置失败'))
+      enqueueSave(() => saveSourceOptionsApi(next))
       return next
     })
   }
@@ -391,7 +413,7 @@ export function SettingsPage() {
     const next: GeneralSettings = { ...general, [key]: value }
     setGeneral(next)
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-    void saveSettingsApi(next)
+    enqueueSave(() => saveSettingsApi(next))
   }
 
   /** 凭据输入变更：防抖 800ms 后整体保存（QQ Cookie / Spotify OAuth） */
@@ -404,13 +426,13 @@ export function SettingsPage() {
       }
       if (credTimerRef.current) clearTimeout(credTimerRef.current)
       credTimerRef.current = setTimeout(() => {
-        void saveCredentialsApi(next)
-          .then(() => {
+        enqueueSave(() =>
+          saveCredentialsApi(next).then(() => {
             // 配置补齐后后端才允许启用该源，这里同步刷新一次启用态
             if (apiMode === 'mock') return
             return fetchBootstrap().then((data) => setSources(data.sources))
-          })
-          .catch(() => toast.error('保存凭据失败'))
+          }),
+        )
       }, 800)
       return next
     })
@@ -428,12 +450,47 @@ export function SettingsPage() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-[1600px] flex-col gap-5 p-4 pb-16 md:p-6">
-        <div>
-          <h1 className="text-[22px] leading-7 font-medium tracking-tight">设置</h1>
-          <p className="mt-1 text-[12.5px] text-muted-foreground">
-            网络检索源、声纹识别与曲库整体状况；改动即时生效
-            {apiMode === 'mock' ? '并保存在当前浏览器' : '并同步到插件后端'}
-          </p>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-[22px] leading-7 font-medium tracking-tight">设置</h1>
+            <p className="mt-1 text-[12.5px] text-muted-foreground">
+              网络检索源、声纹识别与曲库整体状况；改动即时生效
+              {apiMode === 'mock' ? '并保存在当前浏览器' : '并同步到插件后端'}
+            </p>
+          </div>
+          {/* 后台保存反馈：进行中/失败/重试（串行链，见 enqueueSave） */}
+          {saveStatus !== 'idle' && (
+            <div
+              className={cn(
+                'flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-[12px]',
+                saveStatus === 'saving'
+                  ? 'border-outline-variant/60 bg-surface-lowest text-muted-foreground'
+                  : 'border-destructive/30 bg-destructive/5 text-destructive',
+              )}
+            >
+              {saveStatus === 'saving' ? (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" />
+                  <span>保存中…</span>
+                </>
+              ) : (
+                <>
+                  <span>部分设置保存失败</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-[12px]"
+                    onClick={() => {
+                      const retry = lastSaveRef.current
+                      if (retry) enqueueSave(retry)
+                    }}
+                  >
+                    重试
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         {/* 曲库概况 */}
