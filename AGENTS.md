@@ -41,7 +41,7 @@
 | 类别 | 选型 | 版本 | 备注 |
 | --- | --- | --- | --- |
 | 框架 | React | 19.2 | 函数组件 + Hooks，路由为自建 hash 实现 |
-| 构建 | Vite | 7.1 | `@vitejs/plugin-react`，`base: './'` + `transformIndexHtml` 后置钩子把产物引用改写为 `static/assets/`（经宿主免认证 `/static/*` 路由加载） |
+| 构建 | Vite | 7.1 | `@vitejs/plugin-react`，`base: './'` + `transformIndexHtml` 后置钩子把产物引用改写为 `static/assets/`（经宿主免认证 `/static/*` 路由加载）；`inlineDynamicImports` 强制单入口——发布工具链只重写 HTML/CSS 引用、不重写 JS 之间 import 路径，路由分包在宿主必断链（`scripts/verify-plugin-dist.cjs` 有引用自洽断言） |
 | 语言 | TypeScript | 5.9 | `strict` + `noUnusedLocals` + `noUnusedParameters` |
 | 样式 | Tailwind CSS | 4.1 | 通过 `@tailwindcss/vite`，**无 `tailwind.config.*`** |
 | 组件基元 | shadcn/ui (new-york) + Radix | — | 源码在 `frontend/src/components/ui/` |
@@ -424,11 +424,11 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 ### 4.17 `pages/activity-log.tsx`（日志页）与 `components/log-meta.tsx`
 
-日志页聚合**操作日志**（`activityLogs`）与**定时任务日志**（摊平 `taskRunLogs`），顶部是胶囊分段切换（`bg-surface-container` 轨道 + 选中 `bg-surface-lowest` + `elevation-1`）+ 搜索框 + 四个级别筛选 chip（复用 `LEVEL_META`，chip 上带各级别计数），底部一条卡片式日志列表（`LogItem`：图标 → 时间 / 来源胶囊 / 子任务名 → 消息 → `detail` 等宽字体）。
+日志页是**列表 + 详情主从布局**：左栏列表每项是一次执行（`flattenRuns` 跨分组摊平、全局按执行时间新到旧，携带所属分组名提供任务/来源上下文），右栏详情展示选中执行的头部概要（状态/演练/耗时/行数）与完整日志行时间线（`LogItem`：图标 → 时间 / 来源胶囊 / 子任务名 → 消息 → `detail` 等宽字体）。顶部仍是胶囊分段切换（`bg-surface-container` 轨道 + 选中 `bg-surface-lowest` + `elevation-1`）+ 搜索框 + 四个级别筛选 chip（复用 `LEVEL_META`，chip 上带各级别计数）。**没有「按任务/平铺」视图切换**——聚合结构保留在 `log-grouping.ts` 纯函数与导出中，页面只消费摊平后的列表。
 
 1. **级别元数据唯一来源是 `components/log-meta.tsx`**：`LEVEL_META: Record<RunLogLevel, { Icon, className, label }>` + `LEVEL_ORDER`，运行日志弹窗（§4.5）与日志页都从这里取，**不要**在任一处复制图标映射。
-2. **换分区必须重置筛选**：用渲染期状态调整（`renderedSection` 对比 `section`，直接 `setState` 清空 `query` / `levels`），不要写 `useEffect` + `setState`（§3.4.1）。
-3. **筛选语义与运行日志弹窗一致**：级别多选（空 = 全部）AND 关键字搜索；搜索范围是消息 / 来源 / 时间 / `detail` / `subtaskLabel(subtask)`。
+2. **换分区必须重置筛选与选中**：用渲染期状态调整（`renderedSection` 对比 `section`，直接 `setState` 清空 `query` / `levels` / `selected`），不要写 `useEffect` + `setState`（§3.4.1）。
+3. **筛选语义与运行日志弹窗一致**：级别多选（空 = 全部）AND 关键字搜索；筛选经 `filterLogGroups` 同时作用列表与详情，列表项计数展示筛选后的行数。
 4. **导出 / 清空是演示态**：导出用 `Blob` + 临时 `<a download>` 下载当前筛选结果为文本；清空走二次确认 `Dialog`（复用 §4.14），确认后只置 `cleared` 内存标记，刷新恢复，不改 mock 常量。空态分「日志已清空」与「暂无日志」两种文案。
 5. 定时任务日志分区的行 `id` 由 `批次 id + 条目时间 + 消息` 拼接，任务名用 `initialTasks` 查 `taskRunLogs` 的键（任务 id）还原，查不到时回退显示 id。
 

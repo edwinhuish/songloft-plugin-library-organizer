@@ -101,5 +101,11 @@ export default defineConfig({
   build: {
     outDir: resolve(__dirname, '..', 'static'),
     emptyOutDir: true,
+    // 发布工具链会给部分产物追加二级内容 hash，且只重写 index.html 里的引用；
+    // JS 模块之间的 import 路径不会被重写。路由分包（React.lazy 动态 chunk）在
+    // 宿主上必然断链：请求原文件名 404 → 宿主回退 HTML → MIME 错误（2026-12
+    // 真机复现，logs 页白屏）。强制把动态 import 内联进单一入口 chunk，产物
+    // 只保留入口 JS 与 HTML 引用的 css/字体，工具链对这三种引用都能保持一致。
+    rollupOptions: { output: { inlineDynamicImports: true } },
   },
 })

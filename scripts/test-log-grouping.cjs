@@ -31,7 +31,7 @@ vm.runInContext(`(function(module, exports, require){\n${js}\n})`, sandbox, { fi
   testModule.exports,
   () => ({}),
 )
-const { buildOperationGroups, buildTaskGroups, filterLogGroups } = testModule.exports
+const { buildOperationGroups, buildTaskGroups, filterLogGroups, flattenRuns } = testModule.exports
 
 const activity = [
   {
@@ -283,6 +283,26 @@ check(
   '搜索任务名保留该任务全部运行',
   taskSearch.groups.length === 1 && taskSearch.groups[0].runs.length === 2,
   taskSearch,
+)
+
+// 列表页主从布局：flattenRuns 跨分组摊平执行，全局新到旧，并携带分组上下文
+const flat = flattenRuns(groups)
+check(
+  '列表摊平跨分组按执行时间全局新到旧',
+  flat.map((item) => item.run.key).join(',') ===
+    'schedule-run,run-3,run-2,run-1,legacy:legacy2,legacy:legacy1,legacy:system1',
+  flat.map((item) => `${item.group.key}/${item.run.key}`),
+)
+check(
+  '列表项携带所属分组上下文',
+  flat[0].group.title === '夜间整理' && flat[1].group.title === '曲库工作台',
+  flat.slice(0, 2).map((item) => item.group.title),
+)
+const flatTask = flattenRuns(taskGroups)
+check(
+  '任务日志列表摊平同样全局新到旧',
+  flatTask.map((item) => item.run.key).join(',') === 'r3,r2,r1',
+  flatTask.map((item) => `${item.group.title}/${item.run.key}`),
 )
 
 if (fail > 0) process.exitCode = 1

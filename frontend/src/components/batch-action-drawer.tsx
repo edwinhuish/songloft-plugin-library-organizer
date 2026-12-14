@@ -14,6 +14,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { BATCH_ACTION_SETTINGS } from '@/data/mock-data'
 import type { BatchActionKey, SettingValue } from '@/data/mock-data'
+import { loadBatchFormValues, saveBatchFormValues } from '@/lib/batch-form-store'
 import { cn } from '@/lib/utils'
 
 /** 执行前的二次确认内容；由调用方按当前字段值生成 */
@@ -54,14 +55,17 @@ export function BatchActionDrawer({
   onCancel,
   onConfirm,
 }: BatchActionDrawerProps) {
-  const [values, setValues] = useState<Record<string, SettingValue>>({})
+  // 打开抽屉时回填该操作上次提交的值；未持久化的字段保持缺省，由渲染器回退 schema 默认
+  const [values, setValues] = useState<Record<string, SettingValue>>(() =>
+    loadBatchFormValues(actionKey, BATCH_ACTION_SETTINGS[actionKey]),
+  )
   /** 演练模式：只预览不写盘；默认关闭（与通用设置 demoByDefault 无关，后者只作用于新建任务） */
   const [demo, setDemo] = useState(false)
   /** 记住上一次渲染的操作；切换操作时在渲染期重置草稿（不在 effect 里 setState） */
   const [renderedKey, setRenderedKey] = useState(actionKey)
   if (renderedKey !== actionKey) {
     setRenderedKey(actionKey)
-    setValues({})
+    setValues(loadBatchFormValues(actionKey, BATCH_ACTION_SETTINGS[actionKey]))
     setDemo(false)
   }
 
@@ -91,6 +95,8 @@ export function BatchActionDrawer({
 
   /** 点「开始执行」：需要确认的操作先弹二次确认，其余直接执行 */
   const handleStart = () => {
+    // 固化本次表单值，下次打开同一操作的抽屉时回填；demo 是运行标记，不持久化
+    saveBatchFormValues(actionKey, values, BATCH_ACTION_SETTINGS[actionKey])
     // 演练模式零写盘：直接执行，不走危险操作二次确认
     if (demo) {
       onConfirm({ ...values, demo })

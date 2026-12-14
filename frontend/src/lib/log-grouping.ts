@@ -56,6 +56,9 @@ export type LogGroup = {
   warnCount: number
 }
 
+/** 列表页的列表项：一次执行 + 所属分组（提供任务名/来源上下文） */
+export type FlatLogRun = { group: LogGroup; run: LogRunGroup }
+
 export type LogFilters = {
   query: string
   levels: RunLogLevel[]
@@ -330,4 +333,12 @@ export function filterLogGroups(
   // 平铺按执行批次全局新到旧排列；批次内部保留原始日志顺序，避免逐行时间倒置。
   const rows = sortNewestFirst(matchedRuns, (run) => run.time).flatMap((run) => run.rows)
   return { groups: filtered, rows, runCount: matchedRuns.length }
+}
+
+/** 跨分组摊平所有执行，全局按时间新到旧；日志列表页用它渲染左侧列表 */
+export function flattenRuns(groups: LogGroup[]): FlatLogRun[] {
+  return sortNewestFirst(
+    groups.flatMap((group) => group.runs.map((run) => ({ group, run }))),
+    (item) => item.run.time,
+  )
 }
