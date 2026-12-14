@@ -1,14 +1,34 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
+import { RefreshCw } from 'lucide-react'
 import { Toaster } from 'sonner'
 import { AppShell } from '@/components/layout/app-shell'
 import { ThemeProvider, useTheme } from '@/components/theme-provider'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { parseHash, toHash } from '@/lib/router'
 import type { RouteKey } from '@/lib/router'
-import { ActivityLogPage } from '@/pages/activity-log'
 import { LibraryWorkbenchPage } from '@/pages/library-workbench'
-import { ScheduledTasksPage } from '@/pages/scheduled-tasks'
-import { SettingsPage } from '@/pages/settings'
+
+// 次要页面按路由分包（首屏只加载曲库页），切到对应路由时再拉取 chunk。
+// 产物 base 为 './'，chunk 以相对入口脚本自身的 URL 解析，落在同一
+// static/assets/ 目录，命中宿主免认证静态路由。
+const ActivityLogPage = lazy(() =>
+  import('@/pages/activity-log').then((m) => ({ default: m.ActivityLogPage })),
+)
+const ScheduledTasksPage = lazy(() =>
+  import('@/pages/scheduled-tasks').then((m) => ({ default: m.ScheduledTasksPage })),
+)
+const SettingsPage = lazy(() =>
+  import('@/pages/settings').then((m) => ({ default: m.SettingsPage })),
+)
+
+/** 懒加载 chunk 就绪前的占位（与页面内加载态同一视觉语言） */
+function PageFallback() {
+  return (
+    <div className="flex min-h-[50vh] items-center justify-center">
+      <RefreshCw className="size-6 animate-spin text-muted-foreground" strokeWidth={1.6} />
+    </div>
+  )
+}
 
 /** 订阅 hash 变化；浏览器前进 / 后退与手动改地址都会触发 */
 function subscribeHash(onChange: () => void) {
@@ -49,10 +69,12 @@ function AppContent() {
         mobileOpen={mobileOpen}
         onMobileOpenChange={setMobileOpen}
       >
-        {page === 'library' && <LibraryWorkbenchPage />}
-        {page === 'tasks' && <ScheduledTasksPage />}
-        {page === 'logs' && <ActivityLogPage />}
-        {page === 'settings' && <SettingsPage />}
+        <Suspense fallback={<PageFallback />}>
+          {page === 'library' && <LibraryWorkbenchPage />}
+          {page === 'tasks' && <ScheduledTasksPage />}
+          {page === 'logs' && <ActivityLogPage />}
+          {page === 'settings' && <SettingsPage />}
+        </Suspense>
       </AppShell>
 
       <Toaster

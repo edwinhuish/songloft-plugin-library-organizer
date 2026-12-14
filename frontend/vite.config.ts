@@ -63,12 +63,36 @@ const unwrapCssPlugin: Plugin = {
   },
 }
 
+// 字体是带 hash 的构建产物，HTML 里无法静态引用；在 post 阶段从 bundle 中
+// 找出 woff2 产物并注入 preload，让 CJK 字体（约 2MB）与 JS 并行下载，
+// 配合 CSS 内已有的 font-display: swap 消除首屏字体闪烁。
+// href 直接写 static/assets/…（免认证静态路由），不依赖 prefixStaticAssets。
+// 字体预载必须带 crossorigin：浏览器以 CORS 模式取字体，缺了会二次下载。
+const preloadFonts: Plugin = {
+  name: 'songloft-preload-fonts',
+  transformIndexHtml: {
+    order: 'post',
+    handler: (html, ctx) => {
+      const fonts = Object.values(ctx.bundle ?? {})
+        .filter((file) => file.type === 'asset' && file.fileName.endsWith('.woff2'))
+        .map((file) => `static/${file.fileName}`)
+      if (fonts.length === 0) return html
+      const links = fonts
+        .map(
+          (href) => `<link rel="preload" href="${href}" as="font" type="font/woff2" crossorigin>`,
+        )
+        .join('\n    ')
+      return html.replace('</head>', `    ${links}\n  </head>`)
+    },
+  },
+}
+
 export default defineConfig({
   base: './',
   // 环境变量统一放仓库根目录的 .env，前后端共用一份配置入口
   envDir: resolve(__dirname, '..'),
   envPrefix: 'VITE_',
-  plugins: [react(), tailwindcss(), prefixStaticAssets, unwrapCssPlugin],
+  plugins: [react(), tailwindcss(), prefixStaticAssets, unwrapCssPlugin, preloadFonts],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
@@ -77,10 +101,5 @@ export default defineConfig({
   build: {
     outDir: resolve(__dirname, '..', 'static'),
     emptyOutDir: true,
-    rollupOptions: {
-      output: {
-        inlineDynamicImports: true,
-      },
-    },
   },
 })
