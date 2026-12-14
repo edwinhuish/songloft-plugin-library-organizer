@@ -6,7 +6,13 @@
    就宣称全部成功。本模块统一计数并登记异常目录供定向扫描核对。
    ============================================================ */
 
-import { normalizePath, pathDirname, toAbsolutePath } from './music-root'
+import {
+  joinPath,
+  normalizePath,
+  pathDirname,
+  toAbsolutePath,
+  toLibraryRelative,
+} from './music-root'
 import type { PendingSourceDeletion } from './storage'
 
 export type OrganizeSongInput = {
@@ -35,6 +41,28 @@ export type OrganizeSummary = {
   verifyDirectories: string[]
   /** 保留给后续扩展；organize 不做延迟删源 */
   deferredDeletes: PendingSourceDeletion[]
+}
+
+/**
+ * 核对用比较键：先把 music:// / 相对 / 绝对三种输入统一为同一形态
+ * （能落到曲库根下就归一为「root + 相对路径」的绝对形态），再按文件系统
+ * 语义决定是否折叠大小写——Windows（盘符路径）与 macOS（/Users 家目录，
+ * 默认 APFS 不分大小写）折叠；Linux 保持精确比较，避免掩盖真实差异。
+ * 相对路径且根不可判定时无法确定平台，按大小写敏感处理（宁可多核对）。
+ */
+function organizePathKey(path: string, rootAbs: string | null): string {
+  const rel = toLibraryRelative(path, rootAbs)
+  const trailing = /\/+$/
+  const unified =
+    rel !== null && rootAbs
+      ? joinPath(normalizePath(rootAbs).replace(trailing, ''), rel)
+      : (rel ?? normalizePath(path).replace(trailing, ''))
+  const rootKey = rootAbs ? normalizePath(rootAbs).replace(trailing, '') : ''
+  // Windows：盘符绝对路径大小写不敏感
+  if (/^[A-Za-z]:\//.test(unified) || /^[A-Za-z]:\//.test(rootKey)) return unified.toLowerCase()
+  // macOS：家目录在 /Users 下（Linux 家目录是 /home，不会误伤）
+  if (/^\/Users\//.test(unified) || /^\/Users\//.test(rootKey)) return unified.toLowerCase()
+  return unified
 }
 
 /**
@@ -69,9 +97,7 @@ export function validateOrganizeResults(
     if (result.status === 'ok') {
       const expected = toAbsolutePath(item.target_path, rootAbs)
       if (result.file_path && expected) {
-        const actual = normalizePath(result.file_path).replace(/\/+$/, '')
-        const wanted = normalizePath(expected).replace(/\/+$/, '')
-        if (actual.toLowerCase() !== wanted.toLowerCase()) {
+        if (organizePathKey(result.file_path, rootAbs) !== organizePathKey(expected, rootAbs)) {
           failed++
           errors.push(
             `歌曲 ${item.id}：宿主返回路径与目标不一致（${result.file_path} ≠ ${expected}）`,
