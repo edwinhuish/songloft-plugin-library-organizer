@@ -95,8 +95,6 @@ export function BatchActionDrawer({
 
   /** 点「开始执行」：需要确认的操作先弹二次确认，其余直接执行 */
   const handleStart = () => {
-    // 固化本次表单值，下次打开同一操作的抽屉时回填；demo 是运行标记，不持久化
-    saveBatchFormValues(actionKey, values, BATCH_ACTION_SETTINGS[actionKey])
     // 演练模式零写盘：直接执行，不走危险操作二次确认
     if (demo) {
       onConfirm({ ...values, demo })
@@ -144,7 +142,12 @@ export function BatchActionDrawer({
           <SettingsFields
             fields={BATCH_ACTION_SETTINGS[actionKey]}
             value={values}
-            onChange={(key, value) => setValues((prev) => ({ ...prev, [key]: value }))}
+            onChange={(key, value) => {
+              // 改动即固化：取消、Esc、切页等任何方式关掉抽屉后，重开都回到最后的值
+              const next = { ...values, [key]: value }
+              setValues(next)
+              saveBatchFormValues(actionKey, next, BATCH_ACTION_SETTINGS[actionKey])
+            }}
           />
         </div>
 
