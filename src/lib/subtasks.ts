@@ -312,12 +312,12 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
     // 变体集合包含同一路径的绝对/相对/music:// 多种写法，按 rel 去重
     cues = [...new Map(cues.map((c) => [c.rel, c])).values()]
   } else {
-    // 定时任务：只扫任务目录一层（CUE 与整轨同目录，不递归）
-    const base = ctx.task.directory.startsWith('music://')
-      ? ctx.task.directory.slice('music://'.length)
-      : toLibraryRelative(ctx.task.directory, rootAbs)
+    // 定时任务：只扫任务目录一层（CUE 与整轨同目录，不递归）。
+    // 统一走 resolveTaskDirectory：music:// 前缀、绝对路径、相对路径同一套
+    // 归一化与 .. 校验，`music://../` 这类写法不得绕过音乐根边界。
+    const base = resolveTaskDirectory(ctx.task.directory, rootAbs)
     if (base === null) {
-      return { entries: [entry('info', 'split-cue', '任务目录不在音乐根内，跳过')] }
+      return { entries: [entry('info', 'split-cue', '任务目录不在音乐根内或路径不安全，跳过')] }
     }
     let files: { name: string; isDir: boolean }[] = []
     try {

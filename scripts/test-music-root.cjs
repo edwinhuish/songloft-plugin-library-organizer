@@ -1,0 +1,83 @@
+/* music:// 相对音乐根安全解析测试：转译真实 music-root.ts，不发起网络请求。
+   重点：定时任务目录统一走 resolveTaskDirectory，music://../ 不得绕过音乐根边界。 */
+const fs = require('fs')
+const path = require('path')
+const ts = require(path.resolve(__dirname, '../node_modules/typescript'))
+const root = path.resolve(__dirname, '..')
+
+let pass = 0
+let fail = 0
+function check(name, condition, extra) {
+  if (condition) {
+    pass++
+    console.log('PASS', name)
+  } else {
+    fail++
+    console.error('FAIL', name, extra ?? '')
+  }
+}
+
+require.extensions['.ts'] = function (module, filename) {
+  const source = fs.readFileSync(filename, 'utf8')
+  const js = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  module._compile(js, filename)
+}
+
+const Module = require('module')
+const originalLoad = Module._load
+Module._load = function (request) {
+  if (request === 'songloft' || request === '@songloft/plugin-sdk') {
+    return {
+      fs: {},
+      songs: {},
+      storage: {},
+      log: { info() {}, warn() {}, error() {} },
+      plugin: { getToken: async () => 'token', getHostUrl: async () => 'http://host' },
+    }
+  }
+  return originalLoad.apply(this, arguments)
+}
+globalThis.songloft = {
+  fetch: async () => ({
+    ok: true,
+    json: async () => ({ path: 'music', exclude_dirs: [], exclude_paths: [] }),
+  }),
+}
+
+const musicRoot = require(path.join(root, 'src/lib/music-root.ts'))
+const ROOT = '/music'
+
+async function main() {
+  // music:// 前缀：剥掉 scheme 后按音乐根相对路径处理
+  check('music:// 相对目录正常解析', musicRoot.resolveTaskDirectory('music://Album', ROOT) === 'Album')
+  check('music:// 根目录解析为空串（允许扫全库）', musicRoot.resolveTaskDirectory('music://', ROOT) === '')
+  // .. 与越界路径必须被拒绝，不得因 music:// 前缀剥除而绕过校验
+  check('music://../ 不得绕过校验', musicRoot.resolveTaskDirectory('music://../etc', ROOT) === null)
+  check('music:///../ 不得绕过校验', musicRoot.resolveTaskDirectory('music:///../etc', ROOT) === null)
+  check('相对 .. 路径被拒绝', musicRoot.resolveTaskDirectory('../etc', ROOT) === null)
+  check('相对路径正常解析', musicRoot.resolveTaskDirectory('Album/Disc1', ROOT) === 'Album/Disc1')
+  // 绝对路径必须位于音乐根内
+  check('根内绝对路径正常解析', musicRoot.resolveTaskDirectory('/music/Album', ROOT) === 'Album')
+  check('根外绝对路径被拒绝', musicRoot.resolveTaskDirectory('/etc/passwd', ROOT) === null)
+  check('根路径本身解析为空串', musicRoot.resolveTaskDirectory('/music', ROOT) === '')
+  // 空值与空白
+  check('空目录被拒绝', musicRoot.resolveTaskDirectory('', ROOT) === null)
+  check('纯空白目录被拒绝', musicRoot.resolveTaskDirectory('   ', ROOT) === null)
+
+  // 统一管线：toLibraryRelative 是原始转换，安全门禁由 isSafeLibraryRelative 把关
+  const rel = musicRoot.toLibraryRelative('music://..', ROOT)
+  check('toLibraryRelative 保留 .. 供安全层判定', rel === '..', rel)
+  check('isSafeLibraryRelative 拦截 ..', musicRoot.isSafeLibraryRelative(rel) === false)
+  check('isSafeLibraryRelative 放行正常相对路径', musicRoot.isSafeLibraryRelative('Album/a.mp3'))
+
+  Module._load = originalLoad
+  console.log(`\n${pass} passed, ${fail} failed`)
+  if (fail) process.exitCode = 1
+}
+
+main().catch((err) => {
+  console.error(err)
+  process.exitCode = 1
+})
