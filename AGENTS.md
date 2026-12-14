@@ -20,8 +20,8 @@
 ## 1. 项目核心概述
 
 - **项目性质**：Songloft 平台的 JS 插件（宿主内运行于 QuickJS 沙箱），插件名为「曲库整理」，用于音乐曲库的文件夹整理、元数据刮削与周期性批量处理。
-- **当前阶段**：`frontend/` 为**纯前端原型**，全部数据来自 mock（`frontend/src/data/mock-data.ts`），未接入 `src/main.ts` 的任何接口。后端仅有 SDK 示例路由。
-- **交付物**：`dist/library-organizer.jsplugin.zip`（由 `songloft-plugin build` 生成）。
+- **当前阶段**：前后端均已实装。后端 `src/` 提供全部业务路由与宿主能力封装；前端生产构建只走真实 API（mock 分支被 tree-shaking 剔除并受产物断言保护，见 §4.21 与 C6）。检索类子任务 scrape/garbled/zh-convert 已实装（见 §4.20.1）；split-cue/voiceprint 仍为 placeholder。
+- **交付物**：`dist/_build/`（`plugin.json` + `main.jsc` 字节码 + `static/`）与 `dist/<entryPath>.jsplugin.zip`，均由 `songloft-plugin build` 生成；`npm run build` 末尾自动跑产物断言与 `validate`。
 
 **两个入口，职责分离**
 
@@ -55,16 +55,16 @@
 ### 2.2 后端与工具链
 
 - `@songloft/plugin-sdk`（`createRouter`、`jsonResponse`、全局 `songloft`）
-- `@songloft/plugin-builder`（提供 `songloft-plugin` CLI）
-- 包管理：仓库含 `pnpm-workspace.yaml`（`packages: [frontend]`）与 `pnpm-lock.yaml`；根 `package.json` 脚本用 `npm run` 形式书写，两者均可工作，**优先沿用现有 `npm run` 脚本**。
+- `@songloft/plugin-builder`（提供 `songloft-plugin` CLI；其依赖 `@songloft/jsc` 在构建时把 `main.js` 编译为 `main.jsc` 字节码，Linux 二进制执行位由根 `postinstall` 的 `scripts/fix-jsc-perms.cjs` 自动修复）
+- 包管理：仓库含 `pnpm-workspace.yaml`（`packages: [frontend]`、overrides 与 allowBuilds）与 `pnpm-lock.yaml`；`package.json` 声明 `"packageManager": "pnpm@12.4.1"`（CI 与本地一致）。根脚本用 `npm run` 形式书写，**优先沿用现有 `npm run` 脚本**。
 - 代码质量工具链（**配置与依赖均在仓库根目录**）：ESLint 9 flat config（`eslint.config.mjs`）+ Prettier 3（`.prettierrc.json` / `.prettierignore`）。`frontend/` 下不再有独立 lint/format 配置与脚本。
 
 ### 2.3 缺失项（不要假设其存在）
 
-- ❌ 无测试框架（无 vitest / jest / playwright 配置）
+- ❌ 无第三方测试框架（无 vitest / jest / playwright 配置）；回归靠仓库自研的 `scripts/test-*.cjs`（ts 转译 + vm 沙箱 + 故障注入，无框架依赖），统一入口 `npm run test`（见 §5.2）
 - ❌ 无第三方路由库（页面切换由自建 hash 路由驱动，见 §4.19）
 
-> ESLint / Prettier 已配置，见 §2.2 与 §5.2；**不要**新增路由库或测试框架，这是刻意的精简决策。
+> ESLint / Prettier 已配置，见 §2.2 与 §5.2；**不要**新增路由库或测试框架——包括用 vitest 替换 `scripts/test-*.cjs` 体系，这是刻意的精简决策。
 
 ---
 
@@ -76,7 +76,7 @@
 .
 ├── src/main.ts                  # 插件后端入口（QuickJS）
 ├── plugin.json                  # 插件清单：权限、入口、版本、哈希
-├── scripts/                     # 可执行验证脚本（冒烟 / 故障注入，无框架依赖）
+├── scripts/                     # 可执行验证脚本：test-*.cjs 回归（npm test 聚合）、verify-*-dist 产物断言、smoke-host 冒烟、fix-jsc-perms；无框架依赖
 ├── eslint.config.mjs            # ESLint 9 flat config（全仓库，含前后端）
 ├── .prettierrc.json             # Prettier 规则
 ├── .prettierignore
@@ -260,12 +260,12 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
   - **「启用状态」列只有 `Switch`，没有「已启用 / 已暂停」文字**：状态由开关本体（开/关）和任务名旁的 `已暂停` 胶囊表达，再加文字是重复。`Switch` 的 `aria-label` 已给出动作（「暂停 XXX」/「启用 XXX」），别删。窄屏下的小标签「启用状态」保留（仅 `lg:hidden`），它是移动端唯一的列名提示。该列宽度 `64px`（`Switch` 本体 `w-12` = 48px + 余量），**不要**再回到 `112px`。
   - 两个图标按钮复用文件底部同文件的 `IconAction`：`size-9` 圆形 + `Tooltip side="top"`，class 与「更多操作」一致（`hover:bg-accent` + `focus-visible:ring-[3px]`），**新增行内操作一律走它**，不要单独写按钮。
   - 「更多操作」`DropdownMenu` 里的「立即执行」「运行日志」与行内按钮调用**同一个** `runTask` / `setLogTask`，两处入口必须同时存在，不要二选一。
-  - `runTask` 是纯前端演示：只把该任务的 `lastRun` 改成「刚刚 手动执行」并 `toast.success`，不产生新的日志记录（日志来自 mock 的 `taskRunLogs`）。
+  - `runTask` 调 `runTaskApi(task.id)` 入队真实执行（共用串行队列，支持去重与排队状态；「演练模式」经 `demo` 参数，见 §4.3/A 组），不要改回纯前端演示。
 - **运行日志是居中弹窗**：`TaskRunLogDialog`（`components/task-run-log-dialog.tsx`）用 `components/ui/dialog.tsx` 的 `DialogContent`，`h-[min(86vh,720px)] max-w-[920px]` + `flex flex-col overflow-hidden p-0`（无 `pageScroll`，滚动交给内部列表）。受控于 `logTask: ScheduleTask | null`（`null` 即关闭），不要用 `open + task` 双状态。**旧的右侧抽屉（`sheet.tsx` / `task-run-log-drawer.tsx`）已删除，不要重新引入**。
   - 布局：`DialogHeader`（标题 + 任务名，`shrink-0`）→ `flex min-h-0 flex-1` 的左右两栏。左栏是**批次列表**（`aside`，桌面 `w-[232px]` 纵向可滚，`sm` 以下退化为横向滚动的条带），右栏是当前批次的详情。
   - 右栏自上而下三段：批次概要（状态 + 起止时间 + 耗时 + 条数）→ 工具条（搜索框 + 四个级别筛选 chip，各带计数）→ 日志时间线（`ol`，`min-h-0 flex-1 overflow-y-auto`）。
-  - **数据模型是一个任务对应多批次**：`taskRunLogs: Record<string, TaskRunLog[]>`，每个 `TaskRunLog` 有 `id` / `startedAt` / `finishedAt?` / `duration` / `status` / `entries`，数组按开始时间倒序，第一项即最新批次。**不要**退回「一个任务只有一份日志」的写法。
-  - 筛选是**多选级别**（`levels: RunLogLevel[]`，空数组 = 全部）+ 关键字搜索（同时匹配 `message`、`time`、`subtaskLabel(subtask)`），两者是 AND 关系。`runTask` 手动执行不会写入新批次，日志仍全部来自 mock。
+  - **数据模型是一个任务对应多批次**：`taskRunLogs: Record<string, TaskRunLog[]>`，每个 `TaskRunLog` 有 `id` / `startedAt` / `finishedAt?` / `duration` / `status` / `entries`，数组按开始时间倒序，第一项即最新批次。**不要**退回「一个任务只有一份日志」的写法。批次与条目来自后端 JSONL 轮询（§4.21），mock 分支仅存在于开发构建。
+  - 筛选是**多选级别**（`levels: RunLogLevel[]`，空数组 = 全部）+ 关键字搜索（同时匹配 `message`、`time`、`subtaskLabel(subtask)`），两者是 AND 关系。手动执行入队后新批次由后端轮询返回（日志视图是「按任务 / 平铺」两种，见 §4.21 与 A2）。
   - 换任务时用**渲染期状态调整**（`renderedTaskId` 对比）重置 `selectedRunId` 到最新批次并清空 `query` / `levels`，不要写 `useEffect` + `setState`（会被 `react-hooks/set-state-in-effect` 拦下）。
   - 时间线竖线**必须在 `li` 内单独绝对定位**（`top-4 bottom-0`，最后一条用 `index < visible.length - 1` 条件渲染），图标带 `bg-surface-lowest` 才不会把线截成虚线；`last:hidden` 对唯一子元素的 `span` 无效。**竖线长度要跟着可见条目算，不能用 `entries.length`**，否则筛选后最后一条会拖出尾巴。
   - 日志级别用**形状 + 颜色双通道**：`info` = `CircleDot`、`success` = `CircleCheck`、`warn` = `TriangleAlert`、`error` = `CircleAlert`，各自带 `aria-label`（信息/成功/警告/错误），不要只靠 `text-*` 配色区分。
@@ -564,8 +564,8 @@ cp .env.example .env             # 开发期环境变量（.env 不入库）
 | --- | --- | --- |
 | 前端热更新开发 | `npm run dev:frontend` | 仓库根（等价 `cd frontend && npm run dev`） |
 | 仅构建前端 | `npm run build:frontend` | 仓库根 |
-| 完整发布构建 | `npm run build` | 仓库根（清 `dist` → 构建前端 → 构建插件） |
-| 插件清单校验 | `npm run validate` | 仓库根 |
+| 完整发布构建 | `npm run build` | 仓库根（清 `dist` → 前端构建 → `verify:dist` 前端产物断言 → `build:plugin`（JSC 编译）→ `verify:plugin-dist` 插件产物断言 → `validate`） |
+| 插件清单校验 | `npm run validate` | 仓库根（`cd dist/_build && songloft-plugin validate`；**需先 `npm run build`**，已在 build 链末尾） |
 | 本地插件联调 | `npm run dev` | 仓库根（watch + 上传到本地 Songloft） |
 | 发布打版 | `pnpm release` | 仓库根（bumpp 递增三处版本 → 提交 → 打标签 → 推送） |
 | **类型检查（改动后必跑）** | `npm run typecheck` | 仓库根（根 tsconfig + 前端 tsconfig） |
@@ -574,15 +574,13 @@ cp .env.example .env             # 开发期环境变量（.env 不入库）
 | 格式化写入 | `npm run format` | 仓库根 |
 | 格式化校验 | `npm run format:check` | 仓库根 |
 | **提交前全量门禁** | `npm run verify` | 仓库根（format:check → lint → typecheck） |
-| 宿主桥接冒烟 | `npm run build && node scripts/smoke-host.cjs` | 仓库根（读 `dist/_build/main.js`） |
-| 复制子任务测试 | `node scripts/test-copy-files.cjs` | 仓库根 |
-| 同步/延迟删源测试 | `node scripts/test-library-sync.cjs` | 仓库根 |
-| 响度回滚测试 | `node scripts/test-loudness-rollback.cjs` | 仓库根 |
-| 日志聚合测试 | `node scripts/test-log-grouping.cjs` | 仓库根 |
+| **回归测试（统一入口）** | `npm run test` | 仓库根（顺序跑全部 `scripts/test-*.cjs`，任一失败即失败） |
+| 宿主桥接冒烟 | `node scripts/smoke-host.cjs` | 仓库根（读 `dist/_build/main.js`；JSC 启用时产物为字节码，脚本自动跳过） |
+| jsc 执行位修复 | `pnpm install` 触发 postinstall | 仓库根（`scripts/fix-jsc-perms.cjs`，幂等） |
 | 单页生产预览 | `cd frontend && npm run preview` | `frontend/` |
 
 > 前端开发服务器端口默认 5173。lint / format / typecheck 只在仓库根执行，`frontend/` 内无对应脚本。
-> `scripts/` 下是可执行的验证脚本，属于项目资产，会入库；改路由、请求解析、复制/移动/删除/CUE、响度替换或日志聚合后必须运行对应脚本。
+> `scripts/` 下是可执行的验证脚本，属于项目资产，会入库；改路由、请求解析、复制/移动/删除/CUE、响度替换或日志聚合后必须运行对应脚本（`npm run test` 一键全跑）。CI（`.github/workflows/ci.yml`）在 push main 与全部 PR 上执行 `verify` → `test` → `build` → 冒烟；`v*` 标签发布走 `release.yml`，同样跑这套门禁。
 > **`.trae/` 不入库**（已在 `.gitignore`）：它只存放编辑器/代理的本地配置与技能定义。需要长期共享的项目知识写进本文件或 `docs/`，不要放进 `.trae/`。
 
 ### 5.3 提交前门禁（pre-commit 强制）
@@ -607,7 +605,7 @@ cp .env.example .env             # 开发期环境变量（.env 不入库）
 3. 若涉及布局/响应式，在 **1440×900** 与 **<1024px** 两个宽度各看一次（顶部导航会折叠为汉堡菜单）。
 4. 若涉及深浅色，两种主题各看一次（桌面端 header 分段控件 / 移动端下拉菜单）。
 5. 若涉及 `SelectionToolbar` 的宽度逻辑，额外在窄窗口（约 700px 宽）验证 ⋯ 折叠与展开。
-6. 若改动影响构建产物（`vite.config.ts`、`index.html`、依赖），追加 `npm run build` 确认 `static/` 生成成功。
+6. 若改动影响构建产物（`vite.config.ts`、`index.html`、依赖），追加 `npm run build`——全链含前端 mock 断言、插件产物断言与 `validate`，任一失败即失败。
 
 > **AI 代理验证页面时不得抢占用户焦点。** 用户会在同一台机器上并行工作，弹出的可见浏览器窗口会打断其输入。
 >
@@ -730,13 +728,15 @@ pnpm release minor    # 直接指定类型或版本号
 
 `bump.config.ts` 配置了三件事：`package.json` / `plugin.json` / `frontend/package.json` 三处版本同步递增、提交信息 `chore(release): v{version}`、标签 `v{version}`，随后自动 push 分支与标签。
 
-`.github/workflows/release.yml` 由 `v*` 标签触发（也支持 `workflow_dispatch` 手动重发）：
+`.github/workflows/release.yml` 只接受两类触发：`v*` 标签推送，以及 **`main` 分支上的 `workflow_dispatch` 手动补发**；普通分支无法进入发布流程。标签触发时还要求标签指向的提交是 `origin/main` 的祖先（防止分支打版），并校验标签名与 `plugin.json` 版本一致：
 
-1. 读 `plugin.json` 版本，校验标签名与版本一致（不一致直接失败）。
+1. 读 `plugin.json` 版本，校验标签提交在 main 历史内、标签名与版本一致（任一不符直接失败）。
 2. 写入 `updateUrl`（`main` 分支上的 `plugin.json`）与 `download_url`（本版本 Release 资产），使打进 zip 的清单自带更新信息。
-3. `pnpm run verify` → `pnpm run build` → 校验 `dist/_build`。
+3. `pnpm run verify` → `pnpm run test` → `pnpm run build`（含前端/插件产物断言与 `validate`）→ 冒烟（JSC 字节码构建时自动跳过）。
 4. 创建/覆盖 GitHub Release，上传 `dist/<entryPath>.jsplugin.zip`。
 5. 提交回写后的 `plugin.json`（`chore(release): 回写 v<version> 更新地址`），宿主据此检查更新。
+
+push 到 `main` 与全部 PR 的日常门禁由 `.github/workflows/ci.yml` 执行（同一套 verify/test/build，标签不重复跑）。
 
 `plugin.json` 的 `entryHash` / `zipHash` 由构建工具生成，**不要手填**。
 
@@ -758,8 +758,10 @@ pnpm release minor    # 直接指定类型或版本号
 | 根目录执行 `npx eslint` 找不到 `@eslint/js` | 依赖装在了 `frontend/` 而非根 | 在仓库根 `pnpm add -D -w` 安装；配置与依赖都归属根目录 |
 | 修改后页面无变化 | Vite HMR 失联或端口被占 | 查看控制台是否 `[vite] server connection lost`；重启 `npm run dev:frontend` |
 | 构建后页面加载 401 | 产物资源引用缺少 `static/` 前缀，落到宿主需 JWT 的 API catch-all | 保持 `frontend/vite.config.ts` 的 `prefixStaticAssets` 钩子把 `./assets/` 改写为 `static/assets/`；勿直接改 `base`（非 `'./'`/`'/'` 的 base 会被 Vite 归一化成根绝对路径） |
-| 插件加载失败 / 清单校验不通过 | `plugin.json` 哈希或 `entryPath` 与实际产物不符 | 跑 `npm run validate`；哈希由 `songloft-plugin build` 生成，勿手填 |
-| 前端请求接口 404 | 前端目前**未接**后端，仅有 mock | 期望行为；如需接入，先确认 `src/main.ts` 已实现对应路由并同步改 mock 层 |
+| 插件加载失败 / 清单校验不通过 | `plugin.json` 哈希或 `entryPath` 与实际产物不符 | 先 `npm run build` 再 `npm run validate`（在 `dist/_build` 内校验，旧产物会报 "hash required"）；哈希由 `songloft-plugin build` 生成，勿手填 |
+| 构建输出 `jsc not available, keeping main.js` | `@songloft/jsc` 平台二进制缺执行位（pnpm/npm 安装 mode 为 0644）或未安装 | `pnpm install` 重跑 postinstall（`scripts/fix-jsc-perms.cjs`）补执行位；`npm run build` 的 `verify:plugin-dist` 会显式报告 JSC 状态 |
+| `npm run validate` 报 `entryHash and zipHash are required` | 在仓库根运行（旧习惯）或 `dist/_build` 不存在 | 脚本已改为 `cd dist/_build` 执行；先跑 `npm run build` 生成产物 |
+| 前端请求接口 404 | `src/main.ts` 未实现对应路由，或前端封装路径与后端不一致 | 检查后端 `createRouter` 路由表与 `frontend/src/lib/api.ts` 封装是否成对；新增端点先加封装与类型 |
 | 刮削任务刷新后丢失/异常 | `localStorage['media-library-tasks']` 内容非法 | `loadTasks()` 会回退 `initialTasks`；排查时清空该 key 即可复位 |
 | 子任务顺序与保存前不一致 | 顺序由用户拖拽（任务弹窗）或上下移动（列表页设置弹窗）设定，`normalizeSubtaskOrder()` / `normalizeSubtasks()` 只去重且不重排；未启用项也占位次，因此「启用项变少但序号不连续跳位」是预期 | 清空 `localStorage['media-library-tasks']` 复位，或在任务弹窗里重新拖动排序后保存 |
 | 旧任务周期显示为「每天 02:00」 | 旧版本只存 `cycle` / `cron` 字符串，无 `schedule` 字段 | `loadTasks()` 已补默认值；需要保留原周期时重建该任务 |
