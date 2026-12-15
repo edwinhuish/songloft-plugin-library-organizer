@@ -11,7 +11,6 @@ import type { CopyConflictPolicy } from './copy-files'
 import { splitCueFile } from './cue'
 import { repairGarbledText } from './garbled'
 import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
-import { writeCacheManifest, writeLibraryIndex } from './library-index'
 import { recordLibraryChanges, requestDirectoryScan } from './library-sync'
 import { normalizeFileLoudness, parseLoudnessSettings } from './loudness'
 import {
@@ -26,7 +25,6 @@ import {
   toLibraryRelative,
 } from './music-root'
 import { validateOrganizeResults } from './organize-result'
-import { scanLibrary } from './scanner'
 import { runScrapeSubtask } from './scrape-task'
 import type { PerSourceOptionsMap } from './scrape-task'
 import {
@@ -37,15 +35,8 @@ import {
   getSourceOptionsMap,
   getSources,
 } from './storage'
-import { DEFAULT_SOURCE_OPTIONS, formatFromFilename } from './types'
-import type {
-  CurrentRun,
-  LibraryTrack,
-  RunLogEntry,
-  ScheduleTask,
-  SubtaskType,
-  VoiceprintScope,
-} from './types'
+import { DEFAULT_SOURCE_OPTIONS } from './types'
+import type { CurrentRun, RunLogEntry, ScheduleTask, SubtaskType, VoiceprintScope } from './types'
 import { convertZhText } from './zh-convert'
 
 /** 子任务执行上下文（executor 构造，适配器只读） */
@@ -562,150 +553,183 @@ async function requestUnindexedImport(
 
 const indexAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
-  // 批量只覆盖选中曲目；即使用户选了「全量重建」也不能用少量条目清空整库索引
-  const mode =
-    ctx.trackPaths && ctx.settings.scope === '全量重建'
-      ? '增量更新'
-      : ctx.settings.scope === '全量重建'
-        ? '全量重建'
-        : '增量更新'
-  // 入库只在完整扫描模式下执行；批量模式仅更新选中项，避免误扫整库。
-  // 批量操作由前端「同步曲库」直接触发、不带设置项，缺省视为开启入库。
-  const importMissing = ctx.settings.importMissing !== false
-  const wantWaveform = ctx.settings.waveform === true
-  const wantCover = ctx.settings.coverCache === true
+  // 多选设置「同步动作」：批量操作由前端「同步曲库」直接触发、不带设置项，缺省只入库不清理。
+  // 兼容旧设置的 switch 布尔值（importMissing/pruneMissing），只在新多选出现时以多选为准。
+  let importMissing: boolean
+  let pruneMissing: boolean
+  const rawActions = ctx.settings.actions
+  if (Array.isArray(rawActions)) {
+    importMissing = rawActions.includes('将未入库的文件入库')
+    pruneMissing = rawActions.includes('删除物理路径文件缺失的曲库记录')
+  } else {
+    importMissing = ctx.settings.importMissing !== false
+    pruneMissing = ctx.trackPaths ? false : ctx.settings.pruneMissing === true
+  }
 
   const rootAbs = await resolveMusicRoot()
-  const hostSongsList = await listAllHostSongs()
-  let indexSongs = hostSongsList.filter((s) => s.type === 'local' && s.file_path)
-  // 批量操作：只索引选中曲目；定时任务仍扫描全曲库（索引应覆盖整个音乐根）
-  if (ctx.trackPaths) {
-    indexSongs = indexSongs.filter((s) => ctx.trackPaths!.has(normalizePath(s.file_path)))
+  if (!rootAbs) {
+    return { entries: [entry('error', 'index', '宿主未配置音乐根目录，无法同步曲库')] }
   }
-  const scanTargets = indexSongs.map((s) => ({
-    id: s.id,
-    title: s.title ?? '',
-    artist: s.artist ?? '',
-    album: s.album ?? '',
-    duration: s.duration ?? 0,
-    filePath: s.file_path,
-  }))
-  ctx.reportProgress({ subtask: 'index', processed: 0, total: scanTargets.length + 1 })
+  ctx.reportProgress({ subtask: 'index', processed: 0, total: 1 })
+
+  // 目录树菜单传入 folderPaths 时只扫描该目录（目录级同步曲库），不做全库清理
+  const scopedDirs = Array.isArray(ctx.settings.folderPaths)
+    ? (ctx.settings.folderPaths as unknown[])
+        .filter((p): p is string => typeof p === 'string')
+        .map((p) => toAbsolutePath(p, rootAbs))
+        .filter((abs) => {
+          const rel = toLibraryRelative(abs, rootAbs)
+          return rel !== null && isSafeLibraryRelative(rel)
+        })
+    : []
 
   if (ctx.demo) {
-    entries.push(entry('info', 'index', `演练：将按「${mode}」同步 ${scanTargets.length} 首曲目`))
-    if (importMissing && !ctx.trackPaths) {
+    if (scopedDirs.length > 0) {
+      entries.push(
+        entry(
+          'info',
+          'index',
+          `演练：将请求宿主扫描 ${scopedDirs.length} 个目录，把其中未入库的音乐文件加入曲库`,
+        ),
+      )
+    } else {
+      if (importMissing) {
+        entries.push(
+          entry('info', 'index', '演练：将扫描本地存在但未录入宿主曲库的音乐文件并请求批量入库'),
+        )
+      }
+      if (pruneMissing) {
+        entries.push(
+          entry('info', 'index', '演练：将请求宿主全库扫描，清理物理文件已缺失的曲库记录'),
+        )
+      }
+      if (!importMissing && !pruneMissing) {
+        entries.push(entry('info', 'index', '未勾选任何同步动作，本次不执行'))
+      }
+    }
+    ctx.reportProgress({ processed: 1 })
+    return { entries }
+  }
+
+  // 目录级同步：扫描指定目录，宿主对比磁盘与数据库完成入库；不做清理（清理是全库级动作）
+  if (scopedDirs.length > 0) {
+    try {
+      const batch = await recordLibraryChanges({
+        directories: scopedDirs,
+        musicRoot: rootAbs,
+        message: '同步曲库：请求宿主扫描所选目录入库未录入文件',
+      })
+      if (batch.status === 'error') {
+        entries.push(
+          entry('error', 'index', `宿主扫描通知失败：${batch.lastError ?? batch.message}`),
+        )
+        ctx.reportProgress({ processed: 1 })
+        return { entries }
+      }
+      const deferred = batch.status === 'waiting' && batch.scanDeferred === true
+      entries.push(
+        entry(
+          'info',
+          'index',
+          `已请求宿主扫描 ${scopedDirs.length} 个目录入库未录入文件${deferred ? '，宿主已有扫描在运行，稍后自动重试' : '，等待数据库确认'}`,
+        ),
+      )
+    } catch (err) {
+      entries.push(
+        entry(
+          'error',
+          'index',
+          `同步曲库请求失败：${err instanceof Error ? err.message : String(err)}`,
+        ),
+      )
+    }
+    ctx.reportProgress({ processed: 1 })
+    return { entries }
+  }
+
+  if (ctx.demo) {
+    if (importMissing) {
       entries.push(
         entry('info', 'index', '演练：将扫描本地存在但未录入宿主曲库的音乐文件并请求批量入库'),
       )
     }
-    if (wantWaveform) entries.push(entry('info', 'index', '演练：将生成波形缓存清单'))
-    if (wantCover) entries.push(entry('info', 'index', '演练：将生成封面缓存清单'))
-    ctx.reportProgress({ processed: scanTargets.length + 1 })
+    if (pruneMissing) {
+      entries.push(entry('info', 'index', '演练：将请求宿主全库扫描，清理物理文件已缺失的曲库记录'))
+    }
+    if (!importMissing && !pruneMissing) {
+      entries.push(entry('info', 'index', '演练：未勾选任何同步动作，本次不执行'))
+    }
+    ctx.reportProgress({ processed: 1 })
     return { entries }
   }
 
-  // 完整扫描（index 用全曲库，不受任务目录限制——索引应覆盖整个音乐根）
-  if (!rootAbs) {
-    return { entries: [entry('error', 'index', '宿主未配置音乐根目录，无法同步曲库')] }
-  }
-  let tracks: LibraryTrack[]
+  // 批量模式：只入库选中项所在目录，不做全库清理（清理是全库级动作，误伤范围大）
   if (ctx.trackPaths) {
-    // 批量：只为选中曲目建条目，不扫描整棵目录树
-    tracks = indexSongs.map((s) => {
-      const abs = toAbsolutePath(s.file_path, rootAbs)
-      const filename = pathBasename(abs)
-      return {
-        id: `t-${s.id}`,
-        title: s.title || filename.replace(/\.[^.]+$/, ''),
-        artist: s.artist || '未知艺术家',
-        album: s.album || '未知专辑',
-        format: formatFromFilename(filename) ?? 'MP3',
-        duration: '--:--',
-        size: '--',
-        bitrate: '--',
-        folderId: 'root',
-        path: abs,
-        hostSongId: s.id,
-      }
-    })
-    // 选中项里未入库的文件在宿主曲目列表里查不到，会被过滤掉：不能静默 0 首
-    const selected = ctx.trackPaths.size
-    if (tracks.length < selected) {
-      entries.push(
-        entry(
-          'warn',
-          'index',
-          `选中项中有 ${selected - tracks.length} 首尚未录入宿主曲库，本次只同步已入库曲目`,
-        ),
-      )
+    if (!importMissing) {
+      entries.push(entry('info', 'index', '批量模式未勾选入库，跳过'))
+    } else {
+      entries.push(...(await requestUnindexedImport(rootAbs, [...ctx.trackPaths])))
     }
-    if (tracks.length === 0) {
-      // 全部未入库：直接按选中项所在目录请求宿主入库
-      if (importMissing) {
-        entries.push(...(await requestUnindexedImport(rootAbs, [...ctx.trackPaths])))
-      }
-      ctx.reportProgress({ processed: scanTargets.length + 1 })
+    ctx.reportProgress({ processed: 1 })
+    return { entries }
+  }
+
+  if (!importMissing && !pruneMissing) {
+    entries.push(entry('info', 'index', '未勾选任何同步动作，本次不执行'))
+    ctx.reportProgress({ processed: 1 })
+    return { entries }
+  }
+
+  const scanDirs: string[] = []
+  if (importMissing) {
+    // 入库：把宿主曲库尚未收录的文件所在目录交给宿主目录级扫描。
+    // 直接按音乐根发起扫描即可——宿主扫描本身会对比磁盘文件与数据库记录，
+    // 扫描范围内的缺失文件也会顺带清理，无需插件侧再逐个 stat。
+    scanDirs.push(rootAbs)
+  } else if (pruneMissing) {
+    // 只清理：无法只发「清理」请求，仍需一次全库扫描触发宿主的过期记录清理
+    scanDirs.push(rootAbs)
+  }
+
+  try {
+    const batch = await recordLibraryChanges({
+      directories: scanDirs,
+      musicRoot: rootAbs,
+      message: pruneMissing
+        ? importMissing
+          ? '同步曲库：全库扫描入库未录入文件并清理缺失记录'
+          : '同步曲库：全库扫描清理物理文件缺失的曲库记录'
+        : '同步曲库：全库扫描入库未录入文件',
+    })
+    if (batch.status === 'error') {
+      entries.push(entry('error', 'index', `宿主扫描通知失败：${batch.lastError ?? batch.message}`))
+      ctx.reportProgress({ processed: 1 })
       return { entries }
     }
-    // 批量模式只覆盖已入库曲目；未入库的部分已在上面给出 warn，不再把全库塞进索引
-  } else {
-    tracks = (await scanLibrary(scanTargets)).tracks
-  }
-  const { written, merged, truncated } = await writeLibraryIndex(rootAbs, tracks, mode)
-  entries.push(
-    entry(
-      'success',
-      'index',
-      mode === '全量重建'
-        ? `曲库同步完成：${written} 首（覆盖旧索引）`
-        : `曲库同步完成：本次 ${tracks.length - merged} 首，合并保留 ${merged} 首，共 ${written} 首`,
-    ),
-  )
-  if (truncated > 0) {
+    const deferred = batch.status === 'waiting' && batch.scanDeferred === true
+    const actions = [
+      importMissing ? '入库未录入文件' : null,
+      pruneMissing ? '清理物理文件缺失的曲库记录' : null,
+    ]
+      .filter(Boolean)
+      .join('、')
     entries.push(
       entry(
-        'warn',
+        'info',
         'index',
-        `曲库索引超出单文件容量上限，已截断 ${truncated} 首（文件上限 10MB）；请缩小任务范围后全量重建`,
+        `已请求宿主全库扫描（${actions}）${deferred ? '，宿主已有扫描在运行，稍后自动重试' : '，等待数据库确认'}`,
+      ),
+    )
+  } catch (err) {
+    entries.push(
+      entry(
+        'error',
+        'index',
+        `同步曲库请求失败：${err instanceof Error ? err.message : String(err)}`,
       ),
     )
   }
-
-  // 同步方向二：宿主数据库 ↔ 本地文件对齐。
-  // 完整扫描得到的 orphan 曲目（本地存在、宿主未录入）按目录去重后请求宿主扫描入库。
-  if (importMissing && !ctx.trackPaths) {
-    const unindexed = tracks.filter((t) => t.hostSongId === null).map((t) => t.path)
-    if (unindexed.length === 0) {
-      entries.push(entry('info', 'index', '本地文件与宿主曲库数据库已对齐，无未入库曲目'))
-    } else {
-      entries.push(...(await requestUnindexedImport(rootAbs, unindexed)))
-    }
-  }
-
-  const cacheJobs: Promise<unknown>[] = []
-  if (wantWaveform) {
-    cacheJobs.push(
-      writeCacheManifest(tracks, 'waveform').then(({ pending, truncated }) => {
-        entries.push(entry('info', 'index', `波形缓存清单已更新（${pending} 首待生成）`))
-        if (truncated > 0) {
-          entries.push(entry('warn', 'index', `波形清单超出容量上限，已截断 ${truncated} 项`))
-        }
-      }),
-    )
-  }
-  if (wantCover) {
-    cacheJobs.push(
-      writeCacheManifest(tracks, 'cover').then(({ pending, truncated }) => {
-        entries.push(entry('info', 'index', `封面缓存清单已更新（${pending} 首待生成）`))
-        if (truncated > 0) {
-          entries.push(entry('warn', 'index', `封面清单超出容量上限，已截断 ${truncated} 项`))
-        }
-      }),
-    )
-  }
-  await Promise.all(cacheJobs)
-  ctx.reportProgress({ processed: scanTargets.length + 1 })
+  ctx.reportProgress({ processed: 1 })
   return { entries }
 }
 

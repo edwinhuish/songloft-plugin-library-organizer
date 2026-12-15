@@ -891,8 +891,11 @@ export async function runBatchActionApi(input: {
 }): Promise<RunActionResponse> {
   if (MOCK_ENABLED) {
     if (mockActionRun) return { ok: false, started: false, message: '已有批量操作在执行' }
-    if (input.trackPaths.length === 0) {
-      return { ok: true, started: false, message: '未选择任何曲目' }
+    if (
+      input.trackPaths.length === 0 &&
+      !(input.params as { folderPaths?: string[] } | undefined)?.folderPaths?.length
+    ) {
+      return { ok: true, started: false, message: '未选择任何曲目或文件夹' }
     }
     const ACTION_LABELS: Record<BatchActionRequestKey, string> = {
       garbled: '乱码修复',

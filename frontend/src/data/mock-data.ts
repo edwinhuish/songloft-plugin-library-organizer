@@ -446,6 +446,12 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
     description: '按 .cue 索引把整轨文件拆成单曲',
   },
   {
+    type: 'index',
+    label: '同步曲库',
+    description:
+      '自动扫描本地存在但未录入宿主曲库的音乐文件并批量入库，确保后续子任务能处理全部本地文件',
+  },
+  {
     type: 'voiceprint',
     label: '声纹识别',
     description: '提取声纹指纹落库，用指纹匹配歌词与封面',
@@ -466,12 +472,6 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
     description: '按选定的目录层级把已入库歌曲归类移动到新目录',
   },
   {
-    type: 'index',
-    label: '同步曲库',
-    description:
-      '双向同步本地物理音乐文件与宿主曲库数据库：自动扫描识别本地存在但未录入曲库的音乐文件，批量入库完成数据对齐',
-  },
-  {
     type: 'loudness',
     label: '音量均衡',
     description: '按目标响度归一化音量，避免不同曲目忽大忽小',
@@ -486,11 +486,11 @@ export const SUBTASK_STAGE: Record<SubtaskType, SubtaskStage> = {
   garbled: '预处理',
   'zh-convert': '预处理',
   'split-cue': '预处理',
+  index: '预处理',
   scrape: '检索',
   voiceprint: '检索',
   copy: '整理',
   organize: '整理',
-  index: '整理',
   loudness: '整理',
 }
 
@@ -634,6 +634,15 @@ export type SettingField = SettingFieldBase &
         options: string[]
         /** 选项的补充说明，按 option 文案索引；在下拉列表里显示为副标题 */
         optionHints?: Record<string, string>
+        defaultValue?: string[]
+      }
+    /** 开关组：每个选项独立 Switch，至少启用一项（最后一项关闭会被阻止） */
+    | {
+        kind: 'toggles'
+        options: string[]
+        /** 选项的补充说明，按 option 文案索引；显示在选项文案下方 */
+        optionHints?: Record<string, string>
+        /** 未配置时启用的选项集合，缺省只启用第一项 */
         defaultValue?: string[]
       }
     /** 目录层级：可增删的多行下拉，每行从 options 里选一项元数据，值按行序存放 */
@@ -947,22 +956,17 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
   ],
   index: [
     {
-      kind: 'select',
-      key: 'scope',
-      label: '同步范围',
-      hint: '全量重建会重新扫描整个音乐库并覆盖旧记录；增量更新只合并本次扫描结果',
-      options: ['增量更新', '全量重建'],
-      defaultValue: '增量更新',
+      kind: 'toggles',
+      key: 'actions',
+      label: '同步动作',
+      hint: '至少启用一项；两项都启用时宿主一次全库扫描即可同时完成入库与缺失记录清理',
+      options: ['将未入库的文件入库', '删除物理路径文件缺失的曲库记录'],
+      optionHints: {
+        将未入库的文件入库: '扫描识别本地存在但未录入曲库的音乐文件，按所在目录请求宿主批量入库',
+        删除物理路径文件缺失的曲库记录: '请求宿主全库扫描，自动清理物理文件已不存在的曲库记录',
+      },
+      defaultValue: ['将未入库的文件入库'],
     },
-    {
-      kind: 'switch',
-      key: 'importMissing',
-      label: '自动入库未录入文件',
-      hint: '扫描识别本地存在但未录入曲库的音乐文件，按所在目录请求宿主批量入库',
-      defaultValue: true,
-    },
-    { kind: 'switch', key: 'waveform', label: '生成波形缓存', hint: '用于播放器进度条预览' },
-    { kind: 'switch', key: 'coverCache', label: '提取专辑封面缓存' },
   ],
   loudness: [
     {
@@ -1002,7 +1006,6 @@ export type BatchActionKey =
   | 'scrape'
   | 'voiceprint'
   | 'organize'
-  | 'clean'
   | 'convert'
   | 'split'
   | 'replace'
@@ -1086,7 +1089,6 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
       defaultValue: ['文件名', '标题'],
     },
   ],
-  index: SUBTASK_SETTINGS.index,
   duplicate: [
     {
       kind: 'multiselect',
@@ -1113,18 +1115,19 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
       defaultValue: 80,
     },
   ],
-  clean: [
+  index: [
     {
-      kind: 'radio',
-      key: 'target',
-      label: '清理对象',
-      hint: '遍历所选文件夹及其全部子文件夹',
-      options: ['空文件夹', '无音乐文件的文件夹'],
+      kind: 'toggles',
+      key: 'actions',
+      label: '同步动作',
+      hint: '批量操作模式下固定为「将未入库的文件入库」：把选中音乐所在目录交给宿主扫描入库',
+      options: ['将未入库的文件入库', '删除物理路径文件缺失的曲库记录'],
       optionHints: {
-        空文件夹: '仅删除完全不含任何文件的目录',
-        无音乐文件的文件夹: '删除不含音频文件的目录，其中的封面、歌词、日志也会一并移除',
+        将未入库的文件入库: '扫描选中曲目所在目录，识别未录入曲库的音乐文件并批量入库',
+        删除物理路径文件缺失的曲库记录:
+          '批量操作下不生效，仅定时任务的「同步曲库」子任务支持清理缺失记录',
       },
-      defaultValue: '空文件夹',
+      defaultValue: ['将未入库的文件入库'],
     },
   ],
   loudness: SUBTASK_SETTINGS.loudness,

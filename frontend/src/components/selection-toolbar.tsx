@@ -6,7 +6,6 @@ import {
   FileWarning,
   Fingerprint,
   FolderCog,
-  FolderMinus,
   FolderSearch,
   Languages,
   ListMusic,
@@ -40,7 +39,8 @@ type ActionMeta = {
   hint: string
 }
 
-const ACTIONS: ActionMeta[] = [
+/** 控制栏可用的批量操作元信息；目录树菜单复用同一份标签与图标 */
+export const ACTIONS: ActionMeta[] = [
   { key: 'garbled', label: '乱码修复', icon: FileWarning, hint: '修正 GBK / Big5 错误编码' },
   { key: 'split', label: '切割CUE音轨', icon: Scissors, hint: '按 CUE 索引拆分为独立曲目' },
   { key: 'zh', label: '简繁转换', icon: Languages, hint: '标签与文件名简繁互转' },
@@ -63,19 +63,13 @@ const ACTIONS: ActionMeta[] = [
     hint: '按「歌手 / 专辑 / 音轨」规则重命名',
   },
   { key: 'duplicate', label: '重复文件检查', icon: CopyCheck, hint: '多种方式比对重复曲目' },
-  {
-    key: 'clean',
-    label: '清理文件夹',
-    icon: FolderMinus,
-    hint: '递归清理所选目录中的空文件夹',
-  },
   { key: 'convert', label: '格式转换', icon: FileOutput, hint: '批量转为 FLAC / MP3 / ALAC' },
   { key: 'replace', label: '替换文本', icon: Replace, hint: '批量替换标签与文件名中的文本' },
   {
     key: 'index',
     label: '同步曲库',
     icon: ListTree,
-    hint: '双向同步本地文件与宿主曲库：识别未录入文件并批量入库',
+    hint: '把选中音乐所在目录交给宿主扫描，将未入库文件加入曲库',
   },
   { key: 'loudness', label: '音量均衡', icon: AudioLines, hint: '响度归一化到 -14 LUFS' },
 ]
@@ -130,7 +124,6 @@ export function SelectionToolbar({
   /** 每个操作的禁用原因；null 表示可用 */
   const disabledReason = useMemo<Record<ActionKey, string | null>>(() => {
     const audioOnly = selectedTracks.every((track) => track.format !== 'CUE')
-    const totalSize = selectedTracks.reduce((sum, track) => sum + parseSizeToMb(track.size), 0)
 
     /**
      * 以单曲为单位的操作用曲目本身做目标，只勾文件夹时无法确定具体处理哪些音乐，
@@ -143,14 +136,13 @@ export function SelectionToolbar({
       scrape: requireTracks(),
       voiceprint: requireTracks(audioOnly ? null : 'CUE 是索引文件，没有音频可提取声纹'),
       organize: requireTracks(),
-      // 清理不做任何前置检测：是否有可清理目录由执行时遍历得出，按钮恒定可用
-      clean: null,
       convert: requireTracks(audioOnly ? null : 'CUE 是索引文件，请先切割音轨再转换'),
       // CUE 分割与乱码修复不在选择时预判：是否有可处理的 .cue / 乱码文件名
       // 由执行时遍历目标目录逐项检测，避免对上千首选中项逐一扫描
       split: requireTracks(),
       replace: requireTracks(),
-      index: totalSize > 4096 ? '单次同步上限 4 GB，请减少选中数量' : null,
+      // 同步曲库无写盘风险：只请求宿主扫描选中曲目所在目录，点击直接执行
+      index: requireTracks(),
       duplicate: requireTracks(selectedCount >= 2 ? null : '至少选择 2 首音乐才能比对'),
       zh: requireTracks(),
       // 乱码修复不做预判：是否存在可修复的文件名由执行时逐曲目检测
@@ -229,36 +221,8 @@ export function SelectionToolbar({
 
   const totalSize = selectedTracks.reduce((sum, track) => sum + parseSizeToMb(track.size), 0)
 
-  /** 「清理文件夹」执行前的二次确认：说清清理范围与不可撤销的风险 */
-  const buildCleanConfirmation = (
-    values: Record<string, SettingValue>,
-  ): BatchActionConfirmation => {
-    // 未改过配置时 values 为空，回落到 schema 的默认值
-    const target = typeof values.target === 'string' ? values.target : '空文件夹'
-    const paths = selectedFolders.map((folder) => folder.path)
-    const scope =
-      paths.length <= 2
-        ? paths.join('、')
-        : `${paths.slice(0, 2).join('、')} 等 ${paths.length} 个目录`
-
-    return {
-      title: '确认清理文件夹？',
-      description: '清理会直接删除磁盘上的目录，删除后无法撤销。',
-      details: [
-        `清理范围：${scope}，含其全部子文件夹`,
-        `清理对象：${target}${
-          target === '无音乐文件的文件夹' ? '（目录内的封面、歌词等非音频文件会一并删除）' : ''
-        }`,
-        `当前选中 ${selectedCount} 首音乐，清理不会删除任何音乐文件`,
-        '操作不可恢复，建议先确认这些目录里没有仍需保留的文件',
-      ],
-      confirmLabel: '确认清理',
-    }
-  }
-
-  /** 按操作分发确认：清理用专用文案，写盘操作用通用文案，只读操作不确认 */
+  /** 按操作分发确认：写盘操作用通用文案，只读操作不确认 */
   const buildConfirmation = (action: ActionMeta) => {
-    if (action.key === 'clean') return buildCleanConfirmation
     const risk = WRITE_RISKS[action.key]
     if (!risk) return undefined
     return (values: Record<string, SettingValue>): BatchActionConfirmation => {

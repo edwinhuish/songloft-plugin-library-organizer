@@ -5,6 +5,7 @@
    ============================================================ */
 
 import type { Song } from '@songloft/plugin-sdk'
+import { listMusicFilesRecursively } from './copy-files'
 import {
   folderScopeAllows,
   folderScopeShouldTraverse,
@@ -123,9 +124,9 @@ export async function runBatchAction(req: RunActionRequest): Promise<RunActionRe
   if (!(req.action in ACTION_LABELS)) {
     return { ok: true, started: false, message: `未知操作类型：${req.action}` }
   }
-  // 「清理文件夹」可以只选目录、不选曲目（空目录里本来就没有音频）
+  // 「清理文件夹」与目录树/控制栏的「同步曲库」可以只选目录、不选曲目
   const folderPaths =
-    req.action === 'clean' && Array.isArray(req.params?.folderPaths)
+    (req.action === 'clean' || req.action === 'index') && Array.isArray(req.params?.folderPaths)
       ? (req.params!.folderPaths as unknown[]).filter((p): p is string => typeof p === 'string')
       : []
   if (req.trackPaths.length === 0 && folderPaths.length === 0) {
@@ -137,7 +138,7 @@ export async function runBatchAction(req: RunActionRequest): Promise<RunActionRe
   const trackPaths = buildTrackPathVariants(uniquePaths, rootAbs)
   const demo = req.demo ?? false
   const label =
-    req.action === 'clean' && uniquePaths.length === 0
+    uniquePaths.length === 0 && folderPaths.length > 0
       ? `${ACTION_LABELS[req.action]} · ${folderPaths.length} 个目录`
       : `${ACTION_LABELS[req.action]} · ${uniquePaths.length} 首`
   const queueId = genId('actq')
@@ -173,8 +174,35 @@ export async function runBatchAction(req: RunActionRequest): Promise<RunActionRe
 
 /** 全局队列 handler：执行一个已出队的工作台操作。 */
 export async function executeActionJob(job: QueueJob<ActionRunPayload>): Promise<void> {
-  const { req, uniquePaths, trackPaths } = job.payload
-  await withRunLock('action', () => executeAction(req, uniquePaths, trackPaths, job.demo))
+  const { req, uniquePaths, trackPaths, folderPaths } = job.payload
+  let paths = uniquePaths
+  // 目录树菜单对文件夹发起文件级操作：目录本身不是曲目，需递归列出其中
+  // 的音乐文件作为处理范围（未入库文件由宿主扫描，只处理库内已有曲目）
+  if (paths.length === 0 && folderPaths.length > 0 && req.action !== 'clean') {
+    const rootAbs = await resolveMusicRoot().catch(() => null)
+    if (!rootAbs) {
+      throw new Error('宿主未配置音乐根目录，无法按目录发起操作')
+    }
+    const rels: string[] = []
+    for (const folder of folderPaths) {
+      const rel = toLibraryRelative(folder, rootAbs)
+      if (rel === null || !isSafeLibraryRelative(rel)) {
+        throw new Error(`目录超出音乐根范围，已拒绝处理：${folder}`)
+      }
+      rels.push(rel)
+    }
+    paths = []
+    for (const rel of rels) {
+      for (const item of await listMusicFilesRecursively(rel)) {
+        paths.push(item.rel)
+      }
+    }
+    paths = dedupeTrackPaths(paths)
+    if (paths.length === 0) {
+      throw new Error('所选目录内没有已入库的音乐文件')
+    }
+  }
+  await withRunLock('action', () => executeAction(req, paths, trackPaths, job.demo))
 }
 
 /** 逐曲目执行；结束时写操作日志。结构对齐 executor.executeTask 的日志形态 */
@@ -188,9 +216,7 @@ async function executeAction(
   const startedAt = new Date()
   const trackCount = selectedPaths.length
   const actionLabel =
-    req.action === 'clean' && trackCount === 0
-      ? `${ACTION_LABELS[req.action]} · 目录清理`
-      : label(req.action, trackCount)
+    trackCount === 0 ? `${ACTION_LABELS[req.action]} · 目录操作` : label(req.action, trackCount)
   setCurrentRun({
     taskId: `action-${req.action}`,
     runId,

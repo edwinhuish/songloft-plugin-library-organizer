@@ -89,6 +89,61 @@ export function SettingsFields({
   )
 }
 
+/** 开关组：每个选项独立 Switch，约束至少启用一项——关闭最后一项时阻止并提示 */
+function TogglesGroup({
+  options,
+  value,
+  onChange,
+  optionHints,
+  ariaLabel,
+}: {
+  options: string[]
+  value: string[]
+  onChange: (value: string[]) => void
+  optionHints?: Record<string, string>
+  ariaLabel: string
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className="overflow-hidden rounded-xl border border-outline-variant/50 bg-surface-lowest"
+    >
+      {options.map((option, index) => {
+        const enabled = value.includes(option)
+        // 至少一项：只有当还有其它启用项时才允许关闭当前项
+        const canDisable = value.filter((item) => item !== option).length > 0
+        return (
+          <div
+            key={option}
+            className={cn(
+              'flex items-start justify-between gap-3 px-3.5 py-3',
+              index > 0 && 'border-t border-outline-variant/40',
+            )}
+          >
+            <div className="min-w-0">
+              <p className="text-[12.5px] leading-5 font-medium">{option}</p>
+              {optionHints?.[option] && (
+                <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                  {optionHints[option]}
+                </p>
+              )}
+            </div>
+            <Switch
+              checked={enabled}
+              onCheckedChange={(next) => {
+                if (!next && !canDisable) return
+                onChange(next ? [...value, option] : value.filter((item) => item !== option))
+              }}
+              aria-label={option}
+            />
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 /** 目录层级：每行一个下拉，选择该层目录使用的元数据；可增删、可重复 */
 function LevelsInput({
   options,
@@ -367,6 +422,20 @@ function SettingRow({
         />
       )}
 
+      {field.kind === 'toggles' && (
+        <TogglesGroup
+          options={field.options}
+          value={
+            Array.isArray(value) && value.every((item) => typeof item === 'string')
+              ? value
+              : (field.defaultValue ?? [field.options[0]])
+          }
+          onChange={onChange}
+          optionHints={field.optionHints}
+          ariaLabel={field.label}
+        />
+      )}
+
       {field.kind === 'levels' && (
         <LevelsInput
           options={field.options}
@@ -430,6 +499,7 @@ function SettingRow({
   // 多选、单选、目录、目录层级与替换规则：控件整行占满，上下堆叠
   if (
     field.kind === 'multiselect' ||
+    field.kind === 'toggles' ||
     field.kind === 'radio' ||
     field.kind === 'directory' ||
     field.kind === 'levels' ||

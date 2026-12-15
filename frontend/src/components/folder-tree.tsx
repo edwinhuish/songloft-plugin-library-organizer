@@ -1,10 +1,76 @@
 import { useMemo, useState } from 'react'
-import { ChevronRight, Folder, FolderOpen, Loader2 } from 'lucide-react'
+import {
+  AudioLines,
+  ChevronRight,
+  CopyCheck,
+  FileOutput,
+  FileWarning,
+  Fingerprint,
+  Folder,
+  FolderMinus,
+  FolderOpen,
+  Languages,
+  ListTree,
+  Loader2,
+  MoreVertical,
+  Replace,
+  Scissors,
+  Sparkles,
+  SquarePen,
+} from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import type { FolderNode } from '@/data/library'
+import type { BatchActionKey } from '@/data/mock-data'
 import { folderRelPath, selectionStateForRel } from '@/lib/folder-selection'
 import type { FolderSelection, FolderSelectionState } from '@/lib/folder-selection'
 import { cn } from '@/lib/utils'
+
+/** 文件级批量操作的图标与标签，目录菜单的「音乐文件处理」子菜单复用（index 是目录级操作，不在此列） */
+const FILE_ACTION_KEYS: BatchActionKey[] = [
+  'garbled',
+  'split',
+  'zh',
+  'voiceprint',
+  'scrape',
+  'organize',
+  'duplicate',
+  'convert',
+  'replace',
+  'loudness',
+]
+
+const FILE_ACTION_ICONS: Partial<Record<BatchActionKey, typeof Folder>> = {
+  garbled: FileWarning,
+  split: Scissors,
+  zh: Languages,
+  voiceprint: Fingerprint,
+  scrape: Sparkles,
+  organize: SquarePen,
+  duplicate: CopyCheck,
+  convert: FileOutput,
+  replace: Replace,
+  loudness: AudioLines,
+}
+
+const FILE_ACTION_LABELS: Partial<Record<BatchActionKey, string>> = {
+  garbled: '乱码修复',
+  split: '切割CUE音轨',
+  zh: '简繁转换',
+  voiceprint: '声纹识别',
+  scrape: '联网检索',
+  organize: '整理文件',
+  duplicate: '重复文件检查',
+  convert: '格式转换',
+  replace: '替换文本',
+  loudness: '音量均衡',
+}
 
 type FolderTreeProps = {
   root: FolderNode
@@ -18,6 +84,8 @@ type FolderTreeProps = {
   onExpand: (node: FolderNode) => void
   /** 正在加载子目录的节点 id */
   loadingIds: string[]
+  /** 目录级操作入口：clean=清理空文件夹，index=同步曲库，其余为对该目录内音乐执行；rel 为相对曲库根的目录路径 */
+  onFolderAction: (action: BatchActionKey | 'clean', rel: string, folderName: string) => void
 }
 
 export function FolderTree({
@@ -29,6 +97,7 @@ export function FolderTree({
   effectiveCount,
   onExpand,
   loadingIds,
+  onFolderAction,
 }: FolderTreeProps) {
   // 默认展开根节点与它的一级子目录：用户一眼能看到主要分类，深层目录按需展开
   const [expanded, setExpanded] = useState<Set<string>>(
@@ -89,6 +158,7 @@ export function FolderTree({
             onToggleExpand={toggleExpand}
             onExpand={onExpand}
             loading={loading}
+            onFolderAction={onFolderAction}
           />
         ))}
       </div>
@@ -113,6 +183,7 @@ function TreeNode({
   onToggleExpand,
   onExpand,
   loading,
+  onFolderAction,
 }: {
   root: FolderNode
   node: FolderNode
@@ -123,6 +194,7 @@ function TreeNode({
   onToggleExpand: (id: string) => void
   onExpand: (node: FolderNode) => void
   loading: Set<string>
+  onFolderAction: (action: BatchActionKey | 'clean', rel: string, folderName: string) => void
 }) {
   const hasChildren = Boolean(node.children && node.children.length > 0)
   // 无预读：展开过一次且确认没有子目录的节点移除展开箭头
@@ -229,6 +301,61 @@ function TreeNode({
             </span>
           )}
         </button>
+
+        {/* 目录级操作：面向文件夹而非勾选的音乐，悬浮行时显示，与文件级批量操作区分 */}
+        {rel && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={`${node.name} 的目录操作`}
+                className="invisible grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground opacity-0 transition-opacity group-hover:visible group-hover:opacity-100 hover:bg-foreground/8 hover:text-foreground focus-visible:visible focus-visible:opacity-100 data-[state=open]:visible data-[state=open]:opacity-100"
+              >
+                <MoreVertical className="size-3.5" strokeWidth={1.8} />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-48">
+              <DropdownMenuItem
+                onSelect={() => onFolderAction('clean', rel, node.name)}
+                className="gap-2.5 py-2"
+              >
+                <FolderMinus className="size-4 text-muted-foreground" strokeWidth={1.8} />
+                <span className="leading-tight">
+                  <span className="block text-[12.5px] font-medium">清理空文件夹</span>
+                  <span className="block text-[10.5px] text-muted-foreground">
+                    删除该目录范围内的空目录
+                  </span>
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => onFolderAction('index', rel, node.name)}
+                className="gap-2.5 py-2"
+              >
+                <ListTree className="size-4 text-muted-foreground" strokeWidth={1.8} />
+                <span className="leading-tight">
+                  <span className="block text-[12.5px] font-medium">同步曲库</span>
+                  <span className="block text-[10.5px] text-muted-foreground">
+                    扫描该目录，将未入库文件加入曲库
+                  </span>
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {FILE_ACTION_KEYS.map((key) => {
+                const Icon = FILE_ACTION_ICONS[key] ?? Folder
+                return (
+                  <DropdownMenuItem
+                    key={key}
+                    onSelect={() => onFolderAction(key, rel, node.name)}
+                    className="gap-2.5 py-1.5"
+                  >
+                    <Icon className="size-4 text-muted-foreground" strokeWidth={1.8} />
+                    <span className="text-[12.5px]">{FILE_ACTION_LABELS[key]}</span>
+                  </DropdownMenuItem>
+                )
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
 
       {isOpen && (
@@ -245,6 +372,7 @@ function TreeNode({
               onToggleExpand={onToggleExpand}
               onExpand={onExpand}
               loading={loading}
+              onFolderAction={onFolderAction}
             />
           ))}
         </div>

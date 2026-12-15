@@ -310,12 +310,13 @@ export function ActivityLogPage() {
         </p>
       </div>
 
-      {/* 主从布局：左列表 + 右详情；lg 以下单栏切换 */}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+      {/* 主从布局：lg 起固定两列比例（42% / 58%，minmax(0, 1fr) 防止内容撑开列宽），
+          窄屏仍为单栏切换 */}
+      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,42fr)_minmax(0,58fr)] lg:grid-rows-[minmax(0,1fr)] lg:items-stretch">
         {/* 日志列表 */}
         <aside
           className={cn(
-            'flex min-h-0 min-w-0 flex-col lg:w-[380px] lg:shrink-0',
+            'flex min-h-0 min-w-0 flex-col',
             showDetailOnNarrow && selected ? 'hidden lg:flex' : 'flex flex-1',
           )}
         >
@@ -325,7 +326,7 @@ export function ActivityLogPage() {
                 ? `筛选出 ${items.length} 次执行`
                 : `${SECTION_META[section].label} · ${items.length} 次执行`}
             </p>
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="min-h-0 w-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
               {loading ? (
                 <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
                   <RefreshCw
@@ -372,16 +373,13 @@ export function ActivityLogPage() {
               )}
             </div>
           </div>
-          <p className="shrink-0 px-1 pt-2 text-[11px] text-muted-foreground">
-            {SECTION_META[section].hint} · 日志已持久化到插件数据目录（JSONL），超出保留条数自动轮转
-          </p>
         </aside>
 
         {/* 日志详情 */}
         <section
           className={cn(
-            'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1',
-            // lg 起常驻右栏；窄屏仅在选中后展示
+            'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1',
+            // lg 起常驻右栏（列宽由父级 grid 的 58vw 决定）；窄屏仅在选中后展示
             !showDetailOnNarrow || !selected ? 'hidden lg:flex' : 'flex',
           )}
         >
@@ -516,9 +514,9 @@ function RunDetail({ item, onBack }: { item: FlatLogRun; onBack: () => void }) {
   const { run } = item
   const status = run.status ? RUN_STATUS_META[run.status] : null
   return (
-    <>
-      {/* 详情头部：窄屏带返回按钮，lg 起隐藏 */}
-      <div className="flex shrink-0 items-start gap-2 border-b border-outline-variant/40 bg-surface-low px-4 py-3">
+    <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
+      {/* 详情头部：单行布局；窄屏带返回按钮，lg 起隐藏 */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-outline-variant/40 bg-surface-low px-4 py-2">
         <Button
           variant="ghost"
           size="icon"
@@ -528,41 +526,40 @@ function RunDetail({ item, onBack }: { item: FlatLogRun; onBack: () => void }) {
         >
           <ArrowLeft className="size-4" />
         </Button>
-        <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-medium">
-            <span className="truncate">{run.title}</span>
-            {status && (
-              <span
-                className={cn(
-                  'flex items-center gap-1 text-[10.5px] font-medium',
-                  status.className,
-                )}
-              >
-                <span aria-hidden className={cn('size-1.5 rounded-full', status.dot)} />
-                {status.label}
-              </span>
-            )}
-            {run.demo && (
-              <span className="rounded bg-secondary-container px-1.5 py-px text-[10px] text-on-secondary-container">
-                演练
-              </span>
-            )}
-          </p>
-          <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+        <div className="flex min-w-0 flex-1 items-center gap-x-2">
+          <span className="min-w-0 truncate text-[13px] font-medium">{run.title}</span>
+          {status && (
+            <span
+              className={cn(
+                'flex shrink-0 items-center gap-1 text-[10.5px] font-medium',
+                status.className,
+              )}
+            >
+              <span aria-hidden className={cn('size-1.5 rounded-full', status.dot)} />
+              {status.label}
+            </span>
+          )}
+          {run.demo && (
+            <span className="shrink-0 rounded bg-secondary-container px-1.5 py-px text-[10px] text-on-secondary-container">
+              演练
+            </span>
+          )}
+          <span className="min-w-0 truncate text-[10.5px] text-muted-foreground">
             {item.group.title}
             {run.duration ? ` · 耗时 ${run.duration}` : ''}
-            {run.finishedAt
-              ? ` · 结束 ${run.finishedAt.slice(0, 19).replace('T', ' ')}`
-              : ''} · {run.rows.length} 行
-          </p>
+            {run.finishedAt ? ` · 结束 ${run.finishedAt.slice(0, 19).replace('T', ' ')}` : ''}
+          </span>
         </div>
+        <span className="shrink-0 text-[10.5px] text-muted-foreground tabular-nums">
+          {run.rows.length} 行
+        </span>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 w-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
         {run.rows.map((row, index) => (
           <LogItem key={row.id} row={row} last={index === run.rows.length - 1} />
         ))}
       </div>
-    </>
+    </div>
   )
 }
 
@@ -571,7 +568,7 @@ function LogItem({ row, last }: { row: FlatLogRun['run']['rows'][number]; last: 
   return (
     <div
       className={cn(
-        'flex gap-3 px-4 py-3 transition-colors hover:bg-state-hover',
+        'flex w-full min-w-0 gap-3 px-4 py-3 transition-colors hover:bg-state-hover',
         !last && 'border-b border-outline-variant/35',
       )}
     >
@@ -594,11 +591,11 @@ function LogItem({ row, last }: { row: FlatLogRun['run']['rows'][number]; last: 
             </span>
           )}
         </div>
-        <p className="mt-1 text-[12.5px] leading-relaxed break-words text-foreground/90">
+        <p className="mt-1 text-[12.5px] leading-relaxed break-words [overflow-wrap:anywhere] text-foreground/90">
           {row.message}
         </p>
         {row.detail && (
-          <p className="mt-0.5 max-h-64 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] break-all text-muted-foreground">
+          <p className="mt-0.5 max-h-64 max-w-full overflow-y-auto whitespace-pre-wrap font-mono text-[11px] break-all text-muted-foreground">
             {row.detail}
           </p>
         )}
