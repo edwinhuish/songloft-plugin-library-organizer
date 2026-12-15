@@ -12,7 +12,7 @@ import {
   listMusicFilesRecursively,
   validateCopyPlan,
 } from './copy-files'
-import type { CopyConflictPolicy } from './copy-files'
+import type { CopyConflictPolicy, CopyFileItem } from './copy-files'
 import { splitCueFile } from './cue'
 import { repairGarbledText } from './garbled'
 import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
@@ -121,10 +121,6 @@ const copyAdapter: SubtaskAdapter = async (ctx) => {
   try {
     const rootAbs = await resolveMusicRoot()
     if (!rootAbs) throw new Error('无法确认音乐根目录，不能执行系统文件复制')
-    const sourceRel = resolveTaskDirectory(ctx.task.directory, rootAbs)
-    if (sourceRel === null) {
-      throw new Error(`源目录「${ctx.task.directory}」不在音乐根内或路径不安全`)
-    }
     const rawTarget =
       typeof ctx.settings.targetDir === 'string' ? ctx.settings.targetDir.trim() : ''
     if (!rawTarget) throw new Error('请填写目标目录（绝对路径，如 /volume1/backup/music）')
@@ -137,7 +133,43 @@ const copyAdapter: SubtaskAdapter = async (ctx) => {
       throw new Error('目标目录不能位于音乐库内，请填写音乐库以外的绝对路径')
     }
 
-    const files = await listMusicFilesRecursively(sourceRel)
+    // 批量操作：按选中曲目逐个解析文件；定时任务：整目录枚举
+    let sourceRel: string
+    let files: CopyFileItem[]
+    if (ctx.trackPaths) {
+      const allSongs = await listAllHostSongs()
+      const rels = allSongs
+        .filter(
+          (s) =>
+            s.type === 'local' && s.file_path && ctx.trackPaths!.has(normalizePath(s.file_path)),
+        )
+        .map((s) => toLibraryRelative(s.file_path, rootAbs))
+        .filter((rel): rel is string => rel !== null && isSafeLibraryRelative(rel))
+      const unique = Array.from(new Set(rels))
+      if (unique.length === 0) {
+        return { entries: [entry('info', 'copy', '选中曲目中没有可复制的本地音乐文件，跳过')] }
+      }
+      files = unique
+        .map((rel) => ({ rel, name: pathBasename(rel) }))
+        .sort((a, b) => a.rel.localeCompare(b.rel))
+      // 公共父目录作为 sourceRel：preserveStructure 时保留其下的层级
+      const splitDirs = unique.map((rel) => pathDirname(rel).split('/'))
+      const common: string[] = []
+      const first = splitDirs[0]
+      for (let i = 0; i < first.length; i++) {
+        const seg = first[i]
+        if (splitDirs.every((parts) => parts[i] === seg)) common.push(seg)
+        else break
+      }
+      sourceRel = common.join('/')
+    } else {
+      const resolvedRel = resolveTaskDirectory(ctx.task.directory, rootAbs)
+      if (resolvedRel === null) {
+        throw new Error(`源目录「${ctx.task.directory}」不在音乐根内或路径不安全`)
+      }
+      sourceRel = resolvedRel
+      files = await listMusicFilesRecursively(sourceRel)
+    }
     if (files.length === 0) {
       return { entries: [entry('info', 'copy', '源目录内没有文件，跳过')] }
     }

@@ -636,6 +636,7 @@ export function LibraryWorkbenchPage() {
     convert: 'convert',
     replace: 'replace',
     loudness: 'loudness',
+    copy: 'copy',
     clean: 'clean',
   } satisfies Record<BatchActionKey, BatchActionRequestKey>
 

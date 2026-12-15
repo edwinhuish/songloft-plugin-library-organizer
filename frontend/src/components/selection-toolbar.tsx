@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AudioLines,
+  Copy,
   CopyCheck,
   FileOutput,
   FileWarning,
@@ -72,6 +73,12 @@ export const ACTIONS: ActionMeta[] = [
     hint: '把选中音乐所在目录交给宿主扫描，将未入库文件加入曲库',
   },
   { key: 'loudness', label: '音量均衡', icon: AudioLines, hint: '响度归一化到 -14 LUFS' },
+  {
+    key: 'copy',
+    label: '复制文件',
+    icon: Copy,
+    hint: '把选中文件复制到音乐库以外的备份目录，源文件保留',
+  },
 ]
 
 /**
@@ -88,6 +95,7 @@ const WRITE_RISKS: Partial<Record<BatchActionKey, string>> = {
   convert: '生成转码后的新音频文件',
   replace: '批量替换文件名与标签中的指定文本',
   loudness: '把响度分析结果写回文件',
+  copy: '把选中文件复制到目标目录，源文件保留',
 }
 
 type SelectionToolbarProps = {
@@ -148,6 +156,7 @@ export function SelectionToolbar({
       // 乱码修复不做预判：是否存在可修复的文件名由执行时逐曲目检测
       garbled: requireTracks(),
       loudness: requireTracks(audioOnly ? null : 'CUE 索引文件不支持响度分析'),
+      copy: requireTracks(),
       close: null,
       clean: null,
     }

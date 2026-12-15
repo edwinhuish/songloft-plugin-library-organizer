@@ -1013,6 +1013,7 @@ export type BatchActionKey =
   | 'garbled'
   | 'loudness'
   | 'clean'
+  | 'copy'
 
 export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
   scrape: SUBTASK_SETTINGS.scrape,
@@ -1130,6 +1131,7 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
     },
   ],
   loudness: SUBTASK_SETTINGS.loudness,
+  copy: SUBTASK_SETTINGS.copy,
   clean: [
     {
       kind: 'text',
