@@ -63,6 +63,12 @@ export const ACTIONS: ActionMeta[] = [
     icon: FolderCog,
     hint: '按「歌手 / 专辑 / 音轨」规则重命名',
   },
+  {
+    key: 'copy',
+    label: '复制文件',
+    icon: Copy,
+    hint: '把选中文件复制到音乐库以外的备份目录，源文件保留',
+  },
   { key: 'duplicate', label: '重复文件检查', icon: CopyCheck, hint: '多种方式比对重复曲目' },
   { key: 'convert', label: '格式转换', icon: FileOutput, hint: '批量转为 FLAC / MP3 / ALAC' },
   { key: 'replace', label: '替换文本', icon: Replace, hint: '批量替换标签与文件名中的文本' },
@@ -73,12 +79,6 @@ export const ACTIONS: ActionMeta[] = [
     hint: '把选中音乐所在目录交给宿主扫描，将未入库文件加入曲库',
   },
   { key: 'loudness', label: '音量均衡', icon: AudioLines, hint: '响度归一化到 -14 LUFS' },
-  {
-    key: 'copy',
-    label: '复制文件',
-    icon: Copy,
-    hint: '把选中文件复制到音乐库以外的备份目录，源文件保留',
-  },
 ]
 
 /**
