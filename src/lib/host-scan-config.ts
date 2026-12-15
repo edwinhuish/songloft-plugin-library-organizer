@@ -70,9 +70,11 @@ async function fetchHostMusicPath(): Promise<HostMusicPath> {
       songloft.plugin.getToken(),
       songloft.plugin.getHostUrl(),
     ])
-    const res = await fetch(`${host}/api/v1/settings/music-path`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    // 宿主鉴权中间件只认 Authorization 头或 access_token 查询参数；插件出站
+    // fetch 带不上 Authorization，统一用 query 形式。注意宿主 polyfill 的
+    // URL.searchParams.set() 不回写 href，必须手工拼串。
+    const base = `${host.replace(/\/+$/, '')}/api/v1/settings/music-path`
+    const res = await fetch(`${base}?access_token=${encodeURIComponent(token)}`)
     if (!res.ok) return value
     const body = (await res.json()) as HostMusicPathConfig | { value?: HostMusicPathConfig }
     // 宿主可能直接返回配置对象，也可能包一层 { key, value }

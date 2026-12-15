@@ -78,7 +78,7 @@ const ACTION_LABELS: Record<BatchActionKey, string> = {
   clean: '清理文件夹',
   convert: '格式转换',
   replace: '替换文本',
-  index: '文件索引',
+  index: '同步曲库',
   loudness: '音量均衡',
 }
 

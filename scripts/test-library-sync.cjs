@@ -150,7 +150,7 @@ async function main() {
   const lastScan = scanBodies[scanBodies.length - 1]
   check(
     '扫描携带插件 JWT 与目录路径且不 reimport',
-    lastScan.options.headers.Authorization === 'Bearer plugin-token' &&
+    new URL(lastScan.url).searchParams.get('access_token') === 'plugin-token' &&
       JSON.parse(lastScan.options.body).reimport === false &&
       JSON.parse(lastScan.options.body).paths.includes('/music/Album'),
     lastScan,

@@ -3,6 +3,7 @@ import type { UIEvent } from 'react'
 import { AudioLines, Disc3, Music2 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { Track } from '@/data/library'
+import { coverSrcUrl } from '@/lib/api'
 import { DEFAULT_FORMAT_STYLE, FORMAT_STYLE } from '@/lib/format-style'
 import { cn } from '@/lib/utils'
 
@@ -191,9 +192,12 @@ export function TrackTable({
                   )}
                   {track.coverUrl && (
                     <img
-                      src={track.coverUrl}
+                      src={coverSrcUrl(track.coverUrl)}
                       alt=""
-                      loading="lazy"
+                      // 列表是手动虚拟化（只渲染可视区附近约 30 行），无需浏览器懒加载；
+                      // 加 loading="lazy" 反而会触发 Chrome 的占位符干预，把行外图片的
+                      // load 事件推迟，onError 兜底与封面刷新都变得不可靠。
+                      decoding="async"
                       className="absolute inset-0 size-full object-cover"
                       onError={(event) => {
                         // 封面加载失败（跨源联调 404、链接失效等）时退回图标

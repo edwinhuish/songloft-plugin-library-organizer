@@ -149,11 +149,15 @@ export async function requestScan(id: string): Promise<LibrarySyncBatch> {
     const timer = controller ? setTimeout(() => controller.abort(), SCAN_TIMEOUT_MS) : null
     let res: Response
     try {
-      res = await fetch(`${host}/api/v1/scan`, {
+      // 宿主鉴权中间件只认 Authorization 头或 access_token 查询参数；插件出站
+      // fetch 带不上 Authorization，统一用 query 形式。注意宿主 polyfill 的
+      // URL.searchParams.set() 不回写 href，必须手工拼串。
+      const base = `${host.replace(/\/+$/, '')}/api/v1/scan`
+      const scanUrl = `${base}?access_token=${encodeURIComponent(token)}`
+      res = await fetch(scanUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
           'X-Fetch-Timeout-Ms': String(SCAN_TIMEOUT_MS),
         },
         body: JSON.stringify({
@@ -224,11 +228,12 @@ export async function requestDirectoryScan(directories: string[]): Promise<boole
     const timer = controller ? setTimeout(() => controller.abort(), SCAN_TIMEOUT_MS) : null
     let res: Response
     try {
-      res = await fetch(`${host}/api/v1/scan`, {
+      const base = `${host.replace(/\/+$/, '')}/api/v1/scan`
+      const scanUrl = `${base}?access_token=${encodeURIComponent(token)}`
+      res = await fetch(scanUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
           'X-Fetch-Timeout-Ms': String(SCAN_TIMEOUT_MS),
         },
         body: JSON.stringify({ paths: directories, reimport: false }),

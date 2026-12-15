@@ -137,7 +137,7 @@ export type HostSong = {
   fileSize: number
   bitRate: number
   sampleRate: number
-  /** 封面地址：宿主 cover_url 需鉴权，前端拿到的是本插件免鉴权代理路径（api/cover/{id}） */
+  /** 封面地址：宿主封面端点（/api/v1/songs/{id}/cover?v=…），无封面时为空串 */
   coverUrl: string
   /** 入库时间（宿主 added_at，ISO 字符串） */
   addedAt: string
@@ -175,9 +175,10 @@ async function fetchHostSongs(): Promise<HostSong[]> {
       fileSize: s.file_size ?? 0,
       bitRate: s.bit_rate ?? 0,
       sampleRate: s.sample_rate ?? 0,
-      // 宿主 cover_url 需要鉴权，浏览器 <img> 无法携带 Authorization 头（会 401）；
-      // 统一改指本插件的免鉴权代理路径，由 GET /api/cover/:id 用插件 token 转发字节
-      coverUrl: s.cover_url ? `api/cover/${s.id}` : '',
+      // 宿主下发的 cover_url 形如 /api/v1/songs/{id}/cover?v=<updated_at>，其
+      // ?v= 由 updated_at 派生，换封面即自动换 URL。前端把它拼成带 access_token
+      // 的宿主绝对地址直连（宿主鉴权中间件支持 query token），不再经插件代理转发。
+      coverUrl: s.cover_url ?? '',
       addedAt: s.added_at ?? '',
       updatedAt: s.updated_at ?? '',
       ...(s.file_modified_at ? { fileModifiedAt: s.file_modified_at } : {}),
@@ -211,155 +212,22 @@ function route(
   routes.push({ method, test: pattern, handler })
 }
 
-/* ---------- 封面代理 / 自定义封面 / 歌曲元数据更新 ---------- */
-
-/** 插件数据目录内自定义封面存储路径（fs 数据目录相对路径） */
-function customCoverPath(id: number): string {
-  return `covers/${id}.img`
-}
-
-/** 自定义封面是否已存在（文件内容为 latin1 图片字节，供 serveFile 直发） */
-async function hasCustomCover(id: number): Promise<boolean> {
-  try {
-    return await songloft.fs.exists(customCoverPath(id))
-  } catch {
-    return false
-  }
-}
-
-/**
- * 原始字节串 → latin1 字符串（每字符 ≤ 0xFF）。
- * 用于把图片字节写进宿主 fs 的文件：Go 侧按字节写出时与原始图片完全一致，
- * 从而可以交给 serveFile 由 Go 层按正确 Content-Type 直发，不再经 JS 字符串 body。
- */
-function bytesToLatin1(bytes: Uint8Array): string {
-  let out = ''
-  for (const b of bytes) out += String.fromCharCode(b)
-  return out
-}
-
-/** 宿主封面缓存目录内文件（避免每次请求都重新抓取） */
-function cachedCoverPath(id: number): string {
-  return `covers/host-${id}.img`
-}
-
-/**
- * 抓取宿主封面并写入插件数据目录，返回可供 serveFile 直发的相对路径。
- * 宿主封面端点需要插件 token，这里由插件自己带 Authorization 拉取，
- * 浏览器端永远看不到 token。抓取失败返回 null。
- */
-async function cacheHostCover(id: number, url: string): Promise<string | null> {
-  const dest = cachedCoverPath(id)
-  try {
-    if (await songloft.fs.exists(dest)) return dest
-    const host = (await songloft.plugin.getHostUrl()).replace(/\/+$/, '')
-    const token = await songloft.plugin.getToken()
-    const res = await fetch(`${host}/${url.replace(/^\/+/, '')}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-    if (!res.ok) return null
-    const blob = await res.blob()
-    const buf = new Uint8Array(await blob.arrayBuffer())
-    if (buf.length === 0) return null
-    await songloft.fs.mkdir('covers', { recursive: true })
-    await songloft.fs.writeFile(dest, bytesToLatin1(buf), { encoding: 'utf8' })
-    return dest
-  } catch {
-    return null
-  }
-}
-
-/**
- * 封面代理：宿主歌曲的 cover_url 需要鉴权，浏览器 <img> 无法带 Authorization
- * 头（401）。用户上传过自定义封面时用 serveFile 直发该文件；否则由插件带 token
- * 抓取宿主封面缓存到数据目录，再用 serveFile 直发（拿不到时退回直接跳转）。
- * 第三方 CDN 地址原样 302 且不附加任何 token。
- * 本路由在 plugin.json publicPaths 中声明，免 JWT 访问。
- */
-route('GET', '/api/cover/:id', async (req) => {
-  const match = req.path.match(/^\/api\/cover\/([^/]+)$/)
-  const id = match ? Number.parseInt(match[1] ?? '', 10) : NaN
-  if (!Number.isFinite(id)) return jsonResponse({ error: 'bad id' }, 400)
-  if (await hasCustomCover(id)) {
-    return {
-      statusCode: 200,
-      headers: { 'Cache-Control': 'no-cache' },
-      serveFile: { filePath: customCoverPath(id) },
-    }
-  }
-  try {
-    const song = await songloft.songs.getById(id)
-    if (!song?.cover_url) return jsonResponse({ error: 'cover not found' }, 404)
-
-    let url = song.cover_url
-    // 绝对地址指向宿主自身时转相对（可能是 localhost 等内部主机名），
-    // 让请求走插件侧抓取；第三方 CDN 原样跳转
-    if (/^https?:\/\//i.test(url)) {
-      const hostUrl = (await songloft.plugin.getHostUrl()).replace(/\/+$/, '')
-      if (!url.startsWith(hostUrl)) {
-        return {
-          statusCode: 302,
-          headers: { Location: url, 'Cache-Control': 'private, max-age=3600' },
-          body: '',
-        }
-      }
-      url = url.slice(hostUrl.length) || '/'
-    }
-    const cached = await cacheHostCover(id, url)
-    if (cached) {
-      return {
-        statusCode: 200,
-        headers: { 'Cache-Control': 'private, max-age=3600' },
-        serveFile: { filePath: cached },
-      }
-    }
-    // 抓取失败：退回宿主原始地址，由浏览器直接请求（不带 token，宿主会 401）
-    return {
-      statusCode: 302,
-      headers: { Location: `/${url.replace(/^\/+/, '')}`, 'Cache-Control': 'no-store' },
-      body: '',
-    }
-  } catch {
-    // 宿主对不存在的歌曲可能直接抛错而非返回 null
-    return jsonResponse({ error: 'cover not found' }, 404)
-  }
-})
+/* ---------- 自定义封面 / 歌曲元数据更新 ---------- */
 
 /** 宿主 songs.update 的字段类型（SDK 未导出该 interface，从方法签名反推） */
 type SongUpdateFields = Parameters<typeof songloft.songs.update>[1]
 
 /**
- * base64 → 原始字节串（每字符一个字节，必要时取低 8 位）。
- * 宿主 fs 只有 utf8/base64 两种编码，且 serveFile 只按路径直发文件，
- * 因此封面文件以 latin1 字节串落盘，由 serveFile 交给 Go 层直发。
- */
-function base64ToBytes(b64: string): Uint8Array {
-  const clean = b64.replace(/[^A-Za-z0-9+/=]/g, '')
-  const out: number[] = []
-  let bits = 0
-  let acc = 0
-  for (const ch of clean) {
-    if (ch === '=') break
-    const v = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.indexOf(ch)
-    if (v < 0) continue
-    acc = (acc << 6) | v
-    bits += 6
-    if (bits >= 8) {
-      bits -= 8
-      out.push((acc >> bits) & 0xff)
-    }
-  }
-  return new Uint8Array(out)
-}
-
-/**
  * 自定义封面上传/替换：body 可以是 JSON `{ dataUrl }`（宿主桥 apiPut 会把
  * 对象 JSON 序列化），也可以是裸 data:<mime>;base64,<payload> 文本（local 模式）。
- * 解析后把图片原始字节以 latin1 落盘，GET /api/cover/:id 用 serveFile 直发。
+ *
+ * 图片字节直接提交宿主 `PUT /api/v1/songs/{id}/tags` 的 `cover_data`：
+ * 宿主会按内容哈希落盘封面、真正写进音频文件标签，并把 updated_at 刷新，
+ * 歌曲 cover_url 上的 `?v=` 随之变化，浏览器缓存自然失效。插件不再保存任何
+ * 图片文件，也不再维护封面代理。
  */
 const MAX_COVER_BYTES = 8 * 1024 * 1024
-// 路径刻意避开 publicPaths 前缀 /api/cover：宿主 publicPaths 是前缀匹配且不区分
-// HTTP 方法，写接口放在那里会变成匿名可写。封面写入必须带插件认证。
+
 route('PUT', '/api/covers/:id', async (req) => {
   const match = req.path.match(/^\/api\/covers\/([^/]+)$/)
   const id = match ? Number.parseInt(match[1] ?? '', 10) : NaN
@@ -390,14 +258,14 @@ route('PUT', '/api/covers/:id', async (req) => {
   if (Math.floor((m[2].length * 3) / 4) > MAX_COVER_BYTES) {
     return jsonResponse({ error: '封面图片不能超过 8MB' }, 413)
   }
-  const bytes = base64ToBytes(m[2])
-  await songloft.fs.writeFile(customCoverPath(id), bytesToLatin1(bytes), { encoding: 'utf8' })
-  // 宿主支持 coverUrl 更新时同步，保证宿主端列表也显示新封面
-  try {
-    await songloft.songs.update(id, { coverUrl: `api/cover/${id}` } as SongUpdateFields)
-  } catch {
-    // 宿主不支持时忽略，插件代理仍生效
-  }
+  const res = await fetch(await hostApiUrl(`/api/v1/songs/${id}/tags`), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    // cover_data 只收裸 base64，不含 data: 前缀
+    body: JSON.stringify({ cover_data: m[2] }),
+  })
+  if (!res.ok) return jsonResponse({ error: `宿主封面写入失败（${res.status}）` }, 502)
+  invalidateHostSongsCache()
   await logActivity({
     level: 'info',
     source: '曲库工作台',
@@ -456,26 +324,30 @@ route('PUT', '/api/songs/:id', async (req) => {
 /** 宿主歌词 payload（GET /api/v1/songs/{id}/lyric 返回的 LyricPayload） */
 type HostLyricPayload = { lyric?: string; tlyric?: string; rlyric?: string; lxlyric?: string }
 
-/** 宿主歌词端点鉴权头（插件 token 的 Bearer 形式） */
-async function hostAuthHeaders(): Promise<Record<string, string>> {
-  const token = await songloft.plugin.getToken()
-  return { Authorization: `Bearer ${token}` }
+/** 带插件 token 的宿主 API URL（宿主端点只认 query 形式的 access_token） */
+async function hostApiUrl(path: string): Promise<string> {
+  const [host, token] = await Promise.all([
+    songloft.plugin.getHostUrl(),
+    songloft.plugin.getToken(),
+  ])
+  // 宿主 polyfill 的 URL.searchParams.set() 不回写 href，toString() 会丢参数，
+  // 这里手工拼串（与 src/main.ts 的写法一致）
+  const base = `${host.replace(/\/+$/, '')}${path}`
+  return `${base}${base.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(token)}`
 }
 
 /** 读取宿主 API 歌词（songloft 歌词链路：DB payload / url 拉取 / 旁挂 .lrc 汇总） */
 async function fetchHostLyric(id: number): Promise<HostLyricPayload> {
-  const [host, headers] = await Promise.all([songloft.plugin.getHostUrl(), hostAuthHeaders()])
-  const res = await fetch(`${host.replace(/\/+$/, '')}/api/v1/songs/${id}/lyric`, { headers })
+  const res = await fetch(await hostApiUrl(`/api/v1/songs/${id}/lyric`))
   if (!res.ok) throw new Error(`宿主歌词接口 ${res.status}`)
   return (await res.json()) as HostLyricPayload
 }
 
 /** 写回宿主 API 歌词：lyric_source=manual 标记手动编辑，扫描器不会覆盖 */
 async function putHostLyric(id: number, lyric: string): Promise<string> {
-  const [host, headers] = await Promise.all([songloft.plugin.getHostUrl(), hostAuthHeaders()])
-  const res = await fetch(`${host.replace(/\/+$/, '')}/api/v1/songs/${id}/lyrics`, {
+  const res = await fetch(await hostApiUrl(`/api/v1/songs/${id}/lyrics`), {
     method: 'PUT',
-    headers: { ...headers, 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ lyric_source: 'manual', lyric }),
   })
   if (!res.ok) throw new Error(`宿主歌词保存接口 ${res.status}`)

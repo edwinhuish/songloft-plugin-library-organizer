@@ -490,7 +490,75 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
   }
 }
 
-/* ---------- 文件索引（扫描曲库写 JSON 索引，含波形/封面缓存清单） ---------- */
+/* ---------- 同步曲库（对齐本地物理音乐文件与宿主曲库数据库） ---------- */
+
+/** 曲目路径 → 音乐根下的父目录列表，交给 recordLibraryChanges 去重收敛 */
+function scanDirectoriesFor(rootAbs: string, paths: string[]): string[] {
+  const directories: string[] = []
+  for (const p of paths) {
+    const dir = pathDirname(toAbsolutePath(p, rootAbs))
+    if (dir) directories.push(dir)
+  }
+  return directories
+}
+
+/**
+ * 同步方向一：本地文件 → 宿主数据库。
+ * 把宿主曲库尚未收录的曲目（orphan / hostSongId 为空）所在的目录去重后
+ * 交给宿主目录级扫描批量入库。宿主 scan 接口只接受目录路径，因此按父目录收敛。
+ */
+async function requestUnindexedImport(
+  rootAbs: string,
+  unindexedPaths: string[],
+): Promise<RunLogEntry[]> {
+  const untracked = unindexedPaths.filter((p) => {
+    const rel = toLibraryRelative(p, rootAbs)
+    return rel !== null && isSafeLibraryRelative(rel)
+  })
+  if (untracked.length === 0) return []
+  const directories = scanDirectoriesFor(rootAbs, untracked)
+  if (directories.length === 0) {
+    return [
+      entry(
+        'warn',
+        'index',
+        `检测到 ${untracked.length} 首未入库文件，但无法解析所在目录，未请求宿主入库`,
+      ),
+    ]
+  }
+  try {
+    const batch = await recordLibraryChanges({
+      directories,
+      musicRoot: rootAbs,
+      message: '同步曲库：请求宿主扫描未入库文件所在目录并批量入库',
+    })
+    if (batch.status === 'error') {
+      return [
+        entry(
+          'error',
+          'index',
+          `检测到 ${untracked.length} 首未入库文件，但宿主扫描通知失败：${batch.lastError ?? batch.message}`,
+        ),
+      ]
+    }
+    const deferred = batch.status === 'waiting' && batch.scanDeferred === true
+    return [
+      entry(
+        'info',
+        'index',
+        `检测到 ${untracked.length} 首本地存在但未录入曲库的音乐文件，已请求宿主扫描 ${directories.length} 个目录批量入库${deferred ? '（宿主已有扫描在运行，稍后自动重试）' : '，等待数据库确认'}`,
+      ),
+    ]
+  } catch (err) {
+    return [
+      entry(
+        'error',
+        'index',
+        `未入库文件入库请求失败：${err instanceof Error ? err.message : String(err)}`,
+      ),
+    ]
+  }
+}
 
 const indexAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
@@ -501,6 +569,9 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
       : ctx.settings.scope === '全量重建'
         ? '全量重建'
         : '增量更新'
+  // 入库只在完整扫描模式下执行；批量模式仅更新选中项，避免误扫整库。
+  // 批量操作由前端「同步曲库」直接触发、不带设置项，缺省视为开启入库。
+  const importMissing = ctx.settings.importMissing !== false
   const wantWaveform = ctx.settings.waveform === true
   const wantCover = ctx.settings.coverCache === true
 
@@ -522,7 +593,12 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
   ctx.reportProgress({ subtask: 'index', processed: 0, total: scanTargets.length + 1 })
 
   if (ctx.demo) {
-    entries.push(entry('info', 'index', `演练：将按「${mode}」索引 ${scanTargets.length} 首曲目`))
+    entries.push(entry('info', 'index', `演练：将按「${mode}」同步 ${scanTargets.length} 首曲目`))
+    if (importMissing && !ctx.trackPaths) {
+      entries.push(
+        entry('info', 'index', '演练：将扫描本地存在但未录入宿主曲库的音乐文件并请求批量入库'),
+      )
+    }
     if (wantWaveform) entries.push(entry('info', 'index', '演练：将生成波形缓存清单'))
     if (wantCover) entries.push(entry('info', 'index', '演练：将生成封面缓存清单'))
     ctx.reportProgress({ processed: scanTargets.length + 1 })
@@ -531,7 +607,7 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
 
   // 完整扫描（index 用全曲库，不受任务目录限制——索引应覆盖整个音乐根）
   if (!rootAbs) {
-    return { entries: [entry('error', 'index', '宿主未配置音乐根目录，无法建立索引')] }
+    return { entries: [entry('error', 'index', '宿主未配置音乐根目录，无法同步曲库')] }
   }
   let tracks: LibraryTrack[]
   if (ctx.trackPaths) {
@@ -553,6 +629,26 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
         hostSongId: s.id,
       }
     })
+    // 选中项里未入库的文件在宿主曲目列表里查不到，会被过滤掉：不能静默 0 首
+    const selected = ctx.trackPaths.size
+    if (tracks.length < selected) {
+      entries.push(
+        entry(
+          'warn',
+          'index',
+          `选中项中有 ${selected - tracks.length} 首尚未录入宿主曲库，本次只同步已入库曲目`,
+        ),
+      )
+    }
+    if (tracks.length === 0) {
+      // 全部未入库：直接按选中项所在目录请求宿主入库
+      if (importMissing) {
+        entries.push(...(await requestUnindexedImport(rootAbs, [...ctx.trackPaths])))
+      }
+      ctx.reportProgress({ processed: scanTargets.length + 1 })
+      return { entries }
+    }
+    // 批量模式只覆盖已入库曲目；未入库的部分已在上面给出 warn，不再把全库塞进索引
   } else {
     tracks = (await scanLibrary(scanTargets)).tracks
   }
@@ -562,8 +658,8 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
       'success',
       'index',
       mode === '全量重建'
-        ? `全量索引完成：${written} 首（覆盖旧索引）`
-        : `增量索引完成：本次 ${tracks.length - merged} 首，合并保留 ${merged} 首，共 ${written} 首`,
+        ? `曲库同步完成：${written} 首（覆盖旧索引）`
+        : `曲库同步完成：本次 ${tracks.length - merged} 首，合并保留 ${merged} 首，共 ${written} 首`,
     ),
   )
   if (truncated > 0) {
@@ -571,9 +667,20 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
       entry(
         'warn',
         'index',
-        `索引超出单文件容量上限，已截断 ${truncated} 首（文件上限 10MB）；请缩小任务范围后全量重建`,
+        `曲库索引超出单文件容量上限，已截断 ${truncated} 首（文件上限 10MB）；请缩小任务范围后全量重建`,
       ),
     )
+  }
+
+  // 同步方向二：宿主数据库 ↔ 本地文件对齐。
+  // 完整扫描得到的 orphan 曲目（本地存在、宿主未录入）按目录去重后请求宿主扫描入库。
+  if (importMissing && !ctx.trackPaths) {
+    const unindexed = tracks.filter((t) => t.hostSongId === null).map((t) => t.path)
+    if (unindexed.length === 0) {
+      entries.push(entry('info', 'index', '本地文件与宿主曲库数据库已对齐，无未入库曲目'))
+    } else {
+      entries.push(...(await requestUnindexedImport(rootAbs, unindexed)))
+    }
   }
 
   const cacheJobs: Promise<unknown>[] = []

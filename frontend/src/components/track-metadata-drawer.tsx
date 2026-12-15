@@ -1520,8 +1520,9 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
   const addedAt = formatDate(trackData.addedAt)
   const updatedAt = formatDate(trackData.updatedAt)
   const headerTitle = `${trackData.title} - ${trackData.artist || '未知艺术家'}`
+  // 封面地址已带 ?access_token=（宿主端点鉴权），破坏戳必须用 & 追加
   const coverSrc = trackData.coverUrl
-    ? `${coverSrcUrl(trackData.coverUrl)}${coverBust ? `?t=${coverBust}` : ''}`
+    ? `${coverSrcUrl(trackData.coverUrl)}${coverBust ? `&t=${coverBust}` : ''}`
     : null
   /** 可编辑条件：调用方支持保存 + 曲目已入库（宿主 songs.update 只对入库歌曲生效） */
   const canEdit = onSave != null && trackData.hostSongId != null && !phase.closing
@@ -1635,7 +1636,9 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
                 <img
                   src={coverSrc}
                   alt={`${trackData.album} 专辑封面`}
-                  loading="lazy"
+                  // 单张封面无需懒加载：lazy 会让 Chrome 把屏外图片换成占位符并延迟
+                  // load 事件，上传后的封面刷新（coverBust）因此不生效
+                  decoding="async"
                   className="size-20 shrink-0 rounded-lg object-cover elevation-1"
                 />
               ) : (

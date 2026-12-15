@@ -71,7 +71,12 @@ const ACTIONS: ActionMeta[] = [
   },
   { key: 'convert', label: '格式转换', icon: FileOutput, hint: '批量转为 FLAC / MP3 / ALAC' },
   { key: 'replace', label: '替换文本', icon: Replace, hint: '批量替换标签与文件名中的文本' },
-  { key: 'index', label: '文件索引', icon: ListTree, hint: '重建曲库索引与波形缓存' },
+  {
+    key: 'index',
+    label: '同步曲库',
+    icon: ListTree,
+    hint: '双向同步本地文件与宿主曲库：识别未录入文件并批量入库',
+  },
   { key: 'loudness', label: '音量均衡', icon: AudioLines, hint: '响度归一化到 -14 LUFS' },
 ]
 
@@ -145,7 +150,7 @@ export function SelectionToolbar({
       // 由执行时遍历目标目录逐项检测，避免对上千首选中项逐一扫描
       split: requireTracks(),
       replace: requireTracks(),
-      index: totalSize > 4096 ? '单次索引上限 4 GB，请减少选中数量' : null,
+      index: totalSize > 4096 ? '单次同步上限 4 GB，请减少选中数量' : null,
       duplicate: requireTracks(selectedCount >= 2 ? null : '至少选择 2 首音乐才能比对'),
       zh: requireTracks(),
       // 乱码修复不做预判：是否存在可修复的文件名由执行时逐曲目检测

@@ -26,6 +26,8 @@ type HostBridge = {
   apiPost: (path: string, body?: unknown) => Promise<unknown>
   apiPut: (path: string, body?: unknown) => Promise<unknown>
   apiDelete: (path: string) => Promise<unknown>
+  /** 宿主注入的当前用户 token（拼 <img> 的 access_token 用） */
+  getAuthToken?: () => string
 }
 
 /**
@@ -903,7 +905,7 @@ export async function runBatchActionApi(input: {
       clean: '清理文件夹',
       convert: '格式转换',
       replace: '替换文本',
-      index: '重建索引',
+      index: '同步曲库',
       loudness: '响度归一化',
     }
     mockActionRun = {
@@ -1078,18 +1080,67 @@ export async function saveLyricApi(
 /** 插件在宿主的 entry_path（与 plugin.json 保持一致），用于拼插件 API 绝对前缀 */
 const PLUGIN_ENTRY_PATH = 'library-organizer'
 
+/** 宿主当前用户 token：优先宿主桥导出，HarmonyOS WebView 走 localStorage/URL 兜底 */
+function hostAuthToken(): string {
+  const b = bridge()
+  if (b?.getAuthToken) {
+    try {
+      const token = b.getAuthToken()
+      if (token) return token
+    } catch {
+      // 桥接实现异常时继续走兜底
+    }
+  }
+  try {
+    const raw = localStorage.getItem('songloft-auth')
+    if (raw) {
+      const token = (JSON.parse(raw) as { accessToken?: string }).accessToken
+      if (token) return token
+    }
+  } catch {
+    // 忽略 localStorage 不可用
+  }
+  try {
+    return new URLSearchParams(window.location.search).get('access_token') ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** local 联调模式下从 VITE_API_BASE 剥掉插件前缀，得到宿主基址 */
+function hostBaseForLocal(): string {
+  const suffix = `/api/v1/jsplugin/${PLUGIN_ENTRY_PATH}`
+  return API_BASE.endsWith(suffix) ? API_BASE.slice(0, -suffix.length) : API_BASE
+}
+
 /**
- * 封面 <img> 可直接使用的地址：
- * - data:/http(s): 原样（mock 演示数据与远程封面）
- * - 相对代理路径（api/cover/{id}）：
- *   - host 模式：显式构造插件 API 绝对路径（/api/v1/jsplugin/<entry>/api/...），
- *     不依赖页面 URL 是否带尾斜杠；代理端 302 跳转到宿主封面端点
- *   - local 联调模式：页面在 Vite dev server 上，补 VITE_API_BASE 前缀
+ * 宿主 origin + 可能的子路径前缀。
+ * 宿主可能把整个站点挂在反代子路径下（如 /songloft/api/v1/jsplugin/...），
+ * 此时 location.origin 不含前缀，宿主自己的桥接 shim 也是从 pathname 里截取的。
+ */
+function hostOriginBase(): string {
+  const prefix = window.location.pathname.match(/^(.*?)\/api\/v1\/jsplugin\//)?.[1] ?? ''
+  return `${window.location.origin}${prefix}`
+}
+
+/**
+ * 封面 <img> 可直接使用的地址。
+ *
+ * 后端下发的是宿主自己的封面端点（/api/v1/songs/{id}/cover?v=<updated_at>）
+ * 或第三方 CDN 绝对地址。宿主封面端点需要鉴权，而 <img> 无法自定义请求头，
+ * 因此改用宿主鉴权中间件同样支持的 ?access_token= query 形式直连：
+ * - data:/http(s): 原样（mock 演示数据、第三方 CDN）
+ * - 宿主端点路径：补宿主 origin + access_token
+ *   - host 模式：页面本身运行在宿主 origin 下，用 location.origin（含子路径前缀）
+ *   - local 联调模式：剥掉 VITE_API_BASE 的插件前缀得到宿主基址
  */
 export function coverSrcUrl(url: string | undefined): string | undefined {
   if (!url) return undefined
   if (/^(data|https?):/i.test(url)) return url
-  const rel = url.replace(/^\/+/, '')
-  if (apiMode === 'local') return `${API_BASE}/${rel}`
-  return `${window.location.origin}/api/v1/jsplugin/${PLUGIN_ENTRY_PATH}/${rel}`
+  const path = url.startsWith('/') ? url : `/${url}`
+  const base = apiMode === 'local' ? hostBaseForLocal() : hostOriginBase()
+  const token = hostAuthToken()
+  // 拿不到 token 时不追加空参数（请求会 401，但至少不会掩盖真正原因）
+  if (!token) return `${base}${path}`
+  return `${base}${path}${path.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(token)}`
 }

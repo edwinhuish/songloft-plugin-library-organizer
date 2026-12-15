@@ -467,8 +467,9 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
   },
   {
     type: 'index',
-    label: '文件索引',
-    description: '扫描入库文件重建曲库索引，并缓存波形与专辑封面',
+    label: '同步曲库',
+    description:
+      '双向同步本地物理音乐文件与宿主曲库数据库：自动扫描识别本地存在但未录入曲库的音乐文件，批量入库完成数据对齐',
   },
   {
     type: 'loudness',
@@ -948,10 +949,17 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
     {
       kind: 'select',
       key: 'scope',
-      label: '索引范围',
-      hint: '重建会先清空旧索引再全量扫描',
+      label: '同步范围',
+      hint: '全量重建会重新扫描整个音乐库并覆盖旧记录；增量更新只合并本次扫描结果',
       options: ['增量更新', '全量重建'],
       defaultValue: '增量更新',
+    },
+    {
+      kind: 'switch',
+      key: 'importMissing',
+      label: '自动入库未录入文件',
+      hint: '扫描识别本地存在但未录入曲库的音乐文件，按所在目录请求宿主批量入库',
+      defaultValue: true,
     },
     { kind: 'switch', key: 'waveform', label: '生成波形缓存', hint: '用于播放器进度条预览' },
     { kind: 'switch', key: 'coverCache', label: '提取专辑封面缓存' },
@@ -1762,7 +1770,7 @@ export const activityLogs: ActivityLogEntry[] = [
     time: '今天 18:47',
     level: 'info',
     source: '曲库工作台',
-    message: '重建曲库索引（增量更新）',
+    message: '同步曲库（增量更新）',
     detail: '新增 12 首，更新 3 首，耗时 41 秒',
   },
   {
