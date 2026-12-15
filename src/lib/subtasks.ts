@@ -22,6 +22,10 @@ import {
   isAbsolutePath,
   isSafeLibraryRelative,
   isSongInTaskDirectory,
+  joinPath,
+  musicFileExists,
+  removeMusicFile,
+  renameMusicFile,
   resolveMusicRoot,
   resolveTaskDirectory,
   normalizePath,
@@ -33,6 +37,8 @@ import {
 import { validateOrganizeResults } from './organize-result'
 import { runScrapeSubtask } from './scrape-task'
 import type { PerSourceOptionsMap } from './scrape-task'
+import { groupWashCandidates, pickLosers } from './song-wash'
+import type { SongWashSettings } from './song-wash'
 import {
   getAcoustIdKey,
   getGeneralSettings,
@@ -340,6 +346,13 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
       )
     }
     ctx.reportProgress({ processed: results.length })
+
+    // 音乐洗版：整理完成后对同曲多版本按规则择优，处置劣版
+    if (ctx.settings.songWash === true) {
+      const wash = await washScopedSongs(ctx, locals, rootAbs)
+      entries.push(...wash)
+    }
+
     return { entries, failed: summary.failed > 0 && summary.ok === 0 }
   } catch (err) {
     return {
@@ -349,6 +362,157 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
       failed: true,
     }
   }
+}
+
+/**
+ * 音乐洗版执行：对范围内的同曲多版本分组择优，删除或移动劣版。
+ * - 删除策略与库内文件操作一致走 removeMusicFile（fs.unlink，仅音乐根内）；
+ * - 「移动」策略把劣版移入同级「_washed」目录并登记扫描，不删数据；
+ * - 规则无法分出胜负时整组保留；演练模式只统计不写盘。
+ */
+async function washScopedSongs(
+  ctx: SubtaskContext,
+  locals: Song[],
+  rootAbs: string | null,
+): Promise<RunLogEntry[]> {
+  const entries: RunLogEntry[] = []
+  if (!rootAbs) {
+    entries.push(entry('warn', 'organize', '音乐洗版：无法确认音乐根目录，跳过'))
+    return entries
+  }
+  const groups = groupWashCandidates(locals)
+  if (groups.length === 0) {
+    entries.push(entry('info', 'organize', '音乐洗版：范围内没有同曲多版本，无需处理'))
+    return entries
+  }
+
+  const settings = ctx.settings as SongWashSettings
+  const moveMode = settings.deleteStrategy === '移动'
+  entries.push(
+    entry(
+      'info',
+      'organize',
+      `音乐洗版：${groups.length} 组同曲多版本；策略 ${moveMode ? '移动劣版到 _washed' : '删除劣版'}`,
+    ),
+  )
+
+  let washed = 0
+  let washedBytes = 0
+  let failed = 0
+  const skipped = 0
+  let processed = 0
+  const touchedDirs = new Set<string>()
+
+  for (const group of groups) {
+    ctx.reportProgress({ subtask: 'organize', processed, total: groups.length })
+    const { keep, losers } = pickLosers(group, settings)
+    const label = `${keep.title || '未知标题'} — ${keep.artist || '未知艺术家'}`
+    if (losers.length === 0) {
+      entries.push(entry('info', 'organize', `音乐洗版：${label} 规则并列，整组保留`))
+      processed++
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      continue
+    }
+    if (ctx.demo) {
+      entries.push(
+        entry(
+          'info',
+          'organize',
+          `音乐洗版（演练）：${label} 保留 ${pathBasename(keep.file_path)}，将处置 ${losers.length} 个劣版`,
+        ),
+      )
+      for (const loser of losers.slice(0, 5)) {
+        entries.push(
+          entry('info', 'organize', `音乐洗版（演练）：劣版 ${pathBasename(loser.file_path)}`),
+        )
+      }
+      if (losers.length > 5) {
+        entries.push(
+          entry('info', 'organize', `音乐洗版（演练）：… 其余 ${losers.length - 5} 项省略`),
+        )
+      }
+      processed++
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      continue
+    }
+
+    for (const loser of losers) {
+      const abs = toAbsolutePath(loser.file_path, rootAbs)
+      try {
+        if (moveMode) {
+          const dir = pathDirname(abs)
+          const target = joinPath(toAbsolutePath('_washed', rootAbs), pathBasename(abs))
+          // 同名冲突不覆盖：追加时间戳重命名
+          const finalTarget = (await musicFileExists(target, rootAbs))
+            ? joinPath(toAbsolutePath('_washed', rootAbs), `${Date.now()}-${pathBasename(abs)}`)
+            : target
+          await renameMusicFile(abs, finalTarget, rootAbs)
+          touchedDirs.add(toAbsolutePath('_washed', rootAbs))
+          touchedDirs.add(dir)
+        } else {
+          await removeMusicFile(abs, rootAbs)
+        }
+        washed++
+        washedBytes += loser.file_size || 0
+      } catch (err) {
+        failed++
+        entries.push(
+          entry(
+            'warn',
+            'organize',
+            `音乐洗版：处置失败 ${pathBasename(loser.file_path)}（${err instanceof Error ? err.message : String(err)}）`,
+          ),
+        )
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    }
+    entries.push(
+      entry(
+        'info',
+        'organize',
+        `音乐洗版：${label} 保留 ${pathBasename(keep.file_path)}，处置 ${losers.length} 个劣版`,
+      ),
+    )
+    processed++
+  }
+
+  if (washed > 0 || failed > 0) {
+    const sizeNote = washedBytes > 0 ? `，释放 ${(washedBytes / 1024 / 1024).toFixed(1)} MB` : ''
+    entries.push(
+      entry(
+        failed > 0 && washed === 0 ? 'warn' : 'success',
+        'organize',
+        `音乐洗版完成：${washed} 已处置${sizeNote}，${failed} 失败，${skipped} 跳过`,
+      ),
+    )
+    // 删除/移动改变了目录内容：登记扫描同步宿主数据库
+    try {
+      const batch = await recordLibraryChanges({
+        directories: [...touchedDirs],
+        musicRoot: rootAbs,
+        message: '音乐洗版已处置劣版文件，等待扫描同步曲库记录',
+      })
+      entries.push(
+        entry(
+          batch.status === 'error' ? 'error' : 'info',
+          'organize',
+          batch.status === 'error'
+            ? `洗版扫描通知失败：${batch.lastError ?? batch.message}`
+            : '已请求扫描洗版涉及的目录，同步宿主曲库记录',
+        ),
+      )
+    } catch (err) {
+      entries.push(
+        entry(
+          'warn',
+          'organize',
+          `洗版扫描登记失败，请手动扫描：${err instanceof Error ? err.message : String(err)}`,
+        ),
+      )
+    }
+  }
+
+  return entries
 }
 
 /* ---------- 切割 CUE 音轨（ffmpeg 按 INDEX 01 逐轨拆分） ---------- */

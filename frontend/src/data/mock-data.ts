@@ -3,26 +3,6 @@
    ============================================================ */
 
 import type { FolderNode, Track } from '@/data/library'
-import { MOCK_ENABLED } from '@/lib/api'
-
-/**
- * 未实装控件（如「音乐洗版」）的门控：
- * - mock 演示模式 → 启用控件，用演示数据走通交互；
- * - 生产 / 联调 dev server → 禁用并标注「未实装」。
- *
- * 常量而非函数：MOCK_ENABLED 本身可被 rollup 常量折叠，
- * 这里保持顶层字面量表达式让生产构建剔除 mock 分支引用。
- */
-export const SHOW_UNIMPLEMENTED_AS_MOCK: boolean = MOCK_ENABLED
-
-/** mock 演示模式下未实装控件的公共属性（启用），生产环境为禁用 + 未实装标注 */
-const unimplemented = (hint?: string) =>
-  SHOW_UNIMPLEMENTED_AS_MOCK
-    ? { disabled: false, hint }
-    : {
-        disabled: true,
-        hint: hint ? `${hint}（本版未实装）` : '本版未实装：整理只移动文件，不会删除重复文件',
-      }
 
 export const LIBRARY_ROOT = '/volume1/媒体库/音乐'
 
@@ -895,17 +875,17 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       kind: 'switch',
       key: 'songWash',
       label: '音乐洗版',
+      hint: '整理时对同曲目的多个版本按规则择优保留，处置（删除或移动）劣版',
       group: '音乐洗版',
       groupToggle: true,
       defaultValue: false,
-      ...unimplemented('整理时对同曲目的多个版本按规则择优保留'),
     },
     {
       kind: 'multiselect',
       key: 'formatPriority',
       label: '格式优先级',
+      hint: '按优先顺序保留最优格式的版本',
       group: '音乐洗版',
-      ...unimplemented('按优先顺序保留最优格式的版本'),
       options: [
         'FLAC',
         'WAV',
@@ -930,8 +910,8 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       kind: 'select',
       key: 'sizeRule',
       label: '文件大小规则',
+      hint: '比特数多者视为优版（未知大小时该维度不参与比较）',
       group: '音乐洗版',
-      ...unimplemented(),
       options: ['删除较大文件', '删除较小文件', '不判断'],
       defaultValue: '删除较小文件',
     },
@@ -939,8 +919,8 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       kind: 'select',
       key: 'bitrateRule',
       label: '比特率规则',
+      hint: '比特率高者视为优版（未知比特率时不参与比较）',
       group: '音乐洗版',
-      ...unimplemented(),
       options: ['删除较大比特率', '删除较小比特率', '不判断'],
       defaultValue: '删除较小比特率',
     },
@@ -948,8 +928,8 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       kind: 'select',
       key: 'sampleRule',
       label: '采样率/位深规则',
+      hint: '采样率高者视为优版（未知采样率时不参与比较）',
       group: '音乐洗版',
-      ...unimplemented(),
       options: ['删除较大采样率', '删除较小采样率', '不判断'],
       defaultValue: '不判断',
     },
@@ -957,8 +937,8 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       kind: 'select',
       key: 'nameRule',
       label: '文件名规则',
+      hint: '文件名含「副本/复制品/copy/dup」等标记的版本视为劣版',
       group: '音乐洗版',
-      ...unimplemented(),
       options: ['删除含有后缀名', '删除不含后缀名', '不判断'],
       defaultValue: '不判断',
     },
@@ -966,8 +946,8 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       kind: 'select',
       key: 'deleteStrategy',
       label: '删除策略',
+      hint: '劣版处置方式：「删除」直接移除文件，「移动」移入曲库根的 _washed 目录',
       group: '音乐洗版',
-      ...unimplemented('被判定为劣版的重复文件如何处置'),
       options: ['删除', '移动'],
       defaultValue: '删除',
     },
