@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ComponentType } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import {
   Clapperboard,
   Database,
@@ -131,10 +131,25 @@ function clampNumber(raw: string, min: number, max: number, fallback: number): n
   return Math.min(max, Math.max(min, Math.round(parsed)))
 }
 
+/** 帮助文案中的外链：新标签页打开，样式与 muted 帮助文本协调 */
+function ExtLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary"
+      onClick={(event) => event.stopPropagation()}
+    >
+      {children}
+    </a>
+  )
+}
+
 /** 凭据字段的展示元信息（key 与后端 CREDENTIAL_FIELDS 白名单一一对应） */
 const CRED_FIELD_META: Record<
   string,
-  { label: string; placeholder: string; type: 'text' | 'password'; help?: string }
+  { label: string; placeholder: string; type: 'text' | 'password'; help?: ReactNode }
 > = {
   cookie: {
     label: 'Cookie',
@@ -146,7 +161,15 @@ const CRED_FIELD_META: Record<
     label: 'Client ID',
     placeholder: 'Spotify 应用 Client ID',
     type: 'text',
-    help: '在 Spotify Developer Dashboard 创建应用后获取',
+    help: (
+      <>
+        在{' '}
+        <ExtLink href="https://developer.spotify.com/dashboard">
+          Spotify Developer Dashboard
+        </ExtLink>{' '}
+        创建应用后获取
+      </>
+    ),
   },
   clientSecret: {
     label: 'Client Secret',
@@ -1442,7 +1465,11 @@ export function SettingsPage() {
                           </span>
                         </span>
                         <span className="text-[10.5px] leading-4 text-muted-foreground/80">
-                          用指纹反查歌名、歌手与专辑；在 acoustid.org 注册应用后获取
+                          用指纹反查歌名、歌手与专辑；在{' '}
+                          <ExtLink href="https://acoustid.org/new-application">
+                            acoustid.org
+                          </ExtLink>{' '}
+                          注册应用后获取
                         </span>
                       </span>
                       <Input

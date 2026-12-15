@@ -117,32 +117,30 @@ export function hasAcoustIdKey(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
 }
 
-/** 校验 AcoustID client key：该服务没有专门的 key 校验接口，
- *  用一个格式合法但必然不存在的指纹探一次——只有 code 4 表示「key 无效」，
- *  其它错误码（如 code 3 指纹无效）说明 key 已被服务端接受 */
+/** 校验 AcoustID client key：只带 client + format 探一次。
+ *  缺 duration/fingerprint 时服务端返回 HTTP 200 + error code 1（缺参数），
+ *  说明 key 已被接受；key 无效则返回 error code 4。
+ *  不能伪造指纹探测：指纹与 duration 不匹配时服务端直接回 HTTP 400，
+ *  会导致测试误报（此前实测命中）。 */
 export async function verifyAcoustIdKey(
   apiKey: string,
   timeoutMs = 15000,
 ): Promise<{ ok: boolean; message: string }> {
   const key = apiKey.trim()
   if (!key) return { ok: false, message: '未填写 API 密钥' }
-  const params = new URLSearchParams({
-    client: key,
-    format: 'json',
-    duration: '30',
-    fingerprint: 'AQADtEmiVkkSRUkS',
-  })
+  const params = new URLSearchParams({ client: key, format: 'json' })
   try {
     const res = await fetch(`${ACOUSTID_ENDPOINT}?${params.toString()}`, {
       headers: timeoutHeaders(timeoutMs),
     })
+    if (res.status === 400) return { ok: false, message: 'API 密钥无效，请到 acoustid.org 核对' }
     if (!res.ok) return { ok: false, message: `AcoustID 返回 HTTP ${res.status}` }
     const data = (await res.json()) as {
-      status?: string
       error?: { code?: number; message?: string }
     }
     if (data.error?.code === 4)
       return { ok: false, message: 'API 密钥无效，请到 acoustid.org 核对' }
+    // code 1 = 缺参数，说明 key 已被服务端接受
     return { ok: true, message: 'API 密钥有效' }
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : String(err) }
