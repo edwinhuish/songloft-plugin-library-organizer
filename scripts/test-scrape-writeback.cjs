@@ -104,21 +104,16 @@ async function main() {
     false,
     ['网易云音乐'],
     {},
-    false,
   )
-  check('关闭写回时不更新歌曲', updateCalls === 0, updateCalls)
+  check('正式运行更新一次歌曲', updateCalls === 1, updateCalls)
   check(
-    '关闭写回仍报告命中',
+    '命中后报告检索来源',
     outcome.entries.some((e) => e.message.includes('← 网易云音乐')),
   )
-  check('摘要明确仅记录', outcome.entries.at(-1).message.includes('已关闭写回'))
+  check('摘要报告更新数', outcome.entries.at(-1).message.includes('1 更新'))
 
-  outcome = await scrape.runScrapeSubtask(songs, settings, options, true, ['网易云音乐'], {}, true)
-  check('演练且允许写回也不更新歌曲', updateCalls === 0, updateCalls)
-
-  outcome = await scrape.runScrapeSubtask(songs, settings, options, false, ['网易云音乐'], {}, true)
-  check('正式运行且允许写回时更新一次', updateCalls === 1, updateCalls)
-  check('正式写回摘要报告更新', outcome.entries.at(-1).message.includes('1 更新'))
+  outcome = await scrape.runScrapeSubtask(songs, settings, options, true, ['网易云音乐'], {})
+  check('演练时不更新歌曲', updateCalls === 1, updateCalls) // 演练不额外写回，计数不变
 
   def.search = originalSearch
   console.log(`\n${pass} passed, ${fail} failed`)

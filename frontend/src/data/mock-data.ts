@@ -669,9 +669,10 @@ export type SubtaskSettingsMeta = SubtaskMeta & {
 export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
   copy: [
     {
-      kind: 'directory',
+      kind: 'text',
       key: 'targetDir',
       label: '目标目录',
+      hint: '填写绝对路径（如 /volume1/backup/music 或 D:\\Backup\\Music）；不能是音乐库内的相对路径',
       placeholder: '/volume1/backup/music',
     },
     {
@@ -859,7 +860,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       key: 'rootDir',
       label: '根目录',
       // 宿主 organize 只接受相对 music_path 的目标，因此仅支持音乐根内子目录
-      hint: '整理后的文件落到该目录下；填写音乐库内子目录（相对曲库根，如「摇滚」），留空或其它值按音乐库根目录处理',
+      hint: '整理后的文件落到该目录下；相对曲库根选择，留空表示音乐库根目录',
       placeholder: '摇滚/未分类',
     },
     {
@@ -1188,7 +1189,7 @@ export const initialTasks: ScheduleTask[] = [
     id: 'task-1',
     name: '下载目录自动入库',
     enabled: true,
-    directory: '/volume1/媒体库/音乐/待整理',
+    directory: '待整理',
     schedule: { kind: 'daily', time: '02:00' },
     subtasks: ['garbled', 'split-cue', 'scrape', 'organize'],
     subtaskOrder: [
@@ -1213,7 +1214,7 @@ export const initialTasks: ScheduleTask[] = [
         sameDirAsAlbum: true,
       },
       organize: {
-        rootDir: '/volume1/媒体库/音乐',
+        rootDir: '',
         levels: ['专辑艺术家', '专辑'],
         formatPriority: ['FLAC', 'WAV', 'AIFF', 'APE', 'M4A', 'MP3', 'OGG'],
         sizeRule: '删除较小文件',
@@ -1229,7 +1230,7 @@ export const initialTasks: ScheduleTask[] = [
     id: 'task-2',
     name: '新专辑匹配与简繁统一',
     enabled: true,
-    directory: '/volume1/媒体库/音乐/华语流行',
+    directory: '华语流行',
     schedule: { kind: 'weekly', weekdays: [1, 4], time: '03:00' },
     subtasks: ['zh-convert', 'scrape', 'organize'],
     subtaskOrder: [
@@ -1252,7 +1253,7 @@ export const initialTasks: ScheduleTask[] = [
     id: 'task-3',
     name: 'NAS 备份到移动硬盘',
     enabled: false,
-    directory: '/volume1/媒体库/音乐',
+    directory: '',
     schedule: { kind: 'monthly', days: [1, 15], time: '03:30' },
     subtasks: ['copy'],
     subtaskOrder: [
@@ -1272,7 +1273,7 @@ export const initialTasks: ScheduleTask[] = [
     id: 'task-4',
     name: '现场录音声纹补全',
     enabled: true,
-    directory: '/volume1/媒体库/音乐/古典音乐/影视原声',
+    directory: '古典音乐/影视原声',
     schedule: { kind: 'interval', every: 1, unit: 'hour' },
     subtasks: ['voiceprint', 'scrape'],
     subtaskOrder: [

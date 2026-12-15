@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { FolderOpen } from 'lucide-react'
+import { FolderOpen, FolderTree } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { Input } from '@/components/ui/input'
 import { isKnownDirectory, suggestDirectories } from '@/lib/library'
-import { useFolderPaths } from '@/lib/use-folder-paths'
+import { useFolderRelPaths } from '@/lib/use-folder-paths'
 import { cn } from '@/lib/utils'
 
 /** 下拉最大高度（px），空间不足时按可用空间收缩 */
@@ -37,6 +37,8 @@ type MenuBox = {
  * 目录输入框：输入或聚焦时按路径补全展开候选目录，
  * 下拉默认向下展开，视口下方空间不足时自动向上翻转。
  *
+ * 候选为相对曲库根的目录路径（含空串=音乐库根目录），由前端补充根目录选项。
+ *
  * 下拉通过 portal 渲染到 body 并采用 fixed 定位，
  * 这样放在任意 `overflow-*` 容器（如子任务设置弹窗的滚动区）里都不会被裁切。
  */
@@ -53,7 +55,7 @@ export function DirectoryInput({
   const [open, setOpen] = useState(false)
   const [menu, setMenu] = useState<MenuBox | null>(null)
 
-  const paths = useFolderPaths()
+  const paths = useFolderRelPaths()
   const suggestions = useMemo(() => suggestDirectories(paths, value), [paths, value])
   const knownDirectory = useMemo(() => isKnownDirectory(paths, value), [paths, value])
   // 选中叶子目录时虽无候选，仍保持下拉展开并给出空态提示
@@ -185,6 +187,23 @@ export function DirectoryInput({
             onMouseDown={(event) => event.preventDefault()}
           >
             <ul id={listId} role="listbox" aria-label="候选目录">
+              <li>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={value === ''}
+                  onClick={() => select('')}
+                  className={cn(
+                    'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none select-none',
+                    'hover:bg-accent focus-visible:bg-accent',
+                  )}
+                >
+                  <FolderTree className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} />
+                  <span className="min-w-0 flex-1 truncate font-mono text-[12px]">
+                    音乐库根目录
+                  </span>
+                </button>
+              </li>
               {suggestions.length === 0 ? (
                 <li className="px-2.5 py-2 text-[11.5px] text-muted-foreground">
                   该目录下没有子目录

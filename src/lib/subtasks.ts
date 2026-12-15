@@ -6,7 +6,12 @@
 import type { Song } from '@songloft/plugin-sdk'
 import { hasAcoustIdKey, lookupAcoustId } from './acoustid'
 import type { AcoustIdMatch } from './acoustid'
-import { copyMusicFiles, listMusicFilesRecursively, validateCopyPlan } from './copy-files'
+import {
+  copyMusicFiles,
+  isPathWithin,
+  listMusicFilesRecursively,
+  validateCopyPlan,
+} from './copy-files'
 import type { CopyConflictPolicy } from './copy-files'
 import { splitCueFile } from './cue'
 import { repairGarbledText } from './garbled'
@@ -14,6 +19,7 @@ import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
 import { recordLibraryChanges, requestDirectoryScan } from './library-sync'
 import { normalizeFileLoudness, parseLoudnessSettings } from './loudness'
 import {
+  isAbsolutePath,
   isSafeLibraryRelative,
   isSongInTaskDirectory,
   resolveMusicRoot,
@@ -115,9 +121,15 @@ const copyAdapter: SubtaskAdapter = async (ctx) => {
     }
     const rawTarget =
       typeof ctx.settings.targetDir === 'string' ? ctx.settings.targetDir.trim() : ''
-    if (!rawTarget)
-      throw new Error('请填写独立的目标目录（可以是音乐库内目录或已授权的外部备份目录）')
+    if (!rawTarget) throw new Error('请填写目标目录（绝对路径，如 /volume1/backup/music）')
+    // 目标目录必须是绝对路径：相对路径会被拼进音乐根，容易误把备份写回曲库
     const targetAbs = toAbsolutePath(rawTarget, rootAbs)
+    if (!isAbsolutePath(targetAbs)) {
+      throw new Error(`目标目录必须是绝对路径（当前为「${rawTarget}」），不能是音乐库内相对路径`)
+    }
+    if (isPathWithin(targetAbs, rootAbs)) {
+      throw new Error('目标目录不能位于音乐库内，请填写音乐库以外的绝对路径')
+    }
 
     const files = await listMusicFilesRecursively(sourceRel)
     if (files.length === 0) {

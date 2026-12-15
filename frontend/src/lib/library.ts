@@ -72,6 +72,11 @@ export function listFolderPaths(root: FolderNode): string[] {
   return flattenFolders(root).map((folder) => folder.path)
 }
 
+/** 全部已知目录的曲库相对路径（去掉 music:// 前缀；根节点为空串），深度优先顺序 */
+export function listFolderRelPaths(root: FolderNode): string[] {
+  return flattenFolders(root).map((folder) => folder.path.replace(/^music:\/\//, ''))
+}
+
 /**
  * 目录输入补全建议：**始终只列一层**，不展开更深的子孙目录。
  * - 输入落在某个已知目录之内（或正好等于它）→ 返回该目录**直接**子目录中匹配输入的那些；

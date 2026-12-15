@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchLibraryTree } from '@/lib/api'
-import { listFolderPaths } from '@/lib/library'
+import { listFolderPaths, listFolderRelPaths } from '@/lib/library'
 
 /**
  * 曲库全部目录路径（深度优先）。
@@ -40,7 +40,36 @@ export function useFolderPaths(): string[] {
       .then((next) => {
         if (alive) setPaths(next)
       })
-      // 补全候选拿不到时退化为「无候选」，不影响用户手输路径
+      .catch(() => {
+        if (alive) setPaths([])
+      })
+    return () => {
+      alive = false
+    }
+  }, [revision])
+
+  useEffect(() => {
+    const reload = () => setRevision((value) => value + 1)
+    listeners.add(reload)
+    return () => {
+      listeners.delete(reload)
+    }
+  }, [])
+
+  return paths
+}
+
+/** 曲库相对路径版补全（去掉 music:// 前缀；含空串根目录），供「整理文件」等库内目标使用 */
+export function useFolderRelPaths(): string[] {
+  const [paths, setPaths] = useState<string[]>(() => [])
+  const [revision, setRevision] = useState(0)
+
+  useEffect(() => {
+    let alive = true
+    fetchLibraryTree()
+      .then((res) => {
+        if (alive) setPaths(listFolderRelPaths(res.tree))
+      })
       .catch(() => {
         if (alive) setPaths([])
       })
