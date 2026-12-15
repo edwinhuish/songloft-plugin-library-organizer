@@ -11,7 +11,7 @@ import {
 } from './folder-scope'
 import type { FolderScope } from './folder-scope'
 import { getHostScanExcludes, isExcludedByHost } from './host-scan-config'
-import { normalizePath } from './music-root'
+import { buildTrackPathVariants, normalizePath, resolveMusicRoot } from './music-root'
 import type { FolderNode, LibraryTrack } from './types'
 import { formatFromFilename } from './types'
 
@@ -257,16 +257,16 @@ async function mergeTracks(
   entries: ScanEntry[],
   folderIdOf: (relPath: string) => string,
 ): Promise<LibraryTrack[]> {
-  // 宿主歌曲按路径变体建索引：file_path 形如 music/Album/01.mp3（相对音乐目录，
-  // 首段即音乐目录名）；扫描条目 relPath 是 music:// 根相对路径（Album/01.mp3，
-  // 因为根就是音乐目录本身）。两者只差首段目录名，各存一份。
+  // 宿主歌曲按路径变体建索引：file_path 可能是绝对路径（宿主扫描保存的
+  // filepath.Join(musicPath,...)）、相对形式（music/Album/01.mp3，首段是音乐
+  // 目录名）或带 music:// 前缀。扫描条目 relPath 是音乐根相对路径（Album/01.mp3）。
+  // 用 buildTrackPathVariants 生成所有等价形式，覆盖绝对/相对两种宿主实现。
+  const rootAbs = await resolveMusicRoot()
   const hostByPath = new Map<string, HostSongLike>()
   for (const s of hostSongs) {
-    const fp = normalizePath(s.filePath)
-    hostByPath.set(fp, s)
-    hostByPath.set(`music://${fp}`, s)
-    const slash = fp.indexOf('/')
-    if (slash > 0) hostByPath.set(fp.slice(slash + 1), s)
+    const variants = buildTrackPathVariants([s.filePath], rootAbs)
+    for (const v of variants) hostByPath.set(normalizePath(v), s)
+    hostByPath.set(`music://${normalizePath(s.filePath)}`, s)
   }
 
   const tracks: LibraryTrack[] = []

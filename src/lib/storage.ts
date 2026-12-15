@@ -228,6 +228,54 @@ export async function setTasks(value: ScheduleTask[]): Promise<void> {
   await writeJson(STORAGE_KEYS.tasks, value)
 }
 
+/** 任务读改写串行链：调度器回写 lastRunAt、执行器结束回写与路由层编辑/删除共用，避免旧快照覆盖并发修改 */
+let tasksWriteChain: Promise<unknown> = Promise.resolve()
+
+/**
+ * 在串行链内严格读最新任务清单并只更新指定任务：
+ * 调度器/执行器回写状态不会把路由层期间新增、删除或编辑的任务覆盖掉。
+ * updater 返回 null 表示该任务已被删除，不写回。
+ */
+export function updateTaskById(
+  taskId: string,
+  updater: (task: ScheduleTask) => ScheduleTask | null,
+): Promise<ScheduleTask | null> {
+  const op = async (): Promise<ScheduleTask | null> => {
+    const tasks = await getTasksStrict()
+    const idx = tasks.findIndex((t) => t.id === taskId)
+    if (idx < 0) return null
+    const next = updater(tasks[idx])
+    if (!next) return null
+    tasks[idx] = next
+    await setTasks(tasks)
+    return next
+  }
+  const next = tasksWriteChain.then(op, op)
+  tasksWriteChain = next.then(
+    () => undefined,
+    () => undefined,
+  )
+  return next
+}
+
+/** 在串行链内严格读最新任务清单并整体变更（新增/修改/删除的读改写路径共用） */
+export function mutateTasks(
+  mutator: (tasks: ScheduleTask[]) => Promise<ScheduleTask[] | void> | ScheduleTask[] | void,
+): Promise<void> {
+  const op = async (): Promise<void> => {
+    const tasks = await getTasksStrict()
+    const result = await mutator(tasks)
+    const next = Array.isArray(result) ? result : tasks
+    await setTasks(next)
+  }
+  const next = tasksWriteChain.then(op, op)
+  tasksWriteChain = next.then(
+    () => undefined,
+    () => undefined,
+  )
+  return next
+}
+
 /** 任务运行历史：按任务 id 分键存，单键过大风险低 */
 export type RunHistory = Record<string, ScheduleTaskRunSummary[]>
 

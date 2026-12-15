@@ -79,16 +79,24 @@ async function appendLine(file: string, record: JsonlRecord): Promise<void> {
 async function readAndRotate(file: string, keep: number): Promise<JsonlRecord[]> {
   try {
     const raw = await songloft.fs.readFile(file, { encoding: 'utf8' })
-    // 快速通道：UTF-8 字节 ≤ 3×UTF-16 长度，长度低于上限 1/3 时必不超限，跳过精确度量
+    const lines = raw
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '')
+    // 快速通道：UTF-8 字节 ≤ 3×UTF-16 长度，长度低于字节上限 1/3 时必不超限，
+    // 只需按保留条数裁剪行数（仍可能触发重写，例如历史上 keep 被调小过）
     if (raw.length < MAX_FILE_BYTES / 3) {
-      return raw
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line !== '')
+      const start = Math.max(0, lines.length - keep)
+      if (start > 0) {
+        await songloft.fs.writeFile(file, `${lines.slice(start).join('\n')}\n`, {
+          encoding: 'utf8',
+        })
+      }
+      return lines
+        .slice(start)
         .map(parseLineSafe)
         .filter((record): record is JsonlRecord => record !== null)
     }
-    const lines = raw.split('\n').filter((line) => line.trim() !== '')
     const lengths = lines.map((line) => utf8ByteLength(line) + 1)
     let acc = lengths.reduce((sum, n) => sum + n, 0)
     let start = Math.max(0, lines.length - keep)
@@ -170,6 +178,34 @@ export async function clearActivityLogs(): Promise<void> {
     await songloft.fs.unlink(ACTIVITY_FILE)
   } catch {
     // 文件不存在视为已清空
+  }
+}
+
+/** 清空单个任务的运行日志文件（文件不存在视为已清空） */
+export async function clearTaskRunLogs(taskId: string): Promise<void> {
+  try {
+    await songloft.fs.unlink(taskLogFile(taskId))
+  } catch {
+    // 文件不存在视为已清空
+  }
+}
+
+/** 清空全部任务的运行日志文件 */
+export async function clearAllTaskRunLogs(): Promise<void> {
+  try {
+    const entries = await songloft.fs.readdir(LOG_DIR)
+    for (const entry of entries) {
+      const name = typeof entry === 'string' ? entry : entry.name
+      if (name && /^task-.+\.jsonl$/.test(name)) {
+        try {
+          await songloft.fs.unlink(`${LOG_DIR}/${name}`)
+        } catch {
+          // 单文件失败不阻塞其余清理
+        }
+      }
+    }
+  } catch {
+    // 目录不存在视为已清空
   }
 }
 

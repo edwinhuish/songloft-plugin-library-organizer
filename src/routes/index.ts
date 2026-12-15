@@ -13,6 +13,8 @@ import { invalidateHostSongsCache, listAllHostSongs } from '../lib/host-songs'
 import { retryLibrarySync } from '../lib/library-sync'
 import {
   clearActivityLogs,
+  clearAllTaskRunLogs,
+  clearTaskRunLogs,
   initLogger,
   logActivity,
   readActivityLogs,
@@ -35,7 +37,6 @@ import {
   getSourceOptionsMap,
   getSources,
   getTasks,
-  getTasksStrict,
   setAcoustIdKey,
   setGeneralSettings,
   setSongMeta,
@@ -43,7 +44,7 @@ import {
   setRunHistory,
   setSourceCredentials,
   setSources,
-  setTasks,
+  mutateTasks,
 } from '../lib/storage'
 import type { SongMeta } from '../lib/storage'
 import { NETEASE_LYRIC_FORMATS } from '../lib/types'
@@ -204,50 +205,199 @@ function route(
   routes.push({ method, test: pattern, handler })
 }
 
-/* ---------- 封面代理 / 歌曲元数据更新 ---------- */
+/* ---------- 封面代理 / 自定义封面 / 歌曲元数据更新 ---------- */
 
-/** 宿主 songs.update 的字段类型（SDK 未导出该 interface，从方法签名反推） */
-type SongUpdateFields = Parameters<typeof songloft.songs.update>[1]
+/** 插件数据目录内自定义封面存储路径（fs 数据目录相对路径） */
+function customCoverPath(id: number): string {
+  return `covers/${id}.img`
+}
+
+/** 自定义封面是否已存在（文件内容为 latin1 图片字节，供 serveFile 直发） */
+async function hasCustomCover(id: number): Promise<boolean> {
+  try {
+    return await songloft.fs.exists(customCoverPath(id))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 原始字节串 → latin1 字符串（每字符 ≤ 0xFF）。
+ * 用于把图片字节写进宿主 fs 的文件：Go 侧按字节写出时与原始图片完全一致，
+ * 从而可以交给 serveFile 由 Go 层按正确 Content-Type 直发，不再经 JS 字符串 body。
+ */
+function bytesToLatin1(bytes: Uint8Array): string {
+  let out = ''
+  for (const b of bytes) out += String.fromCharCode(b)
+  return out
+}
+
+/** 宿主封面缓存目录内文件（避免每次请求都重新抓取） */
+function cachedCoverPath(id: number): string {
+  return `covers/host-${id}.img`
+}
+
+/**
+ * 抓取宿主封面并写入插件数据目录，返回可供 serveFile 直发的相对路径。
+ * 宿主封面端点需要插件 token，这里由插件自己带 Authorization 拉取，
+ * 浏览器端永远看不到 token。抓取失败返回 null。
+ */
+async function cacheHostCover(id: number, url: string): Promise<string | null> {
+  const dest = cachedCoverPath(id)
+  try {
+    if (await songloft.fs.exists(dest)) return dest
+    const host = (await songloft.plugin.getHostUrl()).replace(/\/+$/, '')
+    const token = await songloft.plugin.getToken()
+    const res = await fetch(`${host}/${url.replace(/^\/+/, '')}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    if (!res.ok) return null
+    const blob = await res.blob()
+    const buf = new Uint8Array(await blob.arrayBuffer())
+    if (buf.length === 0) return null
+    await songloft.fs.mkdir('covers', { recursive: true })
+    await songloft.fs.writeFile(dest, bytesToLatin1(buf), { encoding: 'utf8' })
+    return dest
+  } catch {
+    return null
+  }
+}
 
 /**
  * 封面代理：宿主歌曲的 cover_url 需要鉴权，浏览器 <img> 无法带 Authorization
- * 头（401）。插件 HTTP 响应 body 只支持字符串（宿主 Go 侧 HTTPResponseData
- * 的 Body 为 string），无法直接转发图片字节，因此 302 跳转到宿主封面端点：
- * 指向宿主的地址追加插件 token 的 query 形式（与宿主 serveFile 转发 play
- * 端点同一模式），由宿主直接向浏览器下发字节；第三方 CDN 地址原样跳转。
+ * 头（401）。用户上传过自定义封面时用 serveFile 直发该文件；否则由插件带 token
+ * 抓取宿主封面缓存到数据目录，再用 serveFile 直发（拿不到时退回直接跳转）。
+ * 第三方 CDN 地址原样 302 且不附加任何 token。
  * 本路由在 plugin.json publicPaths 中声明，免 JWT 访问。
  */
 route('GET', '/api/cover/:id', async (req) => {
   const match = req.path.match(/^\/api\/cover\/([^/]+)$/)
   const id = match ? Number.parseInt(match[1] ?? '', 10) : NaN
   if (!Number.isFinite(id)) return jsonResponse({ error: 'bad id' }, 400)
+  if (await hasCustomCover(id)) {
+    return {
+      statusCode: 200,
+      headers: { 'Cache-Control': 'no-cache' },
+      serveFile: { filePath: customCoverPath(id) },
+    }
+  }
   try {
     const song = await songloft.songs.getById(id)
     if (!song?.cover_url) return jsonResponse({ error: 'cover not found' }, 404)
 
-    const hostUrl = (await songloft.plugin.getHostUrl()).replace(/\/+$/, '')
     let url = song.cover_url
+    // 绝对地址指向宿主自身时转相对（可能是 localhost 等内部主机名），
+    // 让请求走插件侧抓取；第三方 CDN 原样跳转
     if (/^https?:\/\//i.test(url)) {
-      // 绝对地址：宿主自身的绝对 URL（可能是 localhost 等内部主机名）转相对，
-      // 让浏览器按当前请求的 host 解析；第三方 CDN 原样放行
-      if (url.startsWith(hostUrl)) url = url.slice(hostUrl.length) || '/'
-    } else {
-      url = `/${url.replace(/^\/+/, '')}`
+      const hostUrl = (await songloft.plugin.getHostUrl()).replace(/\/+$/, '')
+      if (!url.startsWith(hostUrl)) {
+        return {
+          statusCode: 302,
+          headers: { Location: url, 'Cache-Control': 'private, max-age=3600' },
+          body: '',
+        }
+      }
+      url = url.slice(hostUrl.length) || '/'
     }
-    // 相对路径必然指向宿主自身，追加插件 token 的 query 形式；第三方 CDN 不外泄
-    if (url.startsWith('/')) {
-      const token = await songloft.plugin.getToken()
-      url += `${url.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(token)}`
+    const cached = await cacheHostCover(id, url)
+    if (cached) {
+      return {
+        statusCode: 200,
+        headers: { 'Cache-Control': 'private, max-age=3600' },
+        serveFile: { filePath: cached },
+      }
     }
+    // 抓取失败：退回宿主原始地址，由浏览器直接请求（不带 token，宿主会 401）
     return {
       statusCode: 302,
-      headers: { Location: url, 'Cache-Control': 'private, max-age=3600' },
+      headers: { Location: `/${url.replace(/^\/+/, '')}`, 'Cache-Control': 'no-store' },
       body: '',
     }
   } catch {
     // 宿主对不存在的歌曲可能直接抛错而非返回 null
     return jsonResponse({ error: 'cover not found' }, 404)
   }
+})
+
+/** 宿主 songs.update 的字段类型（SDK 未导出该 interface，从方法签名反推） */
+type SongUpdateFields = Parameters<typeof songloft.songs.update>[1]
+
+/**
+ * base64 → 原始字节串（每字符一个字节，必要时取低 8 位）。
+ * 宿主 fs 只有 utf8/base64 两种编码，且 serveFile 只按路径直发文件，
+ * 因此封面文件以 latin1 字节串落盘，由 serveFile 交给 Go 层直发。
+ */
+function base64ToBytes(b64: string): Uint8Array {
+  const clean = b64.replace(/[^A-Za-z0-9+/=]/g, '')
+  const out: number[] = []
+  let bits = 0
+  let acc = 0
+  for (const ch of clean) {
+    if (ch === '=') break
+    const v = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.indexOf(ch)
+    if (v < 0) continue
+    acc = (acc << 6) | v
+    bits += 6
+    if (bits >= 8) {
+      bits -= 8
+      out.push((acc >> bits) & 0xff)
+    }
+  }
+  return new Uint8Array(out)
+}
+
+/**
+ * 自定义封面上传/替换：body 可以是 JSON `{ dataUrl }`（宿主桥 apiPut 会把
+ * 对象 JSON 序列化），也可以是裸 data:<mime>;base64,<payload> 文本（local 模式）。
+ * 解析后把图片原始字节以 latin1 落盘，GET /api/cover/:id 用 serveFile 直发。
+ */
+const MAX_COVER_BYTES = 8 * 1024 * 1024
+// 路径刻意避开 publicPaths 前缀 /api/cover：宿主 publicPaths 是前缀匹配且不区分
+// HTTP 方法，写接口放在那里会变成匿名可写。封面写入必须带插件认证。
+route('PUT', '/api/covers/:id', async (req) => {
+  const match = req.path.match(/^\/api\/covers\/([^/]+)$/)
+  const id = match ? Number.parseInt(match[1] ?? '', 10) : NaN
+  if (!Number.isFinite(id)) return jsonResponse({ error: 'bad id' }, 400)
+  const song = await songloft.songs.getById(id).catch(() => null)
+  if (!song) return jsonResponse({ error: 'song not found' }, 404)
+  const raw =
+    typeof req.body === 'string'
+      ? req.body
+      : req.body
+        ? utf8BytesToString(req.body as Uint8Array)
+        : ''
+  let bodyText = raw
+  // 宿主桥 apiPut 会把参数 JSON.stringify；后端先尝试按 JSON 解出 dataUrl 字段
+  if (raw.trimStart().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as { dataUrl?: unknown }
+      bodyText = typeof parsed.dataUrl === 'string' ? parsed.dataUrl : ''
+    } catch {
+      bodyText = ''
+    }
+  }
+  const m = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(
+    bodyText.trim(),
+  )
+  if (!m) return jsonResponse({ error: '仅支持 png/jpeg/webp/gif 图片 dataURL' }, 400)
+  // base64 长度近似换算原始字节数，超限拒绝
+  if (Math.floor((m[2].length * 3) / 4) > MAX_COVER_BYTES) {
+    return jsonResponse({ error: '封面图片不能超过 8MB' }, 413)
+  }
+  const bytes = base64ToBytes(m[2])
+  await songloft.fs.writeFile(customCoverPath(id), bytesToLatin1(bytes), { encoding: 'utf8' })
+  // 宿主支持 coverUrl 更新时同步，保证宿主端列表也显示新封面
+  try {
+    await songloft.songs.update(id, { coverUrl: `api/cover/${id}` } as SongUpdateFields)
+  } catch {
+    // 宿主不支持时忽略，插件代理仍生效
+  }
+  await logActivity({
+    level: 'info',
+    source: '曲库工作台',
+    message: `替换歌曲封面「${song.title}」`,
+  })
+  return jsonResponse({ ok: true })
 })
 
 /** 宿主 songs.update 支持的字段中开放给前端的白名单（year/genre/isrc 宿主不开放更新） */
@@ -474,8 +624,10 @@ route('PUT', '/api/songs/:id/meta', async (req) => {
 
 /**
  * 音频下载：宿主文件端点需鉴权，浏览器 <a download> 无法带 Authorization 头
- * （401）。与封面代理同一模式：302 跳转到宿主 play 端点并追加插件 token 的
- * query 形式，由宿主直接向浏览器下发音频字节（支持 Range）。publicPaths 免 JWT。
+ * （401）。这里改用 serveFile 指令让宿主 Go 层直接按路径下发文件（支持
+ * Range），不再 302 到带 access_token 的 play 地址：插件 token 有效期极长，
+ * 放进 Location 会被浏览器历史、代理日志和 Referer 反复带走。
+ * publicPaths 免 JWT，路径本身即下载凭据，故只允许本地歌曲。
  */
 route('GET', '/api/download/:id', async (req) => {
   const match = req.path.match(/^\/api\/download\/([^/]+)$/)
@@ -484,12 +636,10 @@ route('GET', '/api/download/:id', async (req) => {
   try {
     const song = await songloft.songs.getById(id)
     if (!song?.file_path) return jsonResponse({ error: 'not a local song' }, 404)
-    const token = await songloft.plugin.getToken()
-    const url = `/api/v1/songs/${id}/play?access_token=${encodeURIComponent(token)}`
     return {
-      statusCode: 302,
-      headers: { Location: url, 'Content-Disposition': 'attachment' },
-      body: '',
+      statusCode: 200,
+      headers: { 'Content-Disposition': 'attachment' },
+      serveFile: { songId: id },
     }
   } catch {
     return jsonResponse({ error: 'not a local song' }, 404)
@@ -1059,11 +1209,10 @@ route('POST', '/api/tasks', async (req) => {
     schedule: patch.schedule ?? { kind: 'daily', time: '02:00' },
     lastRunAt: null,
   }
-  // 任务增删改都是读改写：storage 读取失败时抛错（请求返回 500），
-  // 而不是把空清单 + 新任务写回抹掉全部已有任务
-  const tasks = await getTasksStrict()
-  tasks.push(task)
-  await setTasks(tasks)
+  // 任务增删改都是读改写：走 storage 的串行链，避免与调度器/执行器的状态回写互相覆盖
+  await mutateTasks((tasks) => {
+    tasks.push(task)
+  })
   await logActivity({
     level: 'info',
     source: '刮削任务',
@@ -1101,41 +1250,51 @@ route('PUT', '/api/tasks/:id', async (req) => {
   if (!id) return jsonResponse({ error: 'bad id' }, 400)
   const body = parseBody(req)
   const patch = sanitizeTaskBody(body)
-  const tasks = await getTasksStrict()
-  const idx = tasks.findIndex((t) => t.id === id)
-  if (idx < 0) return jsonResponse({ error: 'task not found' }, 404)
-  tasks[idx] = { ...tasks[idx], ...patch }
-  await setTasks(tasks)
+  // 读改写走 storage 串行链：只改指定任务，不覆盖期间的新增/删除
+  const updated: ScheduleTask[] = []
+  await mutateTasks((tasks) => {
+    const idx = tasks.findIndex((t) => t.id === id)
+    if (idx < 0) return
+    tasks[idx] = { ...tasks[idx], ...patch }
+    updated.push(tasks[idx])
+  })
+  const current = updated[0]
+  if (!current) return jsonResponse({ error: 'task not found' }, 404)
   await logActivity({
     level: 'info',
     source: '刮削任务',
-    runId: `task-update:${tasks[idx].id}:${Date.now()}`,
-    groupId: `task:${tasks[idx].id}`,
-    groupLabel: tasks[idx].name,
+    runId: `task-update:${current.id}:${Date.now()}`,
+    groupId: `task:${current.id}`,
+    groupLabel: current.name,
     action: 'update',
-    taskId: tasks[idx].id,
-    message: `更新任务「${tasks[idx].name}」`,
+    taskId: current.id,
+    message: `更新任务「${current.name}」`,
   })
-  return jsonResponse({ task: tasks[idx] })
+  return jsonResponse({ task: current })
 })
 
 route('DELETE', '/api/tasks/:id', async (req) => {
   const id = taskIdFromPath(req.path)
   if (!id) return jsonResponse({ error: 'bad id' }, 400)
-  const tasks = await getTasksStrict()
-  const idx = tasks.findIndex((t) => t.id === id)
-  if (idx < 0) return jsonResponse({ error: 'task not found' }, 404)
-  const [removed] = tasks.splice(idx, 1)
-  await setTasks(tasks)
+  const removed: ScheduleTask[] = []
+  await mutateTasks((tasks) => {
+    const idx = tasks.findIndex((t) => t.id === id)
+    if (idx < 0) return
+    removed.push(...tasks.splice(idx, 1))
+  })
+  const target = removed[0]
+  if (!target) return jsonResponse({ error: 'task not found' }, 404)
+  // 任务删除后其运行日志文件不再有归属，同步清理避免残留孤儿 JSONL
+  await clearTaskRunLogs(target.id)
   await logActivity({
     level: 'info',
     source: '刮削任务',
-    runId: `task-delete:${removed.id}:${Date.now()}`,
-    groupId: `task:${removed.id}`,
-    groupLabel: removed.name,
+    runId: `task-delete:${target.id}:${Date.now()}`,
+    groupId: `task:${target.id}`,
+    groupLabel: target.name,
     action: 'delete',
-    taskId: removed.id,
-    message: `删除任务「${removed.name}」`,
+    taskId: target.id,
+    message: `删除任务「${target.name}」`,
   })
   return jsonResponse({ success: true })
 })
@@ -1279,7 +1438,9 @@ route('DELETE', '/api/logs', async (req) => {
   const url = parseUrl(req)
   const type = url.searchParams.get('type') ?? 'activity'
   if (type === 'task') {
+    // 同时清运行历史索引与各任务 JSONL 文件，只清索引会让日志页读回旧运行
     await setRunHistory({})
+    await clearAllTaskRunLogs()
     return jsonResponse({ success: true })
   }
   if (type !== 'activity') {

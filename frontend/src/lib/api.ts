@@ -1020,6 +1020,32 @@ export function songDownloadUrl(hostSongId: number): string {
   return `${window.location.origin}/api/v1/jsplugin/${PLUGIN_ENTRY_PATH}/api/download/${hostSongId}`
 }
 
+/**
+ * 上传/替换自定义封面：提交图片 dataURL（png/jpeg/webp/gif，≤8MB）。
+ * 宿主桥 apiPut 会把参数 JSON.stringify，所以这里统一传对象 { dataUrl }，
+ * 后端按同一结构解析；只有 local 联调模式直接发裸文本。
+ */
+export async function uploadCoverApi(hostSongId: number, dataUrl: string): Promise<void> {
+  if (MOCK_ENABLED) return
+  if (apiMode === 'host') {
+    const b = bridge()
+    if (!b) throw new Error('宿主桥接不可用')
+    try {
+      await b.apiPut(`/api/covers/${hostSongId}`, { dataUrl })
+      return
+    } catch (err) {
+      throw new Error(extractBridgeError(err, 'PUT', `/api/covers/${hostSongId}`))
+    }
+  }
+  const res = await fetch(`${API_BASE}/api/covers/${hostSongId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dataUrl }),
+  })
+  if (!res.ok) throw new Error(`封面上传失败（HTTP ${res.status}）`)
+  await res.json().catch(() => undefined)
+}
+
 /** 读取歌词（kind=file 不存在时 lyric 为空串且 exists=false） */
 export async function fetchLyricApi(
   hostSongId: number,

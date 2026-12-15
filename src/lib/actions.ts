@@ -31,6 +31,7 @@ import {
   toLibraryRelative,
 } from './music-root'
 import { validateOrganizeResults } from './organize-result'
+import { withRunLock } from './run-lock'
 import { enqueueJob, getCurrentRun, setCurrentRun } from './run-queue'
 import type { QueueJob } from './run-queue'
 import './scanner'
@@ -173,7 +174,7 @@ export async function runBatchAction(req: RunActionRequest): Promise<RunActionRe
 /** 全局队列 handler：执行一个已出队的工作台操作。 */
 export async function executeActionJob(job: QueueJob<ActionRunPayload>): Promise<void> {
   const { req, uniquePaths, trackPaths } = job.payload
-  await executeAction(req, uniquePaths, trackPaths, job.demo)
+  await withRunLock('action', () => executeAction(req, uniquePaths, trackPaths, job.demo))
 }
 
 /** 逐曲目执行；结束时写操作日志。结构对齐 executor.executeTask 的日志形态 */

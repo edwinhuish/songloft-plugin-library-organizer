@@ -63,6 +63,16 @@ export function joinPath(dir: string, name: string): string {
   return `${dir.replace(/\/+$/, '')}/${name.replace(/^\/+/, '')}`
 }
 
+/** 相对路径是否已带上音乐根自身（宿主把根配成目录名 "music" 时，
+    file_path 形如 music/Album/a.mp3，再拼一次根会得到 music/music/...） */
+function relativeAlreadyUnderRoot(rel: string, rootAbs: string): boolean {
+  const root = normalizePath(rootAbs).replace(/\/+$/, '')
+  if (!root) return false
+  // 只处理相对形式的根（如 "music"、"Media/Music"）；绝对根由 isAbsolutePath 分支处理
+  if (isAbsolutePath(root)) return false
+  return rel === root || rel.startsWith(`${root}/`)
+}
+
 /**
  * 转为可交给 ffmpeg / mv / rm 的绝对路径。
  * - 绝对路径原样返回（仅统一分隔符）
@@ -72,7 +82,11 @@ export function toAbsolutePath(filePath: string, rootAbs: string | null): string
   const p = normalizePath(filePath)
   if (isAbsolutePath(p)) return p
   const rel = cleanRelative(p)
-  return rootAbs ? joinPath(normalizePath(rootAbs), rel) : rel
+  if (!rootAbs) return rel
+  // 宿主把根配成相对目录名时，file_path 已是「根名 + 子路径」：原样返回，
+  // 否则会拼出 music/music/Album/a.mp3，交给 command.exec 必然找不到文件
+  if (relativeAlreadyUnderRoot(rel, rootAbs)) return rel
+  return joinPath(normalizePath(rootAbs), rel)
 }
 
 /**
@@ -150,15 +164,17 @@ export function buildTrackPathVariants(paths: string[], rootAbs: string | null):
     const rel = toLibraryRelative(p, rootAbs)
     if (rel !== null) {
       variants.add(rel)
-      if (rel) variants.add(`music://${rel}`)
-      // 关键：无论输入是哪种形式，都补上绝对路径，
-      // 因为 songs.list 的 file_path 恒为宿主机绝对路径
-      if (rootAbs) variants.add(joinPath(normalizePath(rootAbs), rel))
+      if (rel) {
+        variants.add(`music://${rel}`)
+        // 无论输入是哪种形式都补上另一种写法；toAbsolutePath 会处理
+        // 「相对根名已带根前缀」的情况，避免拼出 music/music/...
+        if (rootAbs) variants.add(toAbsolutePath(rel, rootAbs))
+      }
     } else {
       variants.add(stripMusicScheme(p))
     }
     if (rootAbs && !isAbsolutePath(p)) {
-      variants.add(joinPath(normalizePath(rootAbs), cleanRelative(p)))
+      variants.add(toAbsolutePath(p, rootAbs))
     }
   }
   return variants

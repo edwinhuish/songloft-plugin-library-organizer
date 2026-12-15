@@ -5,10 +5,11 @@
 
 import { invalidateHostSongsCache } from './host-songs'
 import { appendTaskRunLog } from './logger'
+import { withRunLock } from './run-lock'
 import { enqueueJob, getCurrentRun as getQueueCurrentRun, setCurrentRun } from './run-queue'
 import type { QueueJob } from './run-queue'
 import { shouldAutoDisable } from './schedule-due'
-import { appendRunSummary, genId, getTasks, getTasksStrict, setTasks } from './storage'
+import { appendRunSummary, genId, getTasks, updateTaskById } from './storage'
 import { SUBTASK_ADAPTERS } from './subtasks'
 import type { RunLogEntry, RunTrigger, ScheduleTask } from './types'
 
@@ -91,7 +92,9 @@ export async function executeTaskJob(job: QueueJob<TaskRunPayload>): Promise<voi
   if (!task) return
   // 定时任务在排队期间被暂停则不再执行；手动「立即执行」仍允许运行暂停任务。
   if (trigger === 'schedule' && !task.enabled) return
-  await executeTask(task, trigger, demo)
+  // 与批量操作共用互斥锁；队列本身串行，但锁可保护延迟删源核对等并发心跳路径。
+  const result = await withRunLock('task', () => executeTask(task, trigger, demo))
+  if (result === null) return
 }
 
 /** 执行单个任务：逐子任务推进 → 收集日志 → 写批次 → 更新 lastRunAt */
@@ -220,13 +223,10 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
     // 日志写失败不影响任务状态更新
   }
 
-  // 严格读：运行结束回写 lastRunAt 是读改写路径，storage 读取失败时
-  // 抛错比把空清单写回（抹掉全部任务）安全
-  const latestTasks = await getTasksStrict()
-  const idx = latestTasks.findIndex((t) => t.id === task.id)
-  if (idx >= 0) {
-    latestTasks[idx].lastRunAt = finishedAt.toISOString()
-    if (!failed && shouldAutoDisable(latestTasks[idx])) latestTasks[idx].enabled = false
-    await setTasks(latestTasks)
-  }
+  // 只回写本任务的运行状态：严格读 + 串行链内更新，避免用旧快照覆盖期间的新增/编辑/删除
+  await updateTaskById(task.id, (latest) => ({
+    ...latest,
+    lastRunAt: finishedAt.toISOString(),
+    ...(!failed && shouldAutoDisable(latest) ? { enabled: false } : {}),
+  }))
 }

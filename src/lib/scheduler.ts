@@ -7,7 +7,7 @@ import { HEARTBEAT_MS, enqueueRun } from './executor'
 import { processPendingLibrarySync } from './library-sync'
 import { logActivity } from './logger'
 import { isTaskDue } from './schedule-due'
-import { getTasksStrict, setTasks } from './storage'
+import { getTasksStrict, updateTaskById } from './storage'
 
 let timerId: ReturnType<typeof setInterval> | null = null
 let syncRunning = false
@@ -46,18 +46,21 @@ async function runTick(): Promise<void> {
       if (!isTaskDue(task, now, HEARTBEAT_MS)) continue
       const result = await enqueueRun(task.id, 'schedule')
       if (result.status === 'not-found' || result.status === 'duplicate') continue
-      // 入队后立即落盘防止下一轮重复入队；executor 结束时还会写最终完成时间
-      task.lastRunAt = now.toISOString()
-      await setTasks(tasks)
+      // 入队后只回写该任务的 lastRunAt，避免把旧任务数组覆盖期间的新增/编辑/删除
+      const updated = await updateTaskById(task.id, (latest) => ({
+        ...latest,
+        lastRunAt: now.toISOString(),
+      }))
+      if (!updated) continue
       await logActivity({
         level: 'info',
         source: '刮削任务',
         runId: `schedule:${task.id}:${now.toISOString()}`,
         groupId: `task:${task.id}`,
-        groupLabel: task.name,
+        groupLabel: updated.name,
         action: 'schedule-trigger',
         taskId: task.id,
-        message: `定时触发任务「${task.name}」`,
+        message: `定时触发任务「${updated.name}」`,
       })
     }
   } catch (err) {

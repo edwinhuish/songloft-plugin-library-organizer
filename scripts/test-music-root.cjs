@@ -72,6 +72,22 @@ async function main() {
   check('isSafeLibraryRelative 拦截 ..', musicRoot.isSafeLibraryRelative(rel) === false)
   check('isSafeLibraryRelative 放行正常相对路径', musicRoot.isSafeLibraryRelative('Album/a.mp3'))
 
+  // 根配置为相对目录名（宿主实测形态）：file_path 已带「根名 + 子路径」，
+  // 不能再拼一次根（会得到 music/music/...）
+  check('相对根 + 已带根名路径不重复拼接', musicRoot.toAbsolutePath('music/Album/a.mp3', 'music') === 'music/Album/a.mp3')
+  check('相对根 + 纯子路径正常拼接', musicRoot.toAbsolutePath('Album/a.mp3', 'music') === 'music/Album/a.mp3')
+  check('相对根 + music:// 前缀剥 scheme', musicRoot.toAbsolutePath('music://Album/a.mp3', 'music') === 'music/Album/a.mp3')
+  check('绝对路径原样返回', musicRoot.toAbsolutePath('/media/Music/Album/a.mp3', 'music') === '/media/Music/Album/a.mp3')
+  check('绝对根仍正常拼接', musicRoot.toAbsolutePath('Album/a.mp3', '/media/Music') === '/media/Music/Album/a.mp3')
+
+  // 变体集合：宿主 file_path 是绝对路径时，扫描条目（根相对路径）也能命中
+  const variants = musicRoot.buildTrackPathVariants(['/media/Music/Album/a.mp3'], '/media/Music')
+  check('绝对 file_path 生成根相对变体', variants.has('Album/a.mp3'))
+  check('绝对 file_path 生成 music:// 变体', variants.has('music://Album/a.mp3'))
+  const relVariants = musicRoot.buildTrackPathVariants(['music/Album/a.mp3'], 'music')
+  check('相对根名 file_path 不产生 music/music 变体', !relVariants.has('music/music/Album/a.mp3'))
+  check('相对根名 file_path 保留原样变体', relVariants.has('music/Album/a.mp3'))
+
   Module._load = originalLoad
   console.log(`\n${pass} passed, ${fail} failed`)
   if (fail) process.exitCode = 1
