@@ -264,9 +264,15 @@ async function mergeTracks(
   const rootAbs = await resolveMusicRoot()
   const hostByPath = new Map<string, HostSongLike>()
   for (const s of hostSongs) {
+    const fp = normalizePath(s.filePath)
     const variants = buildTrackPathVariants([s.filePath], rootAbs)
     for (const v of variants) hostByPath.set(normalizePath(v), s)
-    hostByPath.set(`music://${normalizePath(s.filePath)}`, s)
+    hostByPath.set(`music://${fp}`, s)
+    // 兜底：音乐根解析失败（rootAbs=null）时变体集合不含「去首段」形式，
+    // 而宿主相对 file_path（music/Album/a.mp3）与扫描条目（Album/a.mp3）
+    // 只差首段目录名；没有这条会整库误判 orphan
+    const slash = fp.indexOf('/')
+    if (slash > 0) hostByPath.set(fp.slice(slash + 1), s)
   }
 
   const tracks: LibraryTrack[] = []
