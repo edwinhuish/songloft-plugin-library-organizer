@@ -703,10 +703,6 @@ route('PUT', '/api/settings', async (req) => {
   const body = parsed as Partial<GeneralSettings>
   const current = await getGeneralSettings()
   const next: GeneralSettings = {
-    writeBackToLibrary:
-      typeof body.writeBackToLibrary === 'boolean'
-        ? body.writeBackToLibrary
-        : current.writeBackToLibrary,
     registerLyricsProvider:
       typeof body.registerLyricsProvider === 'boolean'
         ? body.registerLyricsProvider

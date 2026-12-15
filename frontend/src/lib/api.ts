@@ -138,7 +138,6 @@ export type BootstrapResponse = {
     musicPath: string | null
   }
   settings: {
-    writeBackToLibrary: boolean
     registerLyricsProvider: boolean
     registerCoversProvider: boolean
     demoByDefault: boolean
@@ -363,7 +362,6 @@ async function mockBootstrap(): Promise<BootstrapResponse> {
       musicPath: folderTree.path,
     },
     settings: {
-      writeBackToLibrary: true,
       registerLyricsProvider: true,
       registerCoversProvider: true,
       demoByDefault: false,

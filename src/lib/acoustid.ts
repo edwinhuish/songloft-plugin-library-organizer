@@ -118,10 +118,11 @@ export function hasAcoustIdKey(value: unknown): value is string {
 }
 
 /** 校验 AcoustID client key：只带 client + format 探一次。
- *  缺 duration/fingerprint 时服务端返回 HTTP 200 + error code 1（缺参数），
- *  说明 key 已被接受；key 无效则返回 error code 4。
- *  不能伪造指纹探测：指纹与 duration 不匹配时服务端直接回 HTTP 400，
- *  会导致测试误报（此前实测命中）。 */
+ *  实测（2026-12）：缺 fingerprint 时服务端返回 HTTP 400 + error code 2
+ *  （missing required parameter），key 无效时返回 HTTP 400 + error code 4，
+ *  key 有效则可通过「缺参数但 code≠4」判定。
+ *  不能伪造指纹探测：指纹与 duration 不匹配时同样回 HTTP 400，
+ *  与缺参数无法区分，会导致测试误报（此前两次实测命中）。 */
 export async function verifyAcoustIdKey(
   apiKey: string,
   timeoutMs = 15000,
@@ -133,14 +134,12 @@ export async function verifyAcoustIdKey(
     const res = await fetch(`${ACOUSTID_ENDPOINT}?${params.toString()}`, {
       headers: timeoutHeaders(timeoutMs),
     })
-    if (res.status === 400) return { ok: false, message: 'API 密钥无效，请到 acoustid.org 核对' }
-    if (!res.ok) return { ok: false, message: `AcoustID 返回 HTTP ${res.status}` }
     const data = (await res.json()) as {
       error?: { code?: number; message?: string }
     }
     if (data.error?.code === 4)
       return { ok: false, message: 'API 密钥无效，请到 acoustid.org 核对' }
-    // code 1 = 缺参数，说明 key 已被服务端接受
+    // 缺参数（code 2 等）说明请求本身已通过 key 校验，仅差业务参数
     return { ok: true, message: 'API 密钥有效' }
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : String(err) }

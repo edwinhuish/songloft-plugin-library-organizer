@@ -1887,13 +1887,6 @@ export const SCRAPE_SOURCES: ScrapeSource[] = [
 export const GENERAL_SETTINGS: SettingField[] = [
   {
     kind: 'switch',
-    key: 'writeBackToLibrary',
-    label: '刮削结果写回曲库',
-    hint: '通过宿主 songs.update 更新曲库中的标题、艺术家、专辑与封面；关闭后仅记录匹配结果，不写回曲库',
-    defaultValue: true,
-  },
-  {
-    kind: 'switch',
     key: 'registerLyricsProvider',
     label: '注册为宿主歌词提供者',
     hint: '宿主播放无歌词歌曲时，用已启用的检索源自动补歌词',

@@ -159,7 +159,6 @@ async function scrapeOne(
   sourceOptions: PerSourceOptionsMap,
   demo: boolean,
   credentials: CredentialsMap,
-  writeBack: boolean,
 ): Promise<{ ok: boolean; message: string; applied: string[] }> {
   const keyword = `${song.artist} ${song.title}`.trim()
   for (const sourceName of settings.sources) {
@@ -202,7 +201,7 @@ async function scrapeOne(
     if (Object.keys(update).length === 0) {
       return { ok: false, message: `「${song.title}」命中但无可写字段`, applied: [] }
     }
-    if (!demo && writeBack) {
+    if (!demo) {
       try {
         await songloft.songs.update(song.id, update)
       } catch (err) {
@@ -226,7 +225,6 @@ export async function runScrapeSubtask(
   demo: boolean,
   enabledSourceNames: string[],
   credentials: CredentialsMap = {},
-  writeBack = true,
 ): Promise<ScrapeOutcome> {
   const entries: RunLogEntry[] = []
   const settings = parseSettings(rawSettings, enabledSourceNames)
@@ -293,17 +291,16 @@ export async function runScrapeSubtask(
   let missed = 0
   let writeFailed = 0
   for (const song of pendingList) {
-    const outcome = await scrapeOne(song, settings, sourceOptions, demo, credentials, writeBack)
+    const outcome = await scrapeOne(song, settings, sourceOptions, demo, credentials)
     if (outcome.ok) matched++
     else if (outcome.message.includes('写入失败')) writeFailed++
     else missed++
     entries.push(entry(outcome.ok ? 'success' : 'warn', outcome.message))
     await new Promise<void>((resolve) => setTimeout(resolve, 0)) // 让出事件循环
   }
-  const summary =
-    demo || !writeBack
-      ? `${demo ? '演练' : '仅记录（已关闭写回曲库）'}：命中 ${matched}，未匹配 ${missed}`
-      : `检索完成：${matched} 更新，${missed} 未匹配${writeFailed > 0 ? `，${writeFailed} 写入失败` : ''}`
+  const summary = demo
+    ? `演练：命中 ${matched}，未匹配 ${missed}`
+    : `检索完成：${matched} 更新，${missed} 未匹配${writeFailed > 0 ? `，${writeFailed} 写入失败` : ''}`
   entries.push(entry(matched > 0 || missed === 0 ? 'success' : 'warn', summary))
   return { entries, failed: false }
 }

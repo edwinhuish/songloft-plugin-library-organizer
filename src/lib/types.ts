@@ -138,7 +138,6 @@ export const DEFAULT_VOICEPRINT_SETTINGS: VoiceprintSettings = {
 
 /** 通用设置键（对应前端 GENERAL_SETTINGS schema 的 key） */
 export type GeneralSettings = {
-  writeBackToLibrary: boolean
   registerLyricsProvider: boolean
   registerCoversProvider: boolean
   demoByDefault: boolean
@@ -148,7 +147,6 @@ export type GeneralSettings = {
   voiceprint: VoiceprintSettings
 }
 export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
-  writeBackToLibrary: true,
   registerLyricsProvider: true,
   registerCoversProvider: true,
   demoByDefault: false,

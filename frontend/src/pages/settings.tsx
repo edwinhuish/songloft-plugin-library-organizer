@@ -219,7 +219,6 @@ function loadGeneral(): GeneralSettings {
 
 /** localStorage 里的旧值可能缺新字段，合并时用 mock 默认值兜底 */
 const GENERAL_FALLBACK: GeneralSettings = {
-  writeBackToLibrary: true,
   registerLyricsProvider: true,
   registerCoversProvider: true,
   demoByDefault: false,
@@ -1466,9 +1465,7 @@ export function SettingsPage() {
                         </span>
                         <span className="text-[10.5px] leading-4 text-muted-foreground/80">
                           用指纹反查歌名、歌手与专辑；在{' '}
-                          <ExtLink href="https://acoustid.org/new-application">
-                            acoustid.org
-                          </ExtLink>{' '}
+                          <ExtLink href="https://acoustid.org/my-application">acoustid.org</ExtLink>{' '}
                           注册应用后获取
                         </span>
                       </span>
