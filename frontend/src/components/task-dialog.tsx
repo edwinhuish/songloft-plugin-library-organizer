@@ -467,12 +467,7 @@ export function TaskDialog({
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="task-directory">执行目录</Label>
-            <DirectoryInput
-              id="task-directory"
-              value={directory}
-              onChange={setDirectory}
-              placeholder="留空表示音乐库根目录"
-            />
+            <DirectoryInput id="task-directory" value={directory} onChange={setDirectory} />
             <p className="text-[11px] text-muted-foreground">
               相对曲库根选择执行目录；刮削、声纹、整理、转换与修复仅处理此目录及其子目录，「同步曲库」仍维护整个音乐库。
             </p>

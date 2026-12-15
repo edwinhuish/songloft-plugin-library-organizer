@@ -861,7 +861,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       label: '根目录',
       // 宿主 organize 只接受相对 music_path 的目标，因此仅支持音乐根内子目录
       hint: '整理后的文件落到该目录下；相对曲库根选择，留空表示音乐库根目录',
-      placeholder: '摇滚/未分类',
+      placeholder: '留空表示音乐库根目录',
     },
     {
       kind: 'levels',

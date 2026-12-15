@@ -86,7 +86,13 @@ export function listFolderRelPaths(root: FolderNode): string[] {
 export function suggestDirectories(paths: string[], input: string): string[] {
   const query = normalizeQuery(input)
   const ancestor = deepestAncestor(paths, query)
-  if (ancestor) return directChildren(paths, ancestor).filter((path) => path.startsWith(query))
+  if (ancestor) {
+    const children = directChildren(paths, ancestor)
+    const hits = children.filter((path) => path.startsWith(query))
+    // 输入「摇滚/未分类」这类已知目录下的未命中路径时，回退列出该目录的
+    // 直接子目录，让用户能看到并纠正到已有目录，而不是拿到空候选
+    return hits.length > 0 ? hits : children
+  }
   return shallowestContaining(paths, query)
 }
 

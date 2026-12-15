@@ -84,10 +84,11 @@ export function DirectoryInput({
     setOpen(true)
   }, [updatePlacement])
 
-  /** 选中后回填整段路径但保持下拉展开，直接进入该目录继续挑选子目录 */
+  /** 选中后回填整段路径并收起下拉：点击必须有可见反馈（输入框内容变化 + 下拉消失），
+   *  继续挑选子目录时重新聚焦输入框即可再次展开 */
   const select = (path: string) => {
     onChange(path)
-    updatePlacement()
+    setOpen(false)
   }
 
   // 点击外部/焦点移出收起；展开期间跟随滚动与窗口尺寸变化重新定位
@@ -154,7 +155,7 @@ export function DirectoryInput({
         <Input
           id={id}
           value={value}
-          placeholder={placeholder}
+          placeholder={placeholder ?? '留空表示音乐库根目录'}
           onChange={(event) => {
             onChange(event.target.value)
             openMenu()

@@ -24,6 +24,21 @@ function loadFolderPaths(): Promise<string[]> {
   return cached
 }
 
+/** 相对路径版缓存：与绝对路径版共用同一次树请求 */
+let cachedRel: Promise<string[]> | null = null
+
+function loadFolderRelPaths(): Promise<string[]> {
+  if (!cachedRel) {
+    cachedRel = fetchLibraryTree()
+      .then((res) => listFolderRelPaths(res.tree))
+      .catch((err: unknown) => {
+        cachedRel = null
+        throw err
+      })
+  }
+  return cachedRel
+}
+
 /** 目录结构可能变化（整理/转换/清理）后清除模块级缓存 */
 export function invalidateFolderPaths(): void {
   cached = null
@@ -66,9 +81,9 @@ export function useFolderRelPaths(): string[] {
 
   useEffect(() => {
     let alive = true
-    fetchLibraryTree()
-      .then((res) => {
-        if (alive) setPaths(listFolderRelPaths(res.tree))
+    loadFolderRelPaths()
+      .then((next) => {
+        if (alive) setPaths(next)
       })
       .catch(() => {
         if (alive) setPaths([])
