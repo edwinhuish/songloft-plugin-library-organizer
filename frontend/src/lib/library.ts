@@ -72,9 +72,12 @@ export function listFolderPaths(root: FolderNode): string[] {
   return flattenFolders(root).map((folder) => folder.path)
 }
 
-/** 全部已知目录的曲库相对路径（去掉 music:// 前缀；根节点为空串），深度优先顺序 */
+/** 全部已知目录的曲库相对路径（相对树根；根节点为空串），深度优先顺序 */
 export function listFolderRelPaths(root: FolderNode): string[] {
-  return flattenFolders(root).map((folder) => folder.path.replace(/^music:\/\//, ''))
+  const prefix = root.path.endsWith('/') ? root.path : `${root.path}/`
+  return flattenFolders(root).map((folder) =>
+    folder.path === root.path ? '' : folder.path.replace(prefix, ''),
+  )
 }
 
 /**
@@ -82,18 +85,21 @@ export function listFolderRelPaths(root: FolderNode): string[] {
  * - 输入落在某个已知目录之内（或正好等于它）→ 返回该目录**直接**子目录中匹配输入的那些；
  * - 输入不在已知目录之内（含空输入）→ 返回匹配到的最浅一层，作为下钻起点。
  * 末尾的 `/` 会被忽略，方便用户先敲斜杠再挑子目录。
+ *
+ * 返回值不含空串（根目录）：根目录候选由 DirectoryInput 的固定项承担。
  */
 export function suggestDirectories(paths: string[], input: string): string[] {
   const query = normalizeQuery(input)
   const ancestor = deepestAncestor(paths, query)
-  if (ancestor) {
+  // 注意 ancestor 可能是空串（曲库根目录），不能只写 `if (ancestor)`
+  if (ancestor !== null) {
     const children = directChildren(paths, ancestor)
     const hits = children.filter((path) => path.startsWith(query))
     // 输入「摇滚/未分类」这类已知目录下的未命中路径时，回退列出该目录的
     // 直接子目录，让用户能看到并纠正到已有目录，而不是拿到空候选
-    return hits.length > 0 ? hits : children
+    return (hits.length > 0 ? hits : children).filter((path) => path !== '')
   }
-  return shallowestContaining(paths, query)
+  return shallowestContaining(paths, query).filter((path) => path !== '')
 }
 
 /** 输入所在的最深层已知目录；输入在整棵树之外时返回 null */
@@ -112,9 +118,9 @@ function shallowestContaining(paths: string[], query: string): string[] {
   return matches.filter((path) => depth(path) === shallowest)
 }
 
-/** 某目录的直接子目录，不含更深层级 */
+/** 某目录的直接子目录，不含更深层级；根目录（空串）的前缀为空 */
 function directChildren(paths: string[], dir: string): string[] {
-  const prefix = dir.endsWith('/') ? dir : `${dir}/`
+  const prefix = dir === '' ? '' : dir.endsWith('/') ? dir : `${dir}/`
   return paths.filter((path) => {
     if (!path.startsWith(prefix)) return false
     return !path.slice(prefix.length).includes('/')

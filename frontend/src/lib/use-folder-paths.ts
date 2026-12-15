@@ -39,9 +39,11 @@ function loadFolderRelPaths(): Promise<string[]> {
   return cachedRel
 }
 
-/** 目录结构可能变化（整理/转换/清理）后清除模块级缓存 */
+/** 目录结构可能变化（整理/转换/清理）后清除模块级缓存与已加载子目录记录 */
 export function invalidateFolderPaths(): void {
   cached = null
+  cachedRel = null
+  loadedDirs.clear()
   for (const reload of listeners) reload()
 }
 
@@ -74,7 +76,7 @@ export function useFolderPaths(): string[] {
   return paths
 }
 
-/** 曲库相对路径版补全（去掉 music:// 前缀；含空串根目录），供「整理文件」等库内目标使用 */
+/** 曲库相对路径版补全（相对树根；根节点为空串），供「整理文件」等库内目标使用 */
 export function useFolderRelPaths(): string[] {
   const [paths, setPaths] = useState<string[]>(() => [])
   const [revision, setRevision] = useState(0)
@@ -103,3 +105,26 @@ export function useFolderRelPaths(): string[] {
 
   return paths
 }
+
+/**
+ * 按需加载某目录的直接子目录并合并进缓存（懒加载树只含一层，下钻时补齐）。
+ * 已加载过的目录直接跳过；成功后通知已挂载的输入框刷新候选。
+ */
+export async function ensureFolderChildren(relPath: string): Promise<void> {
+  if (loadedDirs.has(relPath)) return
+  loadedDirs.add(relPath)
+  try {
+    const { fetchLibraryDirs } = await import('@/lib/api')
+    const { dirs } = await fetchLibraryDirs(relPath)
+    const additions = dirs.map((dir) => dir.relPath)
+    cachedRel = loadFolderRelPaths().then((current) =>
+      current.includes(additions[0] ?? '') ? current : [...current, ...additions],
+    )
+    for (const reload of listeners) reload()
+  } catch {
+    loadedDirs.delete(relPath)
+  }
+}
+
+/** 已经按需加载过子目录的目录（含加载失败的不再重试标记不需要） */
+const loadedDirs = new Set<string>()

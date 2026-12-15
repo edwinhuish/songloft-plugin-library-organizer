@@ -3,7 +3,7 @@ import { FolderOpen, FolderTree } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { Input } from '@/components/ui/input'
 import { isKnownDirectory, suggestDirectories } from '@/lib/library'
-import { useFolderRelPaths } from '@/lib/use-folder-paths'
+import { ensureFolderChildren, useFolderRelPaths } from '@/lib/use-folder-paths'
 import { cn } from '@/lib/utils'
 
 /** 下拉最大高度（px），空间不足时按可用空间收缩 */
@@ -56,6 +56,7 @@ export function DirectoryInput({
   const [menu, setMenu] = useState<MenuBox | null>(null)
 
   const paths = useFolderRelPaths()
+  // suggestDirectories 已不含空串（根目录候选由固定项承担）
   const suggestions = useMemo(() => suggestDirectories(paths, value), [paths, value])
   const knownDirectory = useMemo(() => isKnownDirectory(paths, value), [paths, value])
   // 选中叶子目录时虽无候选，仍保持下拉展开并给出空态提示
@@ -84,12 +85,19 @@ export function DirectoryInput({
     setOpen(true)
   }, [updatePlacement])
 
-  /** 选中后回填整段路径并收起下拉：点击必须有可见反馈（输入框内容变化 + 下拉消失），
-   *  继续挑选子目录时重新聚焦输入框即可再次展开 */
+  /** 选中后回填整段路径并保持下拉展开，直接进入该目录继续挑选子目录 */
   const select = (path: string) => {
     onChange(path)
-    setOpen(false)
+    updatePlacement()
   }
+
+  // 树接口是懒加载的（只含一层子目录）：输入落在某层时按需补齐该目录的子目录，
+  // 否则选中第一层后无法继续下钻第二层。useEffect 依赖 value 自动跟随输入。
+  useEffect(() => {
+    const dir = value.trim().replace(/\/+$/, '')
+    if (!dir) return
+    void ensureFolderChildren(dir)
+  }, [value])
 
   // 点击外部/焦点移出收起；展开期间跟随滚动与窗口尺寸变化重新定位
   useEffect(() => {
@@ -188,27 +196,35 @@ export function DirectoryInput({
             onMouseDown={(event) => event.preventDefault()}
           >
             <ul id={listId} role="listbox" aria-label="候选目录">
-              <li>
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={value === ''}
-                  onClick={() => select('')}
-                  className={cn(
-                    'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none select-none',
-                    'hover:bg-accent focus-visible:bg-accent',
-                  )}
-                >
-                  <FolderTree className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} />
-                  <span className="min-w-0 flex-1 truncate font-mono text-[12px]">
-                    音乐库根目录
-                  </span>
-                </button>
-              </li>
-              {suggestions.length === 0 ? (
-                <li className="px-2.5 py-2 text-[11.5px] text-muted-foreground">
-                  该目录下没有子目录
+              {/* 根目录仅在输入为空时提供：非空时用户已经选定某层，回到根目录须清空输入才能表达 */}
+              {value.trim() === '' && (
+                <li>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected
+                    onClick={() => {
+                      onChange('')
+                      setOpen(false)
+                    }}
+                    className={cn(
+                      'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none select-none',
+                      'hover:bg-accent focus-visible:bg-accent',
+                    )}
+                  >
+                    <FolderTree className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} />
+                    <span className="min-w-0 flex-1 truncate font-mono text-[12px]">
+                      音乐库根目录
+                    </span>
+                  </button>
                 </li>
+              )}
+              {suggestions.length === 0 ? (
+                value.trim() === '' ? null : (
+                  <li className="px-2.5 py-2 text-[11.5px] text-muted-foreground">
+                    该目录下没有子目录
+                  </li>
+                )
               ) : (
                 suggestions.map((path) => (
                   <li key={path}>
