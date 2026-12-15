@@ -859,8 +859,8 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       key: 'rootDir',
       label: '根目录',
       // 宿主 organize 只接受相对 music_path 的目标，因此仅支持音乐根内子目录
-      hint: '整理后的文件落到该目录下；仅支持音乐库内子目录，其它值按音乐库根目录处理',
-      placeholder: 'music://媒体库/音乐',
+      hint: '整理后的文件落到该目录下；填写音乐库内子目录（相对曲库根，如「摇滚」），留空或其它值按音乐库根目录处理',
+      placeholder: '摇滚/未分类',
     },
     {
       kind: 'levels',
@@ -1014,6 +1014,7 @@ export type BatchActionKey =
   | 'zh'
   | 'garbled'
   | 'loudness'
+  | 'clean'
 
 export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
   scrape: SUBTASK_SETTINGS.scrape,
@@ -1131,6 +1132,15 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
     },
   ],
   loudness: SUBTASK_SETTINGS.loudness,
+  clean: [
+    {
+      kind: 'text',
+      key: 'excludedDirs',
+      label: '排除目录',
+      hint: '逗号分隔的目录名，命中的目录及其子目录不会被清理',
+      placeholder: '比如：草稿箱, drafts',
+    },
+  ],
 }
 
 /** 单个子任务的运行开关 */

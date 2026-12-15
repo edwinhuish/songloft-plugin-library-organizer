@@ -36,6 +36,8 @@ type BatchActionDrawerProps = {
   summary: string
   /** 返回 null 表示该操作无需二次确认，直接执行 */
   confirm?: (values: Record<string, SettingValue>) => BatchActionConfirmation | null
+  /** 模态呈现：全屏遮罩 + 屏幕居中（页面级入口用）；默认浮层定位（控制栏内嵌用） */
+  modal?: boolean
   onCancel: () => void
   /** 确认执行；回传当前表单值（未改动的字段不在对象中，由后端回退 schema 默认） */
   onConfirm: (values: Record<string, SettingValue>) => void
@@ -52,6 +54,7 @@ export function BatchActionDrawer({
   icon: Icon,
   summary,
   confirm,
+  modal = false,
   onCancel,
   onConfirm,
 }: BatchActionDrawerProps) {
@@ -109,67 +112,122 @@ export function BatchActionDrawer({
     setConfirmOpen(true)
   }
 
-  return (
-    <>
-      <div
-        role="dialog"
-        aria-label={`${label} 设置`}
-        className={cn(
-          'pointer-events-auto flex w-full max-w-[440px] flex-col overflow-hidden rounded-2xl',
-          'border border-outline-variant/60 bg-surface-lowest text-foreground elevation-3',
-          'animate-in fade-in-0 slide-in-from-bottom-3 duration-200',
-        )}
-      >
-        <div className="flex items-start gap-2.5 px-4 pt-3.5 pb-3">
-          <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-primary-container text-on-primary-container">
-            <Icon className="size-4" strokeWidth={1.8} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-[13.5px] leading-5 font-medium">{label}</p>
-            <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{hint}</p>
-          </div>
-          <button
-            type="button"
-            onClick={onCancel}
-            aria-label="关闭设置"
-            className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-3.5" />
-          </button>
+  const card = (
+    <div
+      role="dialog"
+      aria-label={`${label} 设置`}
+      className={cn(
+        'pointer-events-auto flex w-full max-w-[440px] flex-col overflow-hidden rounded-2xl',
+        'border border-outline-variant/60 bg-surface-lowest text-foreground elevation-3',
+        modal
+          ? 'animate-in fade-in-0 zoom-in-95 duration-200'
+          : 'animate-in fade-in-0 slide-in-from-bottom-3 duration-200',
+      )}
+    >
+      <div className="flex items-start gap-2.5 px-4 pt-3.5 pb-3">
+        <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-primary-container text-on-primary-container">
+          <Icon className="size-4" strokeWidth={1.8} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[13.5px] leading-5 font-medium">{label}</p>
+          <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{hint}</p>
         </div>
+        <button
+          type="button"
+          onClick={onCancel}
+          aria-label="关闭设置"
+          className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
 
-        <div className="max-h-[min(56vh,460px)] overflow-y-auto border-t border-outline-variant/40 px-4">
-          <SettingsFields
-            fields={BATCH_ACTION_SETTINGS[actionKey]}
-            value={values}
-            onChange={(key, value) => {
-              // 改动即固化：取消、Esc、切页等任何方式关掉抽屉后，重开都回到最后的值
-              const next = { ...values, [key]: value }
-              setValues(next)
-              saveBatchFormValues(actionKey, next, BATCH_ACTION_SETTINGS[actionKey])
-            }}
-          />
-        </div>
+      <div className="max-h-[min(56vh,460px)] overflow-y-auto border-t border-outline-variant/40 px-4">
+        <SettingsFields
+          fields={BATCH_ACTION_SETTINGS[actionKey]}
+          value={values}
+          onChange={(key, value) => {
+            // 改动即固化：取消、Esc、切页等任何方式关掉抽屉后，重开都回到最后的值
+            const next = { ...values, [key]: value }
+            setValues(next)
+            saveBatchFormValues(actionKey, next, BATCH_ACTION_SETTINGS[actionKey])
+          }}
+        />
+      </div>
 
-        <div className="flex flex-col gap-2.5 border-t border-outline-variant/40 px-4 py-3">
-          <span className="truncate text-[11px] text-muted-foreground tabular-nums">{summary}</span>
-          <div className="flex items-center justify-between gap-3">
-            <label className="flex shrink-0 cursor-pointer items-center gap-2 text-[11.5px] text-muted-foreground">
-              <Switch checked={demo} onCheckedChange={setDemo} aria-label="演练模式" />
-              <span>演练（不写盘）</span>
-            </label>
-            <div className="flex shrink-0 items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={onCancel}>
-                取消
-              </Button>
-              <Button size="sm" onClick={handleStart}>
-                {demo ? '开始演练' : '开始执行'}
-              </Button>
-            </div>
+      <div className="flex flex-col gap-2.5 border-t border-outline-variant/40 px-4 py-3">
+        <span className="truncate text-[11px] text-muted-foreground tabular-nums">{summary}</span>
+        <div className="flex items-center justify-between gap-3">
+          <label className="flex shrink-0 cursor-pointer items-center gap-2 text-[11.5px] text-muted-foreground">
+            <Switch checked={demo} onCheckedChange={setDemo} aria-label="演练模式" />
+            <span>演练（不写盘）</span>
+          </label>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={onCancel}>
+              取消
+            </Button>
+            <Button size="sm" onClick={handleStart}>
+              {demo ? '开始演练' : '开始执行'}
+            </Button>
           </div>
         </div>
       </div>
+    </div>
+  )
 
+  if (modal) {
+    // 页面级入口：全屏遮罩 + 屏幕居中；点击遮罩不关闭，避免误触丢草稿
+    return (
+      <>
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4 animate-in fade-in-0 duration-200"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) event.stopPropagation()
+          }}
+        >
+          {card}
+        </div>
+        <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle className="text-[17px] leading-6">{confirmation?.title}</DialogTitle>
+              <DialogDescription className="text-[12.5px]">
+                {confirmation?.description}
+              </DialogDescription>
+            </DialogHeader>
+
+            <ul className="flex flex-col gap-2 rounded-xl bg-surface-low px-3.5 py-3">
+              {confirmation?.details.map((detail) => (
+                <li key={detail} className="flex gap-2 text-[12px] leading-relaxed">
+                  <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-primary" />
+                  <span className="min-w-0 text-foreground/80">{detail}</span>
+                </li>
+              ))}
+            </ul>
+
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setConfirmOpen(false)}>
+                取消
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  setConfirmOpen(false)
+                  onConfirm({ ...values, demo })
+                }}
+              >
+                {confirmation?.confirmLabel ?? '确认执行'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </>
+    )
+  }
+
+  return (
+    <>
+      {card}
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>

@@ -85,7 +85,7 @@ type FolderTreeProps = {
   /** 正在加载子目录的节点 id */
   loadingIds: string[]
   /** 目录级操作入口：clean=清理空文件夹，index=同步曲库，其余为对该目录内音乐执行；rel 为相对曲库根的目录路径 */
-  onFolderAction: (action: BatchActionKey | 'clean', rel: string, folderName: string) => void
+  onFolderAction: (action: BatchActionKey, rel: string, folderName: string) => void
 }
 
 export function FolderTree({
@@ -194,7 +194,7 @@ function TreeNode({
   onToggleExpand: (id: string) => void
   onExpand: (node: FolderNode) => void
   loading: Set<string>
-  onFolderAction: (action: BatchActionKey | 'clean', rel: string, folderName: string) => void
+  onFolderAction: (action: BatchActionKey, rel: string, folderName: string) => void
 }) {
   const hasChildren = Boolean(node.children && node.children.length > 0)
   // 无预读：展开过一次且确认没有子目录的节点移除展开箭头

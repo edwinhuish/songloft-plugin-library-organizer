@@ -240,7 +240,7 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
     entry(
       'info',
       'organize',
-      `整理层级：${levelKeys.join(' / ')}${rootPrefix ? `（根目录 music://${rootPrefix.replace(/\/$/, '')}）` : ''}`,
+      `整理层级：${levelKeys.join(' / ')}${rootPrefix ? `（根目录 ${rootPrefix.replace(/\/$/, '')}）` : ''}`,
     ),
   )
 

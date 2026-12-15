@@ -149,6 +149,7 @@ export function SelectionToolbar({
       garbled: requireTracks(),
       loudness: requireTracks(audioOnly ? null : 'CUE 索引文件不支持响度分析'),
       close: null,
+      clean: null,
     }
   }, [selectedTracks, selectedCount, tracksSelected])
 

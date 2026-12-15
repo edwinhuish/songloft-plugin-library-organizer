@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, ComponentType, KeyboardEvent } from 'react'
+import type { LucideIcon } from 'lucide-react'
 import {
   Disc3,
   FileWarning,
+  FolderMinus,
   FolderSearch,
   HardDrive,
   Image,
   ListFilter,
+  ListTree,
   Music2,
   RefreshCw,
   Search,
@@ -633,7 +636,8 @@ export function LibraryWorkbenchPage() {
     convert: 'convert',
     replace: 'replace',
     loudness: 'loudness',
-  }
+    clean: 'clean',
+  } satisfies Record<BatchActionKey, BatchActionRequestKey>
 
   /** 抽屉确认后提交：曲目路径 + 表单默认值/当前值 + 所选文件夹（清理用） */
   const submitAction = async (
@@ -684,68 +688,17 @@ export function LibraryWorkbenchPage() {
   }
 
   /**
-   * 目录树节点菜单入口。
-   * - clean / index：目录级动作，直接以该目录为范围发起批量操作；
-   *   同步曲库只做入库，不做全库缺失记录清理（那是任务级「同步曲库」的职责）。
-   * - 文件级操作：在页面层打开设置抽屉（不依赖控制栏是否显示），确认后
-   *   以 folderPaths 为范围提交，后端递归枚举目录内音乐文件执行。
+   * 目录树节点菜单入口。clean / index 与文件级操作一样先弹设置弹窗，
+   * 确认后才提交；表单值原样透传，后端递归枚举目录范围执行。
    */
   const [folderFileAction, setFolderFileAction] = useState<{
     action: BatchActionKey
     rel: string
     name: string
   } | null>(null)
-  const submitFolderAction = async (
-    action: BatchActionKey | 'clean',
-    rel: string,
-    folderName: string,
-  ): Promise<void> => {
+  const submitFolderAction = (action: BatchActionKey, rel: string, folderName: string): void => {
     if (submitting) return
-    if (action !== 'clean' && action !== 'index') {
-      setFolderFileAction({ action, rel, name: folderName })
-      return
-    }
-    if (submitting) return
-    // 清理直接删除空目录且不可撤销；同步曲库只写数据库，不写文件
-    if (
-      action === 'clean' &&
-      !window.confirm(
-        `确认清理「${folderName}」？\n\n将递归删除该目录范围内所有空文件夹，删除后无法撤销（不会删除任何音乐文件）。`,
-      )
-    ) {
-      return
-    }
-    const folderPaths = [`music://${rel}`]
-    setSubmitting(true)
-    try {
-      const result = await runBatchActionApi({
-        action,
-        trackPaths: [],
-        demo: false,
-        params:
-          action === 'clean'
-            ? { folderPaths, excludedDirs: [] }
-            : { folderPaths, importMissing: true, pruneMissing: false },
-      })
-      if (!result.started) {
-        toast.info(result.message ?? '操作未开始')
-        return
-      }
-      toast.success(result.queued === false ? '操作已在队列中' : '操作已加入队列', {
-        description:
-          result.message ??
-          (action === 'clean'
-            ? `清理「${folderName}」，可在「队列」查看进度`
-            : `同步「${folderName}」中的未入库文件`),
-      })
-      pokeQueue()
-    } catch (err) {
-      toast.error('操作启动失败', {
-        description: err instanceof Error ? err.message : String(err),
-      })
-    } finally {
-      setSubmitting(false)
-    }
+    setFolderFileAction({ action, rel, name: folderName })
   }
 
   /**
@@ -759,23 +712,37 @@ export function LibraryWorkbenchPage() {
     values: Record<string, SettingValue>,
   ): Promise<void> => {
     if (submitting) return
-    const requestKey = ACTION_KEY_MAP[action]
+    const requestKey =
+      action === 'clean' ? ('clean' as BatchActionRequestKey) : ACTION_KEY_MAP[action]
     const demo = values.demo === true
     const defaults: Record<string, SettingValue> = {}
-    for (const field of BATCH_ACTION_SETTINGS[action]) {
+    for (const field of BATCH_ACTION_SETTINGS[action] ?? []) {
       if (field.kind === 'toggles' || field.kind === 'multiselect') {
         if (field.defaultValue) defaults[field.key] = [...field.defaultValue]
       } else if ('defaultValue' in field && field.defaultValue !== undefined) {
         defaults[field.key] = field.defaultValue as SettingValue
       }
     }
+    // 排除目录是逗号分隔的自由文本，转成后端要求的 string[]
+    const rawExcluded = typeof values.excludedDirs === 'string' ? values.excludedDirs.trim() : ''
+    const excludedDirs = rawExcluded
+      ? rawExcluded
+          .split(/[,，]/)
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : []
     setSubmitting(true)
     try {
       const result = await runBatchActionApi({
         action: requestKey,
         trackPaths: [],
         demo,
-        params: { ...defaults, ...values, folderPaths: [`music://${rel}`] },
+        params: {
+          ...defaults,
+          ...values,
+          folderPaths: [`music://${rel}`],
+          ...(action === 'clean' ? { excludedDirs } : {}),
+        },
       })
       if (!result.started) {
         toast.info(result.message ?? '操作未开始')
@@ -1101,31 +1068,59 @@ export function LibraryWorkbenchPage() {
         onSave={handleSaveTrackMeta}
       />
 
-      {/* 目录树菜单发起的文件级操作设置抽屉：不依赖控制栏，按目录范围提交 */}
+      {/* 目录树菜单发起的目录级/文件级操作设置弹窗：按目录范围提交 */}
       {folderFileAction &&
         (() => {
+          const FOLDER_ACTION_META: Partial<
+            Record<BatchActionKey, { label: string; hint: string; icon: LucideIcon }>
+          > = {
+            clean: {
+              label: '清理文件夹',
+              hint: '递归删除该目录范围内所有空文件夹，不删除任何音乐文件；删除后无法撤销',
+              icon: FolderMinus,
+            },
+            index: {
+              label: '同步曲库',
+              hint: '请求宿主扫描该目录，把未入库的音乐文件加入曲库',
+              icon: ListTree,
+            },
+          }
           const meta = ACTIONS.find((item) => item.key === folderFileAction.action)
-          if (!meta) return null
+          const folderMeta = meta ?? FOLDER_ACTION_META[folderFileAction.action]
+          if (!folderMeta) return null
           return (
             <BatchActionDrawer
               key={folderFileAction.action}
-              actionKey={meta.key}
-              label={meta.label}
-              hint={meta.hint}
-              icon={meta.icon}
-              summary={`目录「${folderFileAction.name}」内的音乐`}
+              actionKey={folderFileAction.action}
+              label={folderMeta.label}
+              hint={folderMeta.hint}
+              icon={folderMeta.icon}
+              summary={`目录「${folderFileAction.name}」`}
+              modal
               confirm={(values) => {
-                const details = [`影响范围：目录「${folderFileAction.name}」内的音乐`]
-                if (folderFileAction.action === 'convert' && values.keepSource === false) {
-                  details.push('「保留源文件」已关闭：转码成功后将删除源文件')
+                const details = [`影响范围：目录「${folderFileAction.name}」`]
+                if (folderFileAction.action === 'clean') {
+                  details.push('将递归删除该目录范围内所有空文件夹，删除后无法撤销')
+                  const excluded =
+                    typeof values.excludedDirs === 'string' ? values.excludedDirs.trim() : ''
+                  if (excluded) details.push(`已排除目录：${excluded}`)
+                } else if (folderFileAction.action === 'index') {
+                  details.push('将请求宿主扫描该目录并入库其中的未录入音乐文件')
+                } else {
+                  if (folderFileAction.action === 'convert' && values.keepSource === false) {
+                    details.push('「保留源文件」已关闭：转码成功后将删除源文件')
+                  }
+                  if (folderFileAction.action === 'split' && values.deleteSource === true) {
+                    details.push('「删除源文件」已开启：全部新轨入库确认后将删除整轨源文件')
+                  }
+                  details.push('操作直接写入磁盘，不会自动备份；建议先用演练模式预览影响')
                 }
-                if (folderFileAction.action === 'split' && values.deleteSource === true) {
-                  details.push('「删除源文件」已开启：全部新轨入库确认后将删除整轨源文件')
-                }
-                details.push('操作直接写入磁盘，不会自动备份；建议先用演练模式预览影响')
                 return {
-                  title: `确认对目录「${folderFileAction.name}」执行「${meta.label}」？`,
-                  description: '该操作会写入目录内所选文件，请确认范围后再继续。',
+                  title: `确认对目录「${folderFileAction.name}」执行「${folderMeta.label}」？`,
+                  description:
+                    folderFileAction.action === 'clean'
+                      ? '空目录将被删除且无法撤销，请确认后再继续。'
+                      : '请确认范围后再继续。',
                   details,
                   confirmLabel: '确认执行',
                 }
