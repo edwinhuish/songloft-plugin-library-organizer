@@ -238,7 +238,9 @@ export async function requestDirectoryScan(directories: string[]): Promise<boole
       if (timer) clearTimeout(timer)
     }
     // 409：宿主已有扫描在运行；路径元数据以那次扫描为准，视为已覆盖
-    return res.ok || res.status === 409
+    // 409 表示该批次目录未入队（宿主已有扫描在运行）：返回 false 让调用方
+    // 保留批次稍后重试；那轮扫描会包含同样的目录，路径元数据不会丢
+    return res.ok
   } catch {
     return false
   }

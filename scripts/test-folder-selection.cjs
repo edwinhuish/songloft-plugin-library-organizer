@@ -85,7 +85,11 @@ async function loadScanner() {
         return { getHostScanExcludes: async () => [], isExcludedByHost: () => false }
       }
       if (request === './music-root') {
-        return { normalizePath: (value) => String(value).replace(/\\/g, '/') }
+        return {
+          normalizePath: (value) => String(value).replace(/\\/g, '/'),
+          resolveMusicRoot: async () => null,
+          buildTrackPathVariants: (paths) => new Set(paths.map((p) => String(p).replace(/\\/g, '/'))),
+        }
       }
       if (request === './types') {
         return { formatFromFilename: (name) => (name.endsWith('.mp3') ? 'mp3' : null) }

@@ -339,8 +339,12 @@ function songMetaKey(songId: number): string {
   return `song_meta__${songId}`
 }
 
+/**
+ * 读取歌曲扩展元数据。读取失败时抛错而非返回空对象：前端保存会基于该结果
+ * 整体覆盖写回，宽松读会把存储故障当成「无数据」而清空用户已有元数据。
+ */
 export async function getSongMeta(songId: number): Promise<SongMeta> {
-  const stored = await readJson<Partial<SongMeta> | null>(songMetaKey(songId), null)
+  const stored = await readJsonStrict<Partial<SongMeta> | null>(songMetaKey(songId), null)
   if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {}
   return stored
 }

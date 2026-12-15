@@ -101,13 +101,19 @@ export function registerRoutes(d: RouteDeps): void {
 
 function parseBody(req: HTTPRequest): Record<string, unknown> {
   if (!req.body) return {}
+  // SDK 约定 body 为 Uint8Array；QuickJS 无 TextDecoder，不能直接 String(bytes)
+  // （那会得到 "123,34,..."）。兼容宿主直接传字符串的旧版本。
+  const text = typeof req.body === 'string' ? req.body : utf8BytesToString(req.body as Uint8Array)
+  return JSON.parse(text) as Record<string, unknown>
+}
+
+/** 与 parseBody 相同，但 body 非法 JSON 时返回 400（带 body 的写入类请求用它） */
+function parseBodyStrict(req: HTTPRequest): Record<string, unknown> | null {
+  if (!req.body) return {}
   try {
-    // SDK 约定 body 为 Uint8Array；QuickJS 无 TextDecoder，不能直接 String(bytes)
-    // （那会得到 "123,34,..."）。兼容宿主直接传字符串的旧版本。
-    const text = typeof req.body === 'string' ? req.body : utf8BytesToString(req.body as Uint8Array)
-    return JSON.parse(text) as Record<string, unknown>
+    return parseBody(req)
   } catch {
-    return {}
+    return null
   }
 }
 
@@ -758,7 +764,8 @@ route('GET', '/api/stats', async () => {
 route('GET', '/api/library/dirs', async (req) => {
   const url = parseUrl(req)
   const rel = url.searchParams.get('path') ?? ''
-  if (!isSafeLibraryRelative(rel)) return jsonResponse({ error: '目录路径非法' }, 400)
+  // 根目录（空 rel）是合法请求：isSafeLibraryRelative 只校验子路径
+  if (rel !== '' && !isSafeLibraryRelative(rel)) return jsonResponse({ error: '目录路径非法' }, 400)
   const entries = await listMusicDir(rel)
   const dirs = entries
     .filter((e) => e.isDir)
@@ -819,7 +826,9 @@ route('POST', '/api/library/sync/:id/retry', async (req) => {
 })
 
 route('PUT', '/api/settings', async (req) => {
-  const body = parseBody(req) as Partial<GeneralSettings>
+  const parsed = parseBodyStrict(req)
+  if (!parsed) return jsonResponse({ error: '请求体不是合法 JSON' }, 400)
+  const body = parsed as Partial<GeneralSettings>
   const current = await getGeneralSettings()
   const next: GeneralSettings = {
     writeBackToLibrary:

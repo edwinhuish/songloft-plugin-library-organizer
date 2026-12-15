@@ -2,13 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   Download,
+  ImageIcon,
   Loader2,
   Pause,
   Play,
   RotateCcw,
-  Timer,
-  Trash2,
+  SquarePen,
+  Upload,
   X,
 } from 'lucide-react'
 import { createPortal } from 'react-dom'
@@ -21,6 +23,7 @@ import {
   fetchSongMetaApi,
   saveSongMetaApi,
   songDownloadUrl,
+  uploadCoverApi,
 } from '@/lib/api'
 import type { SongMeta, TrackMetaPatch } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -77,6 +80,7 @@ function splitArtists(artist: string): string[] {
 function parseDuration(text: string): number | null {
   const t = text.trim()
   if (!t) return null
+  // 完整 mm:ss.xx / mm:ss / 秒数
   if (/^\d+(\.\d+)?$/.test(t)) return Number(t)
   const m = t.match(/^(\d+):(\d{1,2})(\.\d+)?$/)
   if (m) return Number(m[1]) * 60 + Number(m[2]) + (m[3] ? Number(m[3]) : 0)
@@ -107,7 +111,6 @@ type FormValue = {
   totalTracks: string
   totalDiscs: string
   lyricApi: string
-  lyricFile: string
 }
 
 /** Material 3 filled 文本框：浮起标签 + 底部指示线（聚焦变 primary），白底可编辑 */
@@ -180,8 +183,8 @@ function M3Textarea({
   )
 }
 
-/** 单选 chip 组（分类信息）：选中实底，未选中描边 */
-function M3Chips({
+/** M3 outlined select（分类信息单选）：可清除，无值时显示「未设置」placeholder */
+function M3Select({
   label,
   options,
   value,
@@ -194,29 +197,109 @@ function M3Chips({
   onChange: (value: string) => void
   disabled?: boolean
 }) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  // 点击外部关闭下拉
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [open])
+
   return (
-    <div className="space-y-1.5">
-      <span className="block px-1 text-[12px] font-medium tracking-wide text-muted-foreground">
-        {label}
-      </span>
-      <div className="flex flex-wrap gap-1.5">
-        {options.map((opt) => (
-          <button
-            key={opt}
-            type="button"
-            disabled={disabled}
-            onClick={() => onChange(value === opt ? '' : opt)}
+    <div ref={rootRef} className="relative">
+      <div
+        role="button"
+        tabIndex={0}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={label}
+        onClick={() => !disabled && setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            setOpen((v) => !v)
+          } else if (e.key === 'Escape') {
+            setOpen(false)
+          }
+        }}
+        className={cn(
+          'relative cursor-pointer rounded-t-md border-b-2 border-outline-variant/70 bg-white transition-colors duration-150 focus-within:border-primary dark:bg-surface-container',
+          disabled && 'cursor-default opacity-60',
+        )}
+      >
+        <span className="block px-3.5 pt-1.5 text-[11px] font-medium leading-4 text-primary">
+          {label}
+        </span>
+        <div className="flex items-center px-3.5 pb-1.5">
+          <span
             className={cn(
-              'rounded-full border px-3 py-1 text-[12.5px] transition-colors disabled:opacity-50',
-              value === opt
-                ? 'border-primary bg-primary text-primary-foreground'
-                : 'border-outline-variant/70 bg-white text-foreground hover:bg-surface-container dark:bg-surface-container',
+              'min-w-0 flex-1 truncate text-[14px] leading-5',
+              value === '' ? 'text-muted-foreground/60' : 'text-foreground',
             )}
           >
-            {opt}
-          </button>
-        ))}
+            {value === '' ? '未设置' : value}
+          </span>
+          {value !== '' && !disabled ? (
+            <button
+              type="button"
+              aria-label={`清除${label}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                onChange('')
+                setOpen(false)
+              }}
+              className="shrink-0 rounded-full p-0.5 text-muted-foreground hover:bg-muted/60"
+            >
+              <X className="size-3.5" />
+            </button>
+          ) : null}
+          <ChevronDown className="ml-1 size-4 shrink-0 text-muted-foreground" />
+        </div>
       </div>
+      {open && (
+        <ul
+          role="listbox"
+          aria-label={label}
+          className="absolute inset-x-0 top-full z-10 mt-1 max-h-56 overflow-y-auto rounded-lg bg-surface-lowest py-1 elevation-2"
+        >
+          <li
+            role="option"
+            aria-selected={value === ''}
+            onClick={() => {
+              onChange('')
+              setOpen(false)
+            }}
+            className={cn(
+              'cursor-pointer px-3.5 py-2 text-[13.5px] text-muted-foreground/60 hover:bg-surface-container',
+              value === '' && 'bg-primary/10 text-primary',
+            )}
+          >
+            未设置
+          </li>
+          {options.map((opt) => (
+            <li
+              key={opt}
+              role="option"
+              aria-selected={value === opt}
+              onClick={() => {
+                onChange(opt)
+                setOpen(false)
+              }}
+              className={cn(
+                'cursor-pointer px-3.5 py-2 text-[13.5px] text-foreground hover:bg-surface-container',
+                value === opt && 'bg-primary/10 text-primary',
+              )}
+            >
+              {opt}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
@@ -291,42 +374,6 @@ function ArtistTagInput({
   )
 }
 
-function M3Switch({
-  checked,
-  onChange,
-  disabled,
-}: {
-  checked: boolean
-  onChange: (checked: boolean) => void
-  disabled?: boolean
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label="视频画面"
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={cn(
-        'relative h-8 w-[52px] shrink-0 rounded-full border-2 transition-colors duration-200 disabled:opacity-60',
-        checked
-          ? 'border-primary bg-primary'
-          : 'border-outline-variant/70 bg-white dark:bg-surface-container',
-      )}
-    >
-      <span
-        className={cn(
-          'absolute top-1/2 -translate-y-1/2 rounded-full transition-all duration-200',
-          checked
-            ? 'left-[26px] size-4 bg-primary-foreground'
-            : 'left-[6px] size-4 bg-muted-foreground',
-        )}
-      />
-    </button>
-  )
-}
-
 function InfoRow({ label, value, mono }: { label: string; value: string | null; mono?: boolean }) {
   return (
     <div className="flex items-start justify-between gap-4 py-2.5">
@@ -348,11 +395,18 @@ function InfoRow({ label, value, mono }: { label: string; value: string | null; 
    歌词时间轴编辑器
    ============================================================ */
 
-type LyricLine = { time: number | null; text: string; enabled: boolean }
+type LyricLine = { time: number | null; text: string; enabled: boolean; header?: string }
 
-/** LRC 文本 → 行列表；无时间戳的行 enabled=false（保存时去掉时间戳） */
+/** LRC 头部标签行（ti:/ar:/al:/by:/offset: 等），在时间轴中只读展示 */
+const LRC_HEADER_RE = /^\s*\[(ti|ar|al|by|offset):(.*)\]\s*$/i
+function isHeaderLine(raw: string): boolean {
+  return LRC_HEADER_RE.test(raw)
+}
+
+/** LRC 文本 → 行列表；头部标签行保留为只读行；无时间戳的行 enabled=false */
 function parseLrc(text: string): LyricLine[] {
   return text.split(/\r?\n/).map((raw) => {
+    if (isHeaderLine(raw)) return { time: null, text: raw, enabled: false, header: raw }
     const m = raw.match(/^\s*\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?\]\s*(.*)$/)
     if (!m) return { time: null, text: raw, enabled: false }
     const ms = m[3] ? Number(m[3].padEnd(3, '0')) : 0
@@ -364,10 +418,11 @@ function parseLrc(text: string): LyricLine[] {
   })
 }
 
-/** 行列表 → LRC 文本；未启用行只保留文本 */
+/** 行列表 → LRC 文本；头部行原样输出；未启用行只保留文本 */
 function serializeLrc(lines: LyricLine[]): string {
   return lines
     .map((line) => {
+      if (line.header != null) return line.header
       if (!line.enabled || line.time == null) return line.text
       const m = Math.floor(line.time / 60)
       const s = Math.floor(line.time % 60)
@@ -386,10 +441,25 @@ function displayTime(line: LyricLine): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`
 }
 
-/**
- * 歌词时间轴编辑器（浮层）：左侧 LRC 全文编辑，右侧逐行时间轴。
- * 快捷键：Space 播放/暂停、Enter 打轴跳下一行、Esc 取消。
- */
+/** 歌词时间轴编辑器（浮层）：逐行时间轴编辑 + 播放联动。 */
+/** 行内键帽（提示文案用） */
+function KbdInline({ kbd }: { kbd: string }) {
+  return (
+    <kbd className="rounded border border-outline-variant/70 bg-surface-container px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+      {kbd}
+    </kbd>
+  )
+}
+
+/** 键帽 + 说明（编辑器底部快捷键栏） */
+function KbdHint({ kbd, text }: { kbd: string; text: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <KbdInline kbd={kbd} /> {text}
+    </span>
+  )
+}
+
 function LyricTimelineEditor({
   title,
   lyric,
@@ -405,18 +475,60 @@ function LyricTimelineEditor({
   onCancel: () => void
   onSave: (lyric: string) => void
 }) {
-  const [lines, setLines] = useState<LyricLine[]>(() => parseLrc(lyric))
+  /** 初始歌词：无时间戳时按行数在 0..duration 均分生成初始时间轴 */
+  const [lines, setLines] = useState<LyricLine[]>(() => {
+    const parsed = parseLrc(lyric)
+    const hasAnyTime = parsed.some((l) => l.time != null)
+    if (hasAnyTime || durationSec == null || parsed.length === 0) return parsed
+    const n = parsed.length
+    return parsed.map((line, i) => ({
+      ...line,
+      time: (i * durationSec) / n,
+      enabled: true,
+    }))
+  })
+  /** 当前选中的行（点击行 / 拖进度条联动更新其时间戳） */
   const [activeIdx, setActiveIdx] = useState<number | null>(null)
+  /** 管理模式：多选删除 */
+  const [manageMode, setManageMode] = useState(false)
+  /** 视图模式：时间轴 / 文本 */
+  const [viewMode, setViewMode] = useState<'timeline' | 'text'>('timeline')
+  /** 文本视图草稿（保留原始输入避免光标跳动） */
+  const [textDraft, setTextDraft] = useState<string | null>(null)
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  /** 保存按钮：仅时间轴发生有效修改后可用 */
+  const [dirty, setDirty] = useState(false)
   const audioRef = useRef<HTMLAudioElement>(null)
   const [playing, setPlaying] = useState(false)
   const [playingSec, setPlayingSec] = useState(0)
+  const listRef = useRef<HTMLDivElement>(null)
 
-  /** 左栏全文编辑（同步重解析） */
-  const handleText = useCallback((text: string) => {
-    const next = parseLrc(text)
-    setLines(next)
-    setActiveIdx(null)
+  /** 修改行并标记脏（duration 均分初始值不视为修改） */
+  const commitLines = useCallback((updater: (prev: LyricLine[]) => LyricLine[]) => {
+    setLines((prev) => {
+      const next = updater(prev)
+      if (next !== prev) setDirty(true)
+      return next
+    })
   }, [])
+
+  /** 单行时间/文本编辑 */
+  const patchLine = useCallback(
+    (idx: number, patch: Partial<LyricLine>) => {
+      commitLines((prev) => prev.map((line, i) => (i === idx ? { ...line, ...patch } : line)))
+    },
+    [commitLines],
+  )
+
+  const removeLines = useCallback(
+    (idxs: number[]) => {
+      const drop = new Set(idxs)
+      commitLines((prev) => prev.filter((_, i) => !drop.has(i)))
+      setActiveIdx(null)
+      setSelected(new Set())
+    },
+    [commitLines],
+  )
 
   const handlePlayToggle = useCallback(() => {
     const audio = audioRef.current
@@ -431,26 +543,42 @@ function LyricTimelineEditor({
     audio.currentTime = Math.max(0, audio.currentTime + delta)
   }, [])
 
-  /** 单行时间/文本编辑 */
-  const patchLine = (idx: number, patch: Partial<LyricLine>) => {
-    setLines((prev) => prev.map((line, i) => (i === idx ? { ...line, ...patch } : line)))
+  /** 点击行：选中该行并跳转播放到该行时间 */
+  const selectAndSeek = (idx: number) => {
+    if (manageMode) {
+      setSelected((prev) => {
+        const next = new Set(prev)
+        if (next.has(idx)) next.delete(idx)
+        else next.add(idx)
+        return next
+      })
+      return
+    }
+    setActiveIdx(idx)
+    const line = lines[idx]
+    if (line?.time != null) {
+      const audio = audioRef.current
+      if (audio) audio.currentTime = line.time
+      setPlayingSec(line.time)
+    }
+    // 滚动定位到该行
+    const row = listRef.current?.children[idx] as HTMLElement | undefined
+    row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }
 
-  const removeLine = (idx: number) => {
-    setLines((prev) => prev.filter((_, i) => i !== idx))
-    setActiveIdx(null)
-  }
-
-  /** Enter 打轴：以当前播放位置（无播放用平均）标记当前行，跳下一行 */
-  const stampCurrent = () => {
-    const audio = audioRef.current
-    const t = audio && !audio.paused ? audio.currentTime : playingSec
-    setActiveIdx((idx) => {
-      const target = idx ?? lines.findIndex((line) => !line.enabled || line.time == null)
-      if (target < 0 || target >= lines.length) return null
-      patchLine(target, { time: t, enabled: true })
-      return Math.min(target + 1, lines.length - 1)
+  /** 逐字符输入时间：合法（含中间态如 "3:"）时存草稿，失焦或回车时提交 */
+  const [timeDrafts, setTimeDrafts] = useState<Record<number, string>>({})
+  const commitTimeDraft = (idx: number) => {
+    const raw = timeDrafts[idx]
+    setTimeDrafts((prev) => {
+      if (prev[idx] == null) return prev
+      const next = { ...prev }
+      delete next[idx]
+      return next
     })
+    if (raw == null) return
+    const sec = parseDuration(raw)
+    patchLine(idx, sec != null ? { time: sec, enabled: true } : { enabled: false })
   }
 
   /** 平均分配时间：启用行在 0..duration 均分 */
@@ -461,7 +589,7 @@ function LyricTimelineEditor({
       return
     }
     let count = 0
-    setLines((prev) =>
+    commitLines((prev) =>
       prev.map((line) => {
         if (!line.enabled) return line
         const t = (count * durationSec) / Math.max(enabled, 1)
@@ -471,13 +599,7 @@ function LyricTimelineEditor({
     )
   }
 
-  /** 按行号重置时钟：启用行以行号秒数重置 */
-  const resetClock = () => {
-    let count = 0
-    setLines((prev) => prev.map((line) => (line.enabled ? { ...line, time: count++ } : line)))
-  }
-
-  // Space 播放 / Esc 取消
+  // Space 播放 / Esc 退出（管理模式先退管理模式）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return
@@ -486,47 +608,126 @@ function LyricTimelineEditor({
         handlePlayToggle()
       } else if (e.key === 'Escape') {
         e.preventDefault()
-        onCancel()
+        if (manageMode) {
+          setManageMode(false)
+          setSelected(new Set())
+        } else onCancel()
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [handlePlayToggle, onCancel])
+  }, [handlePlayToggle, onCancel, manageMode])
 
-  const activeLineIdx =
-    lines.findIndex(
-      (l) => l.enabled && l.time != null && playingSec >= l.time - 0.15 && lines.some(() => true),
-    ) >= 0
-      ? lines.reduce(
-          (best, l, i) => (l.enabled && l.time != null && l.time <= playingSec + 0.15 ? i : best),
-          -1,
-        )
-      : -1
+  const activeLineIdx = lines.reduce(
+    (best, l, i) => (l.enabled && l.time != null && l.time <= playingSec + 0.15 ? i : best),
+    -1,
+  )
 
   return (
-    <div className="absolute inset-0 z-20 flex flex-col bg-surface-lowest">
-      <div className="flex items-center gap-1.5 border-b border-border/60 px-2.5 py-2">
-        <button
-          type="button"
-          onClick={onCancel}
-          aria-label="关闭歌词编辑器"
-          className="rounded-full p-1.5 text-muted-foreground hover:bg-surface-container hover:text-foreground"
-        >
-          <X className="size-5" />
-        </button>
-        <h2 className="min-w-0 flex-1 truncate px-1 text-[15px] font-medium">歌词编辑 · {title}</h2>
-        <button
-          type="button"
-          onClick={() => onSave(serializeLrc(lines))}
-          className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-1.5 text-[13px] font-medium text-primary-foreground"
-        >
-          <Check className="size-4" aria-hidden /> 保存
-        </button>
-      </div>
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-0 md:p-8">
+      <div className="flex h-full w-full flex-col bg-surface-lowest md:h-full md:max-w-[960px] md:rounded-2xl md:elevation-3">
+        {/* 顶栏：标题 + 右上角保存 / 关闭 */}
+        <div className="flex items-center gap-2 border-b border-border/60 px-4 py-2.5">
+          <h2 className="min-w-0 flex-1 truncate text-[15px] font-medium">歌词时间轴编辑器</h2>
+          <button
+            type="button"
+            disabled={!dirty}
+            onClick={() => {
+              setLines(parseLrc(lyric))
+              setActiveIdx(null)
+              setTimeDrafts({})
+              setDirty(false)
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-primary/60 px-4 py-1.5 text-[13px] font-medium text-primary hover:bg-primary/10 disabled:cursor-not-allowed disabled:border-outline-variant/50 disabled:text-muted-foreground disabled:hover:bg-transparent"
+          >
+            <RotateCcw className="size-4" aria-hidden /> 恢复修改
+          </button>
+          <button
+            type="button"
+            disabled={!dirty}
+            onClick={() => onSave(serializeLrc(lines))}
+            className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-1.5 text-[13px] font-medium text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:bg-muted-foreground/40"
+          >
+            <Check className="size-4" aria-hidden /> 保存歌词
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            aria-label="关闭歌词编辑器"
+            className="rounded-full p-1.5 text-muted-foreground hover:bg-surface-container hover:text-foreground"
+          >
+            <X className="size-5" />
+          </button>
+        </div>
 
-      {/* 播放条 */}
-      {audioUrl && (
-        <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2">
+        {/* 播放条：歌曲名 + 时长 + 播放/进度 ±5s */}
+        <div className="border-b border-border/60 bg-surface-container/60 px-4 py-3">
+          <p className="truncate text-[13.5px]">
+            <span className="font-medium text-foreground">{title}</span>
+            {durationSec != null && (
+              <span className="ml-2 text-[12px] text-muted-foreground">
+                时长: {formatSeconds(durationSec)}
+              </span>
+            )}
+          </p>
+          <div className="mt-2 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handlePlayToggle}
+              aria-label={playing ? '暂停' : '播放'}
+              className="shrink-0 rounded-full bg-primary p-2.5 text-primary-foreground elevation-1"
+            >
+              {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={durationSec ?? 0}
+              step={0.1}
+              value={Math.min(playingSec, durationSec ?? playingSec)}
+              disabled={audioUrl == null || durationSec == null}
+              onChange={(e) => {
+                const sec = Number(e.target.value)
+                const audio = audioRef.current
+                if (audio) audio.currentTime = sec
+                setPlayingSec(sec)
+                // 拖动进度条：直接更新选中行的时间戳
+                if (activeIdx != null) patchLine(activeIdx, { time: sec, enabled: true })
+              }}
+              aria-label="播放进度"
+              style={{
+                // 左侧已播放区域着色，右侧轨道灰底
+                background: `linear-gradient(to right, var(--color-primary, #6366f1) ${
+                  durationSec ? (Math.min(playingSec, durationSec) / durationSec) * 100 : 0
+                }%, var(--color-muted, #e5e7eb) ${
+                  durationSec ? (Math.min(playingSec, durationSec) / durationSec) * 100 : 0
+                }%)`,
+              }}
+              className="h-1.5 min-w-0 flex-1 cursor-pointer appearance-none rounded-full outline-none [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[var(--color-primary,#6366f1)] [&::-webkit-slider-thumb]:shadow"
+            />
+            <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
+              {formatSeconds(playingSec)}
+              {durationSec != null ? ` / ${formatSeconds(durationSec)}` : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => seekBy(-5)}
+              aria-label="后退 5 秒"
+              className="shrink-0 rounded-full border border-outline-variant/70 px-2.5 py-1 text-[12px] text-muted-foreground hover:bg-surface-container"
+            >
+              -5s
+            </button>
+            <button
+              type="button"
+              onClick={() => seekBy(5)}
+              aria-label="前进 5 秒"
+              className="shrink-0 rounded-full border border-outline-variant/70 px-2.5 py-1 text-[12px] text-muted-foreground hover:bg-surface-container"
+            >
+              +5s
+            </button>
+          </div>
+        </div>
+        {audioUrl && (
           <audio
             ref={audioRef}
             src={audioUrl}
@@ -535,134 +736,214 @@ function LyricTimelineEditor({
             onPause={() => setPlaying(false)}
             onTimeUpdate={(e) => setPlayingSec(e.currentTarget.currentTime)}
           />
-          <button
-            type="button"
-            onClick={handlePlayToggle}
-            aria-label={playing ? '暂停' : '播放'}
-            className="rounded-full bg-primary p-2 text-primary-foreground"
-          >
-            {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => seekBy(-5)}
-            aria-label="后退 5 秒"
-            className="rounded-full border border-outline-variant/70 px-2 py-1 text-[12px] text-muted-foreground hover:bg-surface-container"
-          >
-            -5s
-          </button>
-          <button
-            type="button"
-            onClick={() => seekBy(5)}
-            aria-label="前进 5 秒"
-            className="rounded-full border border-outline-variant/70 px-2 py-1 text-[12px] text-muted-foreground hover:bg-surface-container"
-          >
-            +5s
-          </button>
-          <span className="ml-auto font-mono text-[12px] text-muted-foreground">
-            {formatSeconds(playingSec)}
-            {durationSec != null ? ` / ${formatSeconds(durationSec)}` : ''}
-          </span>
-        </div>
-      )}
+        )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-3 md:grid-cols-2 md:overflow-hidden">
-        {/* 左：LRC 全文 */}
-        <div className="flex min-h-0 flex-col gap-1.5">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-[12px] font-medium text-muted-foreground">LRC 文本</span>
-            <button
-              type="button"
-              onClick={stampCurrent}
-              className="rounded-full border border-outline-variant/70 px-2.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-surface-container"
-            >
-              打轴（Enter）
-            </button>
-          </div>
-          <textarea
-            value={serializeLrc(lines)}
-            onChange={(e) => handleText(e.target.value)}
-            spellCheck={false}
-            placeholder="支持 [mm:ss.xx] 歌词行；mm:ss 或秒数均可"
-            className="min-h-[180px] flex-1 resize-none rounded-lg border border-outline-variant/70 bg-white p-2.5 font-mono text-[12.5px] leading-5 text-foreground outline-none focus:border-primary dark:bg-surface-container"
-          />
-        </div>
-
-        {/* 右：时间轴行 */}
-        <div className="flex min-h-0 flex-col gap-1.5 md:overflow-hidden">
-          <div className="flex items-center gap-2 px-1">
-            <span className="flex-1 text-[12px] font-medium text-muted-foreground">时间轴</span>
-            <button
-              type="button"
-              onClick={distributeEvenly}
-              className="inline-flex items-center gap-1 rounded-full border border-outline-variant/70 px-2.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-surface-container"
-            >
-              <Timer className="size-3" aria-hidden /> 平均分配
-            </button>
-            <button
-              type="button"
-              onClick={resetClock}
-              className="rounded-full border border-outline-variant/70 px-2.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-surface-container"
-            >
-              <RotateCcw className="size-3" aria-hidden /> 重置
-            </button>
-          </div>
-          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto rounded-lg border border-outline-variant/70 bg-white p-1.5 dark:bg-surface-container">
-            {lines.map((line, i) => (
-              <div
-                key={i}
-                className={cn(
-                  'flex items-center gap-1.5 rounded-md px-1.5 py-1',
-                  i === activeLineIdx && 'bg-primary/10',
-                  i === activeIdx && 'ring-1 ring-primary',
-                )}
-              >
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden bg-surface-container/40 p-4">
+          {/* 工具行：时间轴/文本切换 + 平均分配时间 / 管理（管理模式下显示全选与删除选中） */}
+          <div className="flex items-center gap-2">
+            <div className="inline-flex overflow-hidden rounded-lg border border-outline-variant/70">
+              {(['timeline', 'text'] as const).map((mode) => (
                 <button
+                  key={mode}
                   type="button"
-                  aria-label={line.enabled ? '禁用此行' : '启用此行'}
-                  onClick={() => patchLine(i, { enabled: !line.enabled })}
+                  onClick={() => setViewMode(mode)}
                   className={cn(
-                    'flex size-4 shrink-0 items-center justify-center rounded border',
-                    line.enabled
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-outline-variant/70',
+                    'px-3 py-1 text-[12.5px] transition-colors',
+                    viewMode === mode
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-surface-lowest text-foreground hover:bg-surface-container',
                   )}
                 >
-                  {line.enabled && <Check className="size-3" />}
+                  {mode === 'timeline' ? '时间轴' : '文本'}
                 </button>
-                <input
-                  value={displayTime(line)}
-                  placeholder="--:--"
-                  onChange={(e) => {
-                    const sec = parseDuration(e.target.value)
-                    patchLine(i, sec != null ? { time: sec, enabled: true } : { enabled: false })
-                  }}
-                  className="w-[64px] shrink-0 rounded border border-outline-variant/50 bg-transparent px-1 font-mono text-[11.5px] text-foreground outline-none focus:border-primary"
-                />
-                <input
-                  value={line.text}
-                  onChange={(e) => patchLine(i, { text: e.target.value })}
-                  className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 text-[12.5px] text-foreground outline-none focus:border-primary"
-                />
-                <button
-                  type="button"
-                  aria-label="删除此行"
-                  onClick={() => removeLine(i)}
-                  className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted/60 hover:text-destructive"
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
-              </div>
-            ))}
-            {lines.length === 0 && (
-              <p className="px-2 py-6 text-center text-[12px] text-muted-foreground">
-                暂无歌词行，在左侧输入或粘贴 LRC 文本
-              </p>
+              ))}
+            </div>
+            {manageMode && viewMode === 'timeline' && (
+              <span className="text-[12px] text-muted-foreground">已选 {selected.size} 行</span>
             )}
+            <span className="flex-1" />
+            {viewMode === 'timeline' &&
+              (manageMode ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelected(
+                        selected.size === lines.length ? new Set() : new Set(lines.keys()),
+                      )
+                    }
+                    className="rounded-lg border border-outline-variant/70 bg-surface-lowest px-3 py-1 text-[12.5px] text-foreground hover:bg-surface-container"
+                  >
+                    {selected.size === lines.length ? '取消全选' : '全选'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selected.size === 0}
+                    onClick={() => removeLines([...selected])}
+                    className="rounded-lg bg-red-500 px-3 py-1 text-[12.5px] font-medium text-white hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    删除选中
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManageMode(false)
+                      setSelected(new Set())
+                    }}
+                    className="rounded-lg border border-outline-variant/70 bg-surface-lowest px-3 py-1 text-[12.5px] text-foreground hover:bg-surface-container"
+                  >
+                    完成
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={distributeEvenly}
+                    className="rounded-lg border border-outline-variant/70 bg-surface-lowest px-3 py-1 text-[12.5px] text-foreground hover:bg-surface-container"
+                  >
+                    平均分配时间
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManageMode(true)}
+                    className={cn(
+                      'rounded-lg border px-3 py-1 text-[12.5px] hover:bg-surface-container',
+                      manageMode
+                        ? 'border-primary bg-primary/10 text-primary'
+                        : 'border-outline-variant/70 bg-surface-lowest text-foreground',
+                    )}
+                  >
+                    管理
+                  </button>
+                </>
+              ))}
           </div>
-          <p className="px-1 text-[11px] leading-4 text-muted-foreground">
-            快捷键：Space 播放/暂停 · Enter 打轴跳下一行 · Esc 关闭；未勾选行保存时去掉时间戳
-          </p>
+
+          {/* 时间轴视图：点击行跳转播放；管理模式下点击为多选 */}
+          {viewMode === 'timeline' ? (
+            <>
+              <div ref={listRef} className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+                {lines.map((line, i) => (
+                  <div
+                    key={i}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => selectAndSeek(i)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        selectAndSeek(i)
+                      }
+                    }}
+                    className={cn(
+                      'flex cursor-pointer items-center gap-2 rounded-lg bg-surface-container px-2.5 py-1.5 transition-colors',
+                      !manageMode && 'hover:bg-surface-container-high',
+                      i === activeLineIdx && 'bg-primary/10 ring-1 ring-primary/40',
+                      !manageMode && i === activeIdx && 'ring-1 ring-primary',
+                      manageMode && selected.has(i) && 'bg-primary/10 ring-1 ring-primary',
+                    )}
+                  >
+                    {manageMode ? (
+                      <span
+                        className={cn(
+                          'flex size-5 shrink-0 items-center justify-center rounded-full border-2',
+                          selected.has(i)
+                            ? 'border-primary bg-primary text-white'
+                            : 'border-outline-variant/70',
+                        )}
+                      >
+                        {selected.has(i) && <Check className="size-3.5" />}
+                      </span>
+                    ) : (
+                      <span className="w-9 shrink-0 text-right font-mono text-[11px] tabular-nums text-muted-foreground">
+                        {String(i + 1).padStart(2, '0')}
+                      </span>
+                    )}
+                    <input
+                      value={timeDrafts[i] ?? displayTime(line)}
+                      placeholder="--:--"
+                      disabled={line.header != null}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        if (!manageMode) selectAndSeek(i)
+                      }}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => {
+                        e.stopPropagation()
+                        const val = e.target.value
+                        // 始终保留草稿作为显示值，避免受控切换导致光标跳到末尾；
+                        // 合法值静默提交到行数据，失焦/Enter 才显示格式化结果
+                        setTimeDrafts((prev) => ({ ...prev, [i]: val }))
+                        const sec = parseDuration(val)
+                        if (sec != null) {
+                          patchLine(i, { time: sec, enabled: true })
+                          if (!manageMode) setActiveIdx(i)
+                        }
+                      }}
+                      onBlur={() => commitTimeDraft(i)}
+                      onKeyDown={(e) => {
+                        e.stopPropagation()
+                        if (e.key === 'Enter') {
+                          commitTimeDraft(i)
+                          e.currentTarget.blur()
+                        } else if (e.key === 'Escape') {
+                          setTimeDrafts((prev) => {
+                            const next = { ...prev }
+                            delete next[i]
+                            return next
+                          })
+                          e.currentTarget.blur()
+                        }
+                      }}
+                      className="w-[64px] shrink-0 rounded bg-transparent px-1 font-mono text-[12.5px] tabular-nums text-foreground outline-none focus:bg-surface-lowest disabled:text-muted-foreground"
+                    />
+                    {line.header != null ? (
+                      <span className="min-w-0 flex-1 truncate rounded bg-transparent px-1 font-mono text-[12.5px] text-muted-foreground">
+                        {line.header}
+                      </span>
+                    ) : (
+                      <input
+                        value={line.text}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          if (!manageMode) selectAndSeek(i)
+                        }}
+                        onChange={(e) => {
+                          e.stopPropagation()
+                          patchLine(i, { text: e.target.value })
+                        }}
+                        className="min-w-0 flex-1 rounded bg-transparent px-1 text-[12.5px] text-foreground outline-none focus:bg-surface-lowest"
+                      />
+                    )}
+                  </div>
+                ))}
+                {lines.length === 0 && (
+                  <p className="rounded-xl border border-dashed border-outline-variant/60 px-2 py-8 text-center text-[12px] text-muted-foreground">
+                    暂无歌词行
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted-foreground">
+                <KbdHint kbd="Space" text="播放/暂停" />
+                <span>点击行跳转播放；拖动进度条更新选中行时间；支持 mm:ss 或秒数</span>
+              </div>
+            </>
+          ) : (
+            /* 文本视图：LRC 全文直接编辑（含头部标签），每次改动重解析 */
+            <textarea
+              value={textDraft ?? serializeLrc(lines)}
+              onChange={(e) => {
+                setTextDraft(e.target.value)
+                const next = parseLrc(e.target.value)
+                setLines(next)
+                setDirty(true)
+              }}
+              spellCheck={false}
+              placeholder="[00:12.00] 歌词第一行…"
+              className="min-h-0 flex-1 resize-none rounded-xl border border-outline-variant/60 bg-surface-lowest p-3 font-mono text-[12.5px] leading-5 text-foreground outline-none focus:border-primary"
+            />
+          )}
         </div>
       </div>
     </div>
@@ -713,14 +994,20 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
   const [form, setForm] = useState<FormValue | null>(null)
   /** 异步数据（歌词 + 扩展元数据）加载状态（false=加载中） */
   const [asyncReady, setAsyncReady] = useState(false)
-  /** 歌词基线（异步加载完成后记录），dirty 对比用 */
-  const [lyricBase, setLyricBase] = useState<{ api: string; file: string } | null>(null)
-  /** 扩展元数据基线 */
+  /** 歌词基线（异步加载完成后记录）；null 表示加载失败，保存时跳过该分区 */
+  const [lyricBase, setLyricBase] = useState<{ api: string } | null>(null)
+  /** 扩展元数据基线；null 表示尚未加载完或加载失败，保存时跳过该分区 */
   const [metaBase, setMetaBase] = useState<SongMeta | null>(null)
   /** 有未保存修改时拦截退出，展示确认对话框 */
   const [confirmClose, setConfirmClose] = useState(false)
-  /** 时间轴编辑器：'api' | 'file' | null */
-  const [lyricEditor, setLyricEditor] = useState<'api' | 'file' | null>(null)
+  /** 时间轴编辑器弹窗：true 时展示 API 歌词编辑器 */
+  const [lyricEditor, setLyricEditor] = useState(false)
+  /** 封面上传：拖拽高亮 / 进行中标记 / 隐藏 file input */
+  const [coverDrag, setCoverDrag] = useState(false)
+  const [coverUploading, setCoverUploading] = useState(false)
+  /** 封面缓存破坏戳：上传成功后更新，强制 <img> 重新加载 */
+  const [coverBust, setCoverBust] = useState(0)
+  const coverInputRef = useRef<HTMLInputElement>(null)
   const closeGuardRef = useRef(false)
   const panelRef = useRef<HTMLDivElement>(null)
 
@@ -755,7 +1042,6 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
               totalTracks: '',
               totalDiscs: '',
               lyricApi: '',
-              lyricFile: '',
             }
           : null,
       )
@@ -763,7 +1049,8 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
       setMetaBase(null)
       setAsyncReady(false)
       setConfirmClose(false)
-      setLyricEditor(null)
+      setLyricEditor(false)
+      setCoverBust(0)
     }
   }
 
@@ -791,44 +1078,55 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
     }
   }, [phase.track])
 
-  // 打开曲目后异步加载两种歌词 + 扩展元数据（回调内 setState，非 effect 体同步调用）
+  // 打开曲目后异步加载歌词 + 扩展元数据（回调内 setState，非 effect 体同步调用）
+  // 失败时保持基线为 null：dirty 对比与保存都会跳过该分区，避免把存储故障
+  // 误判成「无数据」而在保存时清空用户已有内容。基线重置放在 promise 内，
+  // 避免在 effect 体同步 setState。
   useEffect(() => {
     if (!shown || !phase.track) return
     const songId = phase.track.hostSongId
     if (songId == null || !onSave) return
     let alive = true
-    Promise.all([
-      fetchLyricApi(songId, 'api').catch(() => ({ lyric: '' })),
-      fetchLyricApi(songId, 'file').catch(() => ({ lyric: '', exists: false })),
-      fetchSongMetaApi(songId).catch((): SongMeta => ({})),
-    ])
-      .then(([api, file, meta]) => {
+    const lyric = fetchLyricApi(songId, 'api')
+      .then((api) => ({ ok: true as const, api }))
+      .catch(() => ({ ok: false as const, api: { lyric: '' } }))
+    const meta = fetchSongMetaApi(songId)
+      .then((m) => ({ ok: true as const, m }))
+      .catch(() => ({ ok: false as const, m: null as SongMeta | null }))
+    Promise.all([lyric, meta])
+      .then(([api, m]) => {
         if (!alive) return
-        const apiLyric = api.lyric
-        const fileLyric = file.exists ? (file.lyric ?? '') : ''
-        setLyricBase({ api: apiLyric, file: fileLyric })
-        setMetaBase(meta)
-        setAsyncReady(true)
-        setForm((prev) =>
-          prev && prev.title === phase.track!.title
-            ? {
-                ...prev,
-                lyricApi: apiLyric,
-                lyricFile: fileLyric,
-                albumArtist: meta.albumArtist ?? '',
-                year: meta.year ? String(meta.year) : '',
-                genre: meta.genre ?? '',
-                language: meta.language ?? '',
-                albumType: meta.albumType ?? '',
-                intro: meta.intro ?? '',
-                description: meta.description ?? '',
-                discNumber: meta.discNumber ? String(meta.discNumber) : '',
-                trackNumber: meta.trackNumber ? String(meta.trackNumber) : '',
-                totalTracks: meta.totalTracks ? String(meta.totalTracks) : '',
-                totalDiscs: meta.totalDiscs ? String(meta.totalDiscs) : '',
-              }
-            : prev,
-        )
+        // 换曲目后旧基线先行清空（延迟到微任务里，避免 effect 体同步 setState）
+        setAsyncReady(false)
+        setLyricBase(null)
+        setMetaBase(null)
+        if (api.ok) setLyricBase({ api: api.api.lyric })
+        if (m.ok && m.m) {
+          setMetaBase(m.m)
+          setForm((prev) =>
+            prev && prev.title === phase.track!.title
+              ? {
+                  ...prev,
+                  albumArtist: m.m!.albumArtist ?? '',
+                  year: m.m!.year ? String(m.m!.year) : '',
+                  genre: m.m!.genre ?? '',
+                  language: m.m!.language ?? '',
+                  albumType: m.m!.albumType ?? '',
+                  intro: m.m!.intro ?? '',
+                  description: m.m!.description ?? '',
+                  discNumber: m.m!.discNumber ? String(m.m!.discNumber) : '',
+                  trackNumber: m.m!.trackNumber ? String(m.m!.trackNumber) : '',
+                  totalTracks: m.m!.totalTracks ? String(m.m!.totalTracks) : '',
+                  totalDiscs: m.m!.totalDiscs ? String(m.m!.totalDiscs) : '',
+                }
+              : prev,
+          )
+        }
+        if (api.ok) {
+          setForm((prev) =>
+            prev && prev.title === phase.track!.title ? { ...prev, lyricApi: api.api.lyric } : prev,
+          )
+        }
       })
       .finally(() => {
         if (alive) setAsyncReady(true)
@@ -862,8 +1160,14 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
       return true
     }
     if (!lyricBase) return false // 歌词尚未加载完，不视为脏
-    return form.lyricApi !== lyricBase.api || form.lyricFile !== lyricBase.file
+    return form.lyricApi !== lyricBase.api
   }, [form, initialBase, lyricBase, metaBase])
+
+  /** dirty 的实时镜像：popstate 监听只注册一次，经 ref 读取最新值 */
+  const dirtyRef = useRef(false)
+  useEffect(() => {
+    dirtyRef.current = dirty
+  }, [dirty])
 
   const requestClose = useCallback(() => {
     if (closeGuardRef.current) return
@@ -939,13 +1243,45 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
             totalTracks: metaBase?.totalTracks ? String(metaBase.totalTracks) : '',
             totalDiscs: metaBase?.totalDiscs ? String(metaBase.totalDiscs) : '',
             lyricApi: lyricBase?.api ?? '',
-            lyricFile: lyricBase?.file ?? '',
           }
         : prev,
     )
   }, [initialBase, lyricBase, metaBase])
 
-  /** 保存：基本信息走 onSave；扩展元数据走 meta 接口；两种歌词各自走歌词接口 */
+  /** 封面上传/更换：校验类型与大小，dataURL 提交后刷新显示（带时间戳破缓存） */
+  const handleCoverFile = useCallback(
+    async (file: File | undefined | null) => {
+      const songId = phase.track?.hostSongId
+      if (!file || songId == null) return
+      if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+        toast.error('仅支持 png/jpeg/webp/gif 图片')
+        return
+      }
+      if (file.size > 8 * 1024 * 1024) {
+        toast.error('封面图片不能超过 8MB')
+        return
+      }
+      setCoverUploading(true)
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result))
+          reader.onerror = () => reject(reader.error)
+          reader.readAsDataURL(file)
+        })
+        await uploadCoverApi(songId, dataUrl)
+        setCoverBust(Date.now())
+        toast.success('封面已更新')
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : '封面上传失败')
+      } finally {
+        setCoverUploading(false)
+      }
+    },
+    [phase.track],
+  )
+
+  /** 保存：基本信息走 onSave；扩展元数据走 meta 接口；歌词走歌词接口 */
   const handleSave = useCallback(async () => {
     if (!onSave || !phase.track || !form || !initialBase) return
     const title = form.title.trim()
@@ -957,10 +1293,11 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
     if (songId == null) return
     setSaving(true)
     try {
-      // 歌词（空内容且原本为空时跳过）
-      if (form.lyricFile !== lyricBase?.file) await saveLyricApi(songId, 'file', form.lyricFile)
-      if (form.lyricApi !== lyricBase?.api) await saveLyricApi(songId, 'api', form.lyricApi)
-      // 扩展元数据
+      // 歌词：基线加载失败（lyricBase 为 null）时跳过，避免把「未知原文」当成空串清空
+      if (lyricBase && form.lyricApi !== lyricBase.api) {
+        await saveLyricApi(songId, 'api', form.lyricApi)
+      }
+      // 扩展元数据：加载失败（metaBase 为 null）时跳过，避免整体覆盖清空已有数据
       if (metaBase) {
         const num = (v: string): number | undefined => {
           const n = Number(v)
@@ -995,7 +1332,7 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
         })
       }
       setForm((prev) => (prev ? { ...prev, title, album: form.album.trim() } : prev))
-      setLyricBase({ api: form.lyricApi, file: form.lyricFile })
+      setLyricBase({ api: form.lyricApi })
       const num = (v: string): number | undefined => {
         const n = Number(v)
         return v.trim() !== '' && Number.isFinite(n) && n >= 0 ? Math.round(n) : undefined
@@ -1034,6 +1371,12 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
       // 不支持 pushState 的环境仅靠按钮/手势/Esc 关闭
     }
     const onPop = () => {
+      // 浏览器/系统返回键与按钮关闭同一策略：有未保存修改时先确认。
+      // 此处只弹出确认层，抽屉保持打开；用户确认放弃后 forceClose 再回退历史。
+      if (dirtyRef.current) {
+        setConfirmClose(true)
+        return
+      }
       closeGuardRef.current = true
       onClose()
     }
@@ -1045,6 +1388,7 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
         history.back()
       }
     }
+    // dirty 经 ref 读取，避免闭包过期导致返回键绕过未保存确认
   }, [shown, onClose])
 
   // Esc 关闭（桌面）；已被更高层级（如歌词编辑器）消费时不重复处理
@@ -1176,7 +1520,9 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
   const addedAt = formatDate(trackData.addedAt)
   const updatedAt = formatDate(trackData.updatedAt)
   const headerTitle = `${trackData.title} - ${trackData.artist || '未知艺术家'}`
-  const coverSrc = coverSrcUrl(trackData.coverUrl)
+  const coverSrc = trackData.coverUrl
+    ? `${coverSrcUrl(trackData.coverUrl)}${coverBust ? `?t=${coverBust}` : ''}`
+    : null
   /** 可编辑条件：调用方支持保存 + 曲目已入库（宿主 songs.update 只对入库歌曲生效） */
   const canEdit = onSave != null && trackData.hostSongId != null && !phase.closing
   const disabled = !canEdit
@@ -1264,6 +1610,82 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
             </p>
           )}
 
+          {/* 媒体信息（置于最上）：封面大图 + 虚线边框提示可拖拽上传 */}
+          <section className="space-y-2">
+            <h3 className="px-1 text-[12px] font-semibold tracking-wide text-primary">媒体信息</h3>
+            <div
+              onDragOver={(e) => {
+                e.preventDefault()
+                setCoverDrag(true)
+              }}
+              onDragLeave={() => setCoverDrag(false)}
+              onDrop={(e) => {
+                e.preventDefault()
+                setCoverDrag(false)
+                void handleCoverFile(e.dataTransfer.files?.[0])
+              }}
+              onClick={() => canEdit && coverInputRef.current?.click()}
+              className={cn(
+                'flex items-center gap-3 rounded-xl border-2 border-dashed bg-surface-container p-2.5 transition-colors',
+                coverDrag ? 'border-primary bg-primary/5' : 'border-outline-variant/60',
+                !canEdit && 'cursor-default',
+              )}
+            >
+              {coverSrc ? (
+                <img
+                  src={coverSrc}
+                  alt={`${trackData.album} 专辑封面`}
+                  loading="lazy"
+                  className="size-20 shrink-0 rounded-lg object-cover elevation-1"
+                />
+              ) : (
+                <div className="flex size-20 shrink-0 flex-col items-center justify-center gap-1 rounded-lg bg-primary/10 text-primary">
+                  <ImageIcon className="size-7" aria-hidden />
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[12.5px] text-foreground">专辑封面</p>
+                <p className="truncate text-[12px] text-muted-foreground">
+                  {coverUploading ? '上传中…' : '拖拽图片到此，或点击更换'}
+                </p>
+                <div className="mt-1.5 flex gap-2">
+                  {coverSrc && (
+                    <a
+                      href={coverSrc}
+                      download
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-1 rounded-full border border-outline-variant/70 px-2.5 py-1 text-[12px] text-muted-foreground hover:bg-surface-container-high"
+                    >
+                      <Download className="size-3.5" aria-hidden /> 下载
+                    </a>
+                  )}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        coverInputRef.current?.click()
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-outline-variant/70 px-2.5 py-1 text-[12px] text-muted-foreground hover:bg-surface-container-high"
+                    >
+                      <Upload className="size-3.5" aria-hidden /> 更换
+                    </button>
+                  )}
+                </div>
+              </div>
+              <input
+                ref={coverInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                className="hidden"
+                onChange={(e) => {
+                  void handleCoverFile(e.target.files?.[0])
+                  e.target.value = ''
+                }}
+              />
+            </div>
+          </section>
+
           {/* 基本信息 */}
           <section className="space-y-3">
             <h3 className="px-1 text-[12px] font-semibold tracking-wide text-primary">基本信息</h3>
@@ -1313,122 +1735,60 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
               onChange={(v) => set({ year: v })}
               placeholder="如 2024"
             />
-            <div className="flex items-center justify-between">
-              <span className="text-[13px] text-muted-foreground">视频画面</span>
-              <M3Switch checked={trackData.isVideo ?? false} disabled onChange={() => {}} />
-            </div>
           </section>
 
-          {/* 媒体信息 */}
-          <section className="space-y-2">
-            <h3 className="px-1 text-[12px] font-semibold tracking-wide text-primary">媒体信息</h3>
-            {coverSrc ? (
-              <div className="flex items-center gap-3 rounded-xl bg-surface-container p-2.5">
-                <img
-                  src={coverSrc}
-                  alt={`${trackData.album} 专辑封面`}
-                  loading="lazy"
-                  className="size-16 rounded-lg object-cover elevation-1"
-                />
-                <div className="min-w-0 flex-1 text-[12.5px] leading-5">
-                  <p className="truncate text-foreground">专辑封面</p>
-                  <p className="truncate text-muted-foreground">{trackData.album}</p>
-                </div>
-                <a
-                  href={coverSrc}
-                  download
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-outline-variant/70 px-2.5 py-1 text-[12px] text-muted-foreground hover:bg-surface-container-high"
-                >
-                  <Download className="size-3.5" aria-hidden /> 下载
-                </a>
-              </div>
-            ) : (
-              <p className="px-1 text-[12.5px] text-muted-foreground">暂无封面</p>
-            )}
-            <div className="flex items-center gap-3 rounded-xl bg-surface-container p-2.5">
-              <div className="flex size-16 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Play className="size-6" aria-hidden />
-              </div>
-              <div className="min-w-0 flex-1 text-[12.5px] leading-5">
-                <p className="truncate text-foreground">{fileNameOf(trackData.path)}</p>
-                <p className="text-muted-foreground">
-                  {trackData.format} · {trackData.size}
-                </p>
-              </div>
-              {audioUrl && (
-                <a
-                  href={audioUrl}
-                  download
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-outline-variant/70 px-2.5 py-1 text-[12px] text-muted-foreground hover:bg-surface-container-high"
-                >
-                  <Download className="size-3.5" aria-hidden /> 下载
-                </a>
-              )}
-            </div>
-          </section>
-
-          {/* 歌词信息（两种歌词均支持时间轴编辑器） */}
+          {/* 歌词信息：单节；节标题右侧为「打开编辑器」按钮（加载中显示 loading） */}
           {canEdit && (
             <section className="space-y-2.5">
-              <h3 className="px-1 text-[12px] font-semibold tracking-wide text-primary">
-                歌词信息
-              </h3>
-              <div className="rounded-xl bg-surface-container p-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-medium">歌词（songloft API）</span>
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-[12px] font-semibold tracking-wide text-primary">歌词信息</h3>
+                {asyncReady ? (
                   <button
                     type="button"
-                    onClick={() => setLyricEditor('api')}
-                    className="rounded-full bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground"
+                    onClick={() => setLyricEditor(true)}
+                    className="inline-flex items-center gap-1 rounded-full border border-outline-variant/70 px-2.5 py-1 text-[12px] text-muted-foreground hover:bg-surface-container-high"
                   >
-                    编辑
+                    <SquarePen className="size-3.5" aria-hidden /> 打开编辑器
                   </button>
-                </div>
-                <p className="mt-1 line-clamp-2 whitespace-pre-wrap font-mono text-[11.5px] leading-4 text-muted-foreground">
-                  {form?.lyricApi || '（空）'}
-                </p>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden /> 加载中…
+                  </span>
+                )}
               </div>
-              <div className="rounded-xl bg-surface-container p-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-medium">歌词文件（同名 .lrc）</span>
-                  <button
-                    type="button"
-                    onClick={() => setLyricEditor('file')}
-                    className="rounded-full bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground"
-                  >
-                    编辑
-                  </button>
+              <label className="block">
+                <div className="rounded-t-md border-b-2 border-outline-variant/70 bg-white transition-colors duration-150 focus-within:border-primary dark:bg-surface-container">
+                  <textarea
+                    value={form?.lyricApi ?? ''}
+                    disabled={!asyncReady}
+                    onChange={(e) => set({ lyricApi: e.target.value })}
+                    placeholder="[00:12.00] 歌词第一行…"
+                    spellCheck={false}
+                    className="h-40 w-full resize-y bg-transparent px-3.5 py-2 font-mono text-[12.5px] leading-5 text-foreground outline-none placeholder:text-muted-foreground/60 disabled:text-muted-foreground"
+                  />
                 </div>
-                <p className="mt-1 line-clamp-2 whitespace-pre-wrap font-mono text-[11.5px] leading-4 text-muted-foreground">
-                  {form?.lyricFile || '（空）'}
-                </p>
-              </div>
-              {!asyncReady && (
-                <p className="flex items-center gap-1.5 px-1 text-[12px] text-muted-foreground">
-                  <Loader2 className="size-3.5 animate-spin" aria-hidden /> 歌词加载中…
-                </p>
-              )}
+              </label>
             </section>
           )}
 
           {/* 分类信息 */}
           <section className="space-y-3">
             <h3 className="px-1 text-[12px] font-semibold tracking-wide text-primary">分类信息</h3>
-            <M3Chips
+            <M3Select
               label="风格"
               options={GENRE_OPTIONS}
               value={form?.genre ?? ''}
               disabled={disabled || !asyncReady}
               onChange={(v) => set({ genre: v })}
             />
-            <M3Chips
+            <M3Select
               label="语言"
               options={LANGUAGE_OPTIONS}
               value={form?.language ?? ''}
               disabled={disabled || !asyncReady}
               onChange={(v) => set({ language: v })}
             />
-            <M3Chips
+            <M3Select
               label="专辑类型"
               options={ALBUM_TYPE_OPTIONS}
               value={form?.albumType ?? ''}
@@ -1515,15 +1875,14 @@ export function TrackMetadataDrawer({ track, onClose, onSave }: TrackMetadataDra
         {/* 歌词时间轴编辑器（浮层） */}
         {lyricEditor && (
           <LyricTimelineEditor
-            title={lyricEditor === 'api' ? '歌词（API）' : '歌词文件'}
-            lyric={(lyricEditor === 'api' ? form?.lyricApi : form?.lyricFile) ?? ''}
+            title="歌词"
+            lyric={form?.lyricApi ?? ''}
             durationSec={durationSec}
             audioUrl={audioUrl}
-            onCancel={() => setLyricEditor(null)}
+            onCancel={() => setLyricEditor(false)}
             onSave={(lyric) => {
-              if (lyricEditor === 'api') set({ lyricApi: lyric })
-              else set({ lyricFile: lyric })
-              setLyricEditor(null)
+              set({ lyricApi: lyric })
+              setLyricEditor(false)
             }}
           />
         )}
