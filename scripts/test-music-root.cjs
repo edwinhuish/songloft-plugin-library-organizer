@@ -77,6 +77,11 @@ async function main() {
   check('相对根 + 已带根名路径不重复拼接', musicRoot.toAbsolutePath('music/Album/a.mp3', 'music') === 'music/Album/a.mp3')
   check('相对根 + 纯子路径正常拼接', musicRoot.toAbsolutePath('Album/a.mp3', 'music') === 'music/Album/a.mp3')
   check('相对根 + music:// 前缀剥 scheme', musicRoot.toAbsolutePath('music://Album/a.mp3', 'music') === 'music/Album/a.mp3')
+  check('music:// 中与根同名的子目录不能被剥掉', musicRoot.toAbsolutePath('music://music/a.mp3', 'music') === 'music/music/a.mp3')
+  check('根相对路径显式拼接保留同名子目录', musicRoot.rootRelativeToHostPath('music/a.mp3', 'music') === 'music/music/a.mp3')
+  check('宿主相对 file_path 去掉一次根名', musicRoot.songPathToLibraryRelative('music/Album/a.mp3', 'music') === 'Album/a.mp3')
+  check('宿主同名子目录 file_path 只去一次根名', musicRoot.songPathToLibraryRelative('music/music/a.mp3', 'music') === 'music/a.mp3')
+  check('music:// 不按宿主 file_path 规则去根名', musicRoot.songPathToLibraryRelative('music://music/a.mp3', 'music') === 'music/a.mp3')
   check('绝对路径原样返回', musicRoot.toAbsolutePath('/media/Music/Album/a.mp3', 'music') === '/media/Music/Album/a.mp3')
   check('绝对根仍正常拼接', musicRoot.toAbsolutePath('Album/a.mp3', '/media/Music') === '/media/Music/Album/a.mp3')
 
@@ -87,6 +92,20 @@ async function main() {
   const relVariants = musicRoot.buildTrackPathVariants(['music/Album/a.mp3'], 'music')
   check('相对根名 file_path 不产生 music/music 变体', !relVariants.has('music/music/Album/a.mp3'))
   check('相对根名 file_path 保留原样变体', relVariants.has('music/Album/a.mp3'))
+
+  // 外部命令只能收到绝对路径：相对音乐根下 command.exec（cwd 为插件数据目录）
+  // 无法定位文件，必须显式判定为不可用，不能静默失败
+  check('绝对路径可供外部命令使用', musicRoot.isPathUsableByCommand('/media/Music/Album/a.mp3'))
+  check('Windows 盘符路径可供外部命令使用', musicRoot.isPathUsableByCommand('M:/Music/Album/a.mp3'))
+  check('相对音乐根拼出的路径不可供外部命令使用', !musicRoot.isPathUsableByCommand('music/Album/a.mp3'))
+  check('music:// 路径不可供外部命令使用', !musicRoot.isPathUsableByCommand('music://Album/a.mp3'))
+  check(
+    '命令路径错误信息包含原始路径与用途',
+    (() => {
+      const err = musicRoot.commandPathError('music/Album', '复制源目录')
+      return err.message.includes('music/Album') && err.message.includes('复制源目录')
+    })(),
+  )
 
   Module._load = originalLoad
   console.log(`\n${pass} passed, ${fail} failed`)

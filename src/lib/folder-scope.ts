@@ -1,5 +1,7 @@
 /* 工作台目录包含/排除范围。路径均相对音乐根，规则取最长匹配，同级时排除优先。 */
 
+import { formatFromFilename } from './types'
+
 export type FolderScope = {
   included: string[]
   excluded: string[]
@@ -14,6 +16,16 @@ function normalizeScopeRel(rel: string): string | null {
   const normalized = withoutScheme.replace(/^\.\//, '').replace(/^\/+|\/+$/g, '')
   if (!normalized || normalized.split('/').some((segment) => segment === '..')) return null
   return normalized
+}
+
+/** 目录枚举结果转为批量操作路径；copy 保留附属文件，其它操作只处理音频/CUE。 */
+export function folderItemsToActionPaths(
+  action: string,
+  items: { rel: string; name: string }[],
+): string[] {
+  return items
+    .filter((item) => action === 'copy' || Boolean(formatFromFilename(item.name)))
+    .map((item) => `music://${item.rel}`)
 }
 
 export function normalizeFolderScope(

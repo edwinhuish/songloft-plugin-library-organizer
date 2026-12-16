@@ -19,7 +19,9 @@ import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
 import { recordLibraryChanges, requestDirectoryScan } from './library-sync'
 import { normalizeFileLoudness, parseLoudnessSettings } from './loudness'
 import {
+  commandPathError,
   isAbsolutePath,
+  isPathUsableByCommand,
   isSafeLibraryRelative,
   isSongInTaskDirectory,
   joinPath,
@@ -28,6 +30,8 @@ import {
   renameMusicFile,
   resolveMusicRoot,
   resolveTaskDirectory,
+  rootRelativeToHostPath,
+  songPathToLibraryRelative,
   normalizePath,
   pathBasename,
   pathDirname,
@@ -143,7 +147,7 @@ const copyAdapter: SubtaskAdapter = async (ctx) => {
           (s) =>
             s.type === 'local' && s.file_path && ctx.trackPaths!.has(normalizePath(s.file_path)),
         )
-        .map((s) => toLibraryRelative(s.file_path, rootAbs))
+        .map((s) => songPathToLibraryRelative(s.file_path, rootAbs))
         .filter((rel): rel is string => rel !== null && isSafeLibraryRelative(rel))
       const unique = Array.from(new Set(rels))
       if (unique.length === 0) {
@@ -178,7 +182,12 @@ const copyAdapter: SubtaskAdapter = async (ctx) => {
         ? ctx.settings.onConflict
         : '跳过'
     const preserveStructure = ctx.settings.preserveStructure !== false
-    const sourceAbs = toAbsolutePath(sourceRel, rootAbs)
+    const sourceAbs = rootRelativeToHostPath(sourceRel, rootAbs)
+    // cp 在插件数据目录执行（宿主 api_bridge_command.go 的 cmd.Dir）；
+    // 宿主把音乐目录配成相对值时 sourceAbs 仍是 music/...，命令必然找不到文件。
+    if (!isPathUsableByCommand(sourceAbs)) {
+      throw commandPathError(sourceAbs, '复制源目录')
+    }
     entries.push(
       entry(
         'info',
@@ -299,7 +308,7 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
     .map((song) => {
       const filename = pathBasename(song.file_path)
       // 先确认该歌曲位于音乐根之内（target_path 必须相对 music_path）
-      const relPath = toLibraryRelative(song.file_path, rootAbs)
+      const relPath = songPathToLibraryRelative(song.file_path, rootAbs)
       if (!isSafeLibraryRelative(relPath)) return null
       const segments = levelKeys.map((key) => safeSeg(ORGANIZE_LEVEL_RESOLVERS[key](song)))
       // 相邻同值段只保留一个（如艺术家与专辑同名时不再嵌套重复目录）
@@ -624,6 +633,19 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
   const deferredDeletes: { newPaths: string[]; oldPath: string }[] = []
   for (let i = 0; i < cues.length; i++) {
     const cueAbs = toAbsolutePath(cues[i].rel, rootAbs)
+    // ffmpeg 在插件数据目录执行，相对音乐根下 cueAbs 仍是 music/... 形式
+    if (!isPathUsableByCommand(cueAbs)) {
+      failedCount += 1
+      entries.push(
+        entry(
+          'error',
+          'split-cue',
+          `${cues[i].name}：${commandPathError(cueAbs, 'CUE 切割').message}`,
+        ),
+      )
+      ctx.reportProgress({ processed: i + 1 })
+      continue
+    }
     const outcome = await splitCueFile(cueAbs, options, rootAbs)
     if (outcome.ok) {
       okCount += 1
@@ -976,6 +998,13 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
     const song = locals[i]
     // file_path 为宿主绝对路径；相对形式则拼到音乐根后交给 ffmpeg
     const abs = toAbsolutePath(song.file_path, rootAbs)
+    // ffmpeg 在插件数据目录执行，相对音乐根下 abs 仍是 music/... 形式，必然失败
+    if (!isPathUsableByCommand(abs)) {
+      failed += 1
+      entries.push(entry('error', 'loudness', commandPathError(abs, '响度归一化').message))
+      ctx.reportProgress({ processed: i + 1 })
+      continue
+    }
     const format = (song.file_path.split('.').pop() ?? '').toUpperCase()
     const displayName = pathBasename(abs)
     const outcome = await normalizeFileLoudness(abs, format, options, rootAbs)

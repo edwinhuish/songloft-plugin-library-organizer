@@ -69,6 +69,30 @@ function readStore(): Record<string, unknown> {
   }
 }
 
+/**
+ * 提交前补齐 schema 默认值。
+ * 未触碰字段不会出现在 values 中；危险开关缺省必须与控件一致，
+ * 不能让后端把 undefined 解释成删除源文件等危险行为。
+ */
+export function buildBatchActionParams(
+  fields: SettingField[],
+  values: Record<string, SettingValue>,
+): Record<string, SettingValue> {
+  const defaults: Record<string, SettingValue> = {}
+  for (const field of fields) {
+    if ('defaultValue' in field && field.defaultValue !== undefined) {
+      defaults[field.key] = field.defaultValue as SettingValue
+    } else if (field.kind === 'select' || field.kind === 'radio') {
+      if (field.options[0] !== undefined) defaults[field.key] = field.options[0]
+    } else if (field.kind === 'number') {
+      defaults[field.key] = field.min ?? 0
+    } else if (field.kind === 'switch') {
+      defaults[field.key] = false
+    }
+  }
+  return { ...defaults, ...values }
+}
+
 /** 读取某操作上次提交的表单值；无记录或数据损坏时返回空对象（全部字段回退 schema 默认） */
 export function loadBatchFormValues(
   actionKey: BatchActionKey,

@@ -33,6 +33,7 @@ import {
   updateTrackMetaApi,
 } from '@/lib/api'
 import type { BatchActionRequestKey, TrackMetaPatch } from '@/lib/api'
+import { buildBatchActionParams } from '@/lib/batch-form-store'
 import {
   EMPTY_FOLDER_SELECTION,
   folderRelPath,
@@ -650,19 +651,23 @@ export function LibraryWorkbenchPage() {
     const trackPaths = scopedTracks.map((track) => track.path)
     // 未触碰的字段不会出现在 values 中；提交前补齐 schema 默认值，
     // 避免后端把 undefined 按危险默认解释（如区分大小写、保留源文件）
-    const defaults: Record<string, SettingValue> = {}
-    for (const field of BATCH_ACTION_SETTINGS[action] ?? []) {
-      if ('defaultValue' in field && field.defaultValue !== undefined) {
-        defaults[field.key] = field.defaultValue
-      } else if (field.kind === 'select' || field.kind === 'radio') {
-        if (field.options[0] !== undefined) defaults[field.key] = field.options[0]
-      } else if (field.kind === 'number') {
-        defaults[field.key] = field.min ?? 0
-      } else if (field.kind === 'switch') {
-        defaults[field.key] = false
-      }
+    const params = buildBatchActionParams(BATCH_ACTION_SETTINGS[action] ?? [], values)
+    // 未显式勾选曲目时，控制栏按所选文件夹提交；不能只依赖当前可见曲目，
+    // 否则搜索过滤、分页或目录未完全加载会缩小实际处理范围。
+    // 只有「清理文件夹」「同步曲库」按目录而非按曲目执行，其它操作传目录会被忽略。
+    if (!tracksSelected && (action === 'clean' || action === 'index')) {
+      params.folderPaths = selectedFolders.map((folder) => folder.path)
+      params.folderExcludedDirs = excludedDirs.map((rel) => `music://${rel}`)
     }
-    const params = { ...defaults, ...values }
+    if (action === 'clean') {
+      const rawExcluded = typeof values.excludedDirs === 'string' ? values.excludedDirs.trim() : ''
+      params.excludedDirs = rawExcluded
+        ? rawExcluded
+            .split(/[,，]/)
+            .map((item) => item.trim())
+            .filter(Boolean)
+        : []
+    }
     setSubmitting(true)
     try {
       const result = await runBatchActionApi({
@@ -716,14 +721,7 @@ export function LibraryWorkbenchPage() {
     const requestKey =
       action === 'clean' ? ('clean' as BatchActionRequestKey) : ACTION_KEY_MAP[action]
     const demo = values.demo === true
-    const defaults: Record<string, SettingValue> = {}
-    for (const field of BATCH_ACTION_SETTINGS[action] ?? []) {
-      if (field.kind === 'toggles' || field.kind === 'multiselect') {
-        if (field.defaultValue) defaults[field.key] = [...field.defaultValue]
-      } else if ('defaultValue' in field && field.defaultValue !== undefined) {
-        defaults[field.key] = field.defaultValue as SettingValue
-      }
-    }
+    const defaults = buildBatchActionParams(BATCH_ACTION_SETTINGS[action] ?? [], {})
     // 排除目录是逗号分隔的自由文本，转成后端要求的 string[]
     const rawExcluded = typeof values.excludedDirs === 'string' ? values.excludedDirs.trim() : ''
     const excludedDirs = rawExcluded

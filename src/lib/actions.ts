@@ -9,6 +9,7 @@ import { listMusicFilesRecursively } from './copy-files'
 import {
   folderScopeAllows,
   folderScopeShouldTraverse,
+  folderItemsToActionPaths,
   normalizeFolderScope,
   topLevelIncludedRels,
 } from './folder-scope'
@@ -17,7 +18,9 @@ import { recordLibraryChanges } from './library-sync'
 import { logActivity } from './logger'
 import {
   buildTrackPathVariants,
+  commandPathError,
   dedupeTrackPaths,
+  isPathUsableByCommand,
   isSafeLibraryRelative,
   joinPath,
   musicFileExists,
@@ -28,6 +31,7 @@ import {
   removeMusicFile,
   renameMusicFile,
   resolveMusicRoot,
+  songPathToLibraryRelative,
   toAbsolutePath,
   toLibraryRelative,
 } from './music-root'
@@ -177,7 +181,8 @@ export async function runBatchAction(req: RunActionRequest): Promise<RunActionRe
 
 /** 全局队列 handler：执行一个已出队的工作台操作。 */
 export async function executeActionJob(job: QueueJob<ActionRunPayload>): Promise<void> {
-  const { req, uniquePaths, trackPaths, folderPaths } = job.payload
+  const { req, uniquePaths, folderPaths } = job.payload
+  let { trackPaths } = job.payload
   let paths = uniquePaths
   // 目录树菜单对文件夹发起文件级操作：目录本身不是曲目，需递归列出其中
   // 的音乐文件作为处理范围（未入库文件由宿主扫描，只处理库内已有曲目）
@@ -188,7 +193,9 @@ export async function executeActionJob(job: QueueJob<ActionRunPayload>): Promise
     }
     const rels: string[] = []
     for (const folder of folderPaths) {
-      const rel = toLibraryRelative(folder, rootAbs)
+      // folderPaths 来自目录树，是 music:// 根相对路径；不能按宿主 file_path
+      // 的「可能带根名」规则剥前缀。
+      const rel = toLibraryRelative(folder, null)
       if (rel === null || !isSafeLibraryRelative(rel)) {
         throw new Error(`目录超出音乐根范围，已拒绝处理：${folder}`)
       }
@@ -196,14 +203,16 @@ export async function executeActionJob(job: QueueJob<ActionRunPayload>): Promise
     }
     paths = []
     for (const rel of rels) {
-      for (const item of await listMusicFilesRecursively(rel)) {
-        paths.push(item.rel)
-      }
+      const items = await listMusicFilesRecursively(rel)
+      paths.push(...folderItemsToActionPaths(req.action, items))
     }
     paths = dedupeTrackPaths(paths)
     if (paths.length === 0) {
-      throw new Error('所选目录内没有已入库的音乐文件')
+      throw new Error('所选目录内没有可处理的音乐文件')
     }
+    // 队列创建时 trackPaths 只包含显式勾选曲目；目录枚举完成后必须重建，
+    // 否则复用子任务的适配器会收到空 Set，把目录操作误判为「选中 0 首」。
+    trackPaths = buildTrackPathVariants(paths, rootAbs)
   }
   await withRunLock('action', () => executeAction(req, paths, trackPaths, job.demo))
 }
@@ -509,15 +518,26 @@ async function runStandaloneAction(
         } else {
           const byHash = new Map<string, Song[]>()
           let hashFailed = 0
-          for (const song of candidates) {
-            const abs = toAbsolutePath(song.file_path, rootAbs)
-            const digest = await sha256File(abs)
-            if (digest) {
-              const arr = byHash.get(digest) ?? []
-              arr.push(song)
-              byHash.set(digest, arr)
-            } else {
-              hashFailed++
+          // sha256 系列命令在插件数据目录执行，相对音乐根下无法定位文件
+          const hashUsable = isPathUsableByCommand(toAbsolutePath(candidates[0].file_path, rootAbs))
+          if (!hashUsable) {
+            hashFailed = candidates.length
+            log(
+              'warn',
+              commandPathError(toAbsolutePath(candidates[0].file_path, rootAbs), 'Hash 校验')
+                .message,
+            )
+          } else {
+            for (const song of candidates) {
+              const abs = toAbsolutePath(song.file_path, rootAbs)
+              const digest = await sha256File(abs)
+              if (digest) {
+                const arr = byHash.get(digest) ?? []
+                arr.push(song)
+                byHash.set(digest, arr)
+              } else {
+                hashFailed++
+              }
             }
           }
           for (const songs of byHash.values()) {
@@ -528,7 +548,7 @@ async function runStandaloneAction(
               `内容哈希重复：${songs[0].title || songs[0].file_path}（${songs.length} 首）`,
             )
           }
-          if (hashFailed > 0) {
+          if (hashFailed > 0 && hashUsable) {
             log('warn', `${hashFailed} 个文件无法计算哈希（缺少 sha256 工具或读取失败）`)
           }
         }
@@ -578,13 +598,28 @@ async function runStandaloneAction(
       const requestedExcluded = Array.isArray(params.excludedDirs)
         ? params.excludedDirs.filter((p): p is string => typeof p === 'string')
         : []
+      const requestedFolderExcludes = Array.isArray(params.folderExcludedDirs)
+        ? params.folderExcludedDirs.filter((p): p is string => typeof p === 'string')
+        : []
       const includedInput = requestedDirs.length > 0 ? requestedDirs : list.map(dirOf)
       const includedRels = includedInput
-        .map((p) => toLibraryRelative(p, rootAbs))
+        .map((p) => toLibraryRelative(p, null))
         .filter(isSafeLibraryRelative)
-      const excludedRels = requestedExcluded
-        .map((p) => toLibraryRelative(p, rootAbs))
+      const excludedRels = requestedFolderExcludes
+        .map((p) => toLibraryRelative(p, null))
         .filter(isSafeLibraryRelative)
+      const excludedDirNames = new Set<string>()
+      // 文本排除项是目录名（可带相对路径），需匹配任意层级的同名目录；
+      // 不能直接作为根相对路径加入 scope，否则只有根下同名目录会生效。
+      for (const raw of requestedExcluded) {
+        const rel = raw
+          .replace(/\\/g, '/')
+          .replace(/^music:\/\//, '')
+          .replace(/^\/+|\/+$/g, '')
+        if (!isSafeLibraryRelative(rel)) continue
+        if (rel.includes('/')) excludedRels.push(rel)
+        else excludedDirNames.add(rel)
+      }
       const scope = normalizeFolderScope(includedRels, excludedRels)
       const roots = topLevelIncludedRels(scope.included)
       if (roots.length === 0) {
@@ -593,6 +628,13 @@ async function runStandaloneAction(
       }
 
       const removeNonMusic = params.target === '无音乐文件的文件夹'
+      // 删文件走 fs.unlink（music:// 由宿主解析），但删空目录要调 rmdir，
+      // 而 rmdir 在插件数据目录执行；相对音乐根下目标仍是 music/... 形式。
+      // 此时仍继续清理非音频文件，只是跳过删目录并一次性说明原因。
+      const dirRemovalUsable = isPathUsableByCommand(toAbsolutePath(roots[0], rootAbs))
+      if (!demo && !dirRemovalUsable) {
+        log('warn', commandPathError(toAbsolutePath(roots[0], rootAbs), '删除空目录').message)
+      }
       const audioExts = new Set([
         'mp3',
         'flac',
@@ -624,6 +666,9 @@ async function runStandaloneAction(
           return null
         }
         if (!folderScopeShouldTraverse(scope, rel)) {
+          return { rel, files: [], dirs: [], hasAudio: true, excluded: true }
+        }
+        if (rel && excludedDirNames.has(pathBasename(rel))) {
           return { rel, files: [], dirs: [], hasAudio: true, excluded: true }
         }
         let items: { name: string; isDir: boolean }[] = []
@@ -715,6 +760,9 @@ async function runStandaloneAction(
           if (canRemoveNonMusic || node.files.length === 0) removedDirs++
           return node.hasAudio || descendantAudio || (!canRemoveNonMusic && node.files.length > 0)
         }
+        // 相对音乐根下 rmdir 无法定位目录：跳过（原因已在上方说明），
+        // 并告知上层「目录仍在」，避免父目录被当作空目录继续处理。
+        if (!dirRemovalUsable) return true
 
         const result = await removeEmptyMusicDir(abs, rootAbs)
         if (result.status === 'removed') {
@@ -770,7 +818,7 @@ async function runStandaloneAction(
         hasFailure ? 'warn' : removedDirs > 0 ? 'success' : 'info',
         demo
           ? `演练：将删除 ${removedFiles} 个非音频文件、尝试清理 ${removedDirs} 个空目录，未实际写入`
-          : `清理完成：删除 ${removedDirs} 个目录${removeNonMusic ? `、${removedFiles} 个非音频文件` : ''}，${skippedNotEmpty} 个非空目录跳过${hasFailure ? `，${failedDirs + failedFiles} 项失败` : ''}${syncSuffix}`,
+          : `清理完成：删除 ${removedDirs} 个目录${removeNonMusic ? `、${removedFiles} 个非音频文件` : ''}，${skippedNotEmpty} 个非空目录跳过${hasFailure ? `，${failedDirs + failedFiles} 项失败` : ''}${dirRemovalUsable ? '' : '；已跳过删目录（音乐目录为相对路径，系统命令无法定位）'}${syncSuffix}`,
       )
       break
     }
@@ -801,6 +849,12 @@ async function runStandaloneAction(
         WMA: { ext: 'wma', codec: ['-c:a', 'wmav2', '-b:a', `${bitrate}k`] },
       }
       const spec = formatSpec[targetFormat] ?? formatSpec.FLAC
+      // ffmpeg 在插件数据目录执行（宿主 cmd.Dir = pluginDataDir）；相对音乐根下
+      // absIn 仍是 music/... 形式，编码必然失败。整批前置拒绝，避免逐个报错刷屏。
+      if (!demo && list.length > 0 && !isPathUsableByCommand(toAbsolutePath(list[0], rootAbs))) {
+        log('error', commandPathError(toAbsolutePath(list[0], rootAbs), '格式转换').message)
+        break
+      }
       progress(0)
       let converted = 0
       let failed = 0
@@ -989,7 +1043,7 @@ async function runStandaloneAction(
       const byPath = new Map<string, Song>()
       for (const song of hostSongs.filter((s) => s.type === 'local' && s.file_path)) {
         byPath.set(normalizePath(song.file_path), song)
-        const rel = toLibraryRelative(song.file_path, rootAbs)
+        const rel = songPathToLibraryRelative(song.file_path, rootAbs)
         if (rel) byPath.set(`music://${rel}`, song)
       }
 

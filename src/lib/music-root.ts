@@ -73,20 +73,47 @@ function relativeAlreadyUnderRoot(rel: string, rootAbs: string): boolean {
   return rel === root || rel.startsWith(`${root}/`)
 }
 
+function stripRootPrefix(rel: string, rootAbs: string | null): string {
+  const clean = cleanRelative(rel)
+  if (!rootAbs) return clean
+  const root = normalizePath(rootAbs).replace(/\/+$/, '')
+  // 绝对根由调用方的绝对路径分支处理；这里只处理相对根名。
+  if (!root || isAbsolutePath(root)) return clean
+  return relativeAlreadyUnderRoot(clean, root) ? clean.slice(root.length + 1) : clean
+}
+
 /**
- * 转为可交给 ffmpeg / mv / rm 的绝对路径。
- * - 绝对路径原样返回（仅统一分隔符）
- * - music:// 或相对路径拼到音乐根；根未知时返回去掉 scheme 的相对路径
+ * 宿主歌曲 file_path → 音乐根相对路径。
+ * 与前端/目录树传入的 music:// 不同：相对 music_path 配置下，数据库可能保存
+ * 「根目录名 + 子路径」（如 music/Album/a.mp3），必须去掉一次根名；
+ * 而 music://music/a.mp3 的根相对路径就是 music/a.mp3，不能走这里。
  */
+export function songPathToLibraryRelative(filePath: string, rootAbs: string | null): string | null {
+  const p = normalizePath(filePath)
+  if (p.startsWith('music://')) return cleanRelative(p)
+  if (isAbsolutePath(p)) return toLibraryRelative(p, rootAbs)
+  const rel = cleanRelative(p)
+  if (!isSafeLibraryRelative(rel)) return rel
+  return stripRootPrefix(rel, rootAbs)
+}
+
+/** 已知路径是「相对音乐根」时使用：无条件拼到根下，不做根名前缀猜测 */
+export function rootRelativeToHostPath(rel: string, rootAbs: string | null): string {
+  const clean = cleanRelative(rel)
+  if (!rootAbs) return clean
+  const root = normalizePath(rootAbs).replace(/\/+$/, '')
+  return clean ? joinPath(root, clean) : root
+}
+
 export function toAbsolutePath(filePath: string, rootAbs: string | null): string {
   const p = normalizePath(filePath)
   if (isAbsolutePath(p)) return p
+  const isMusicUri = p.startsWith('music://')
   const rel = cleanRelative(p)
   if (!rootAbs) return rel
-  // 宿主把根配成相对目录名时，file_path 已是「根名 + 子路径」：原样返回，
-  // 否则会拼出 music/music/Album/a.mp3，交给 command.exec 必然找不到文件
+  if (isMusicUri) return rootRelativeToHostPath(rel, rootAbs)
   if (relativeAlreadyUnderRoot(rel, rootAbs)) return rel
-  return joinPath(normalizePath(rootAbs), rel)
+  return rootRelativeToHostPath(rel, rootAbs)
 }
 
 /**
@@ -113,6 +140,23 @@ export function isSafeLibraryRelative(rel: string | null): rel is string {
   if (!rel) return false
   if (rel.startsWith('../') || rel.includes('/../') || rel === '..') return false
   return true
+}
+
+/**
+ * 外部命令（rmdir / cp / ffmpeg / sha256）只能收到绝对路径。
+ * songloft.command.exec 在插件数据目录执行（宿主 api_bridge_command.go
+ * 里 cmd.Dir = pluginDataDir），而宿主 music_path 允许配置成相对值（如
+ * "music"）。此时 music/Album/a.mp3 会被解析到插件数据目录下，命令必然
+ * 找不到文件——必须显式报错，不能静默失败。
+ */
+export function isPathUsableByCommand(p: string): boolean {
+  return isAbsolutePath(normalizePath(p))
+}
+
+export function commandPathError(p: string, purpose: string): Error {
+  return new Error(
+    `${purpose}需要绝对路径，当前为「${p}」：宿主把音乐目录配置成了相对路径，系统命令无法定位文件，请在宿主设置中改为绝对路径`,
+  )
 }
 
 /** 判断相对路径是否位于目录内（目录自身也算命中），避免 /music/A 误匹配 /music/AB */
@@ -143,7 +187,7 @@ export function isSongInTaskDirectory(
   rootAbs: string | null,
   directoryRel: string,
 ): boolean {
-  const rel = toLibraryRelative(filePath, rootAbs)
+  const rel = songPathToLibraryRelative(filePath, rootAbs)
   if (rel === null || !rel || rel.startsWith('../') || rel.includes('/../')) return false
   return isRelativePathWithin(rel, directoryRel)
 }
@@ -207,16 +251,8 @@ export function dedupeTrackPaths(paths: string[]): string[] {
 export async function resolveMusicRoot(): Promise<string | null> {
   if (cachedRoot) return cachedRoot
 
-  try {
-    const hostPath = await getHostMusicPath()
-    if (hostPath) {
-      cachedRoot = hostPath
-      return cachedRoot
-    }
-  } catch {
-    // 老宿主无此路由 / 未配置音乐目录，继续往下尝试
-  }
-
+  // localLibrary 是宿主歌曲服务实际使用的 root，优先于设置接口：
+  // 某些宿主会把设置里的相对 music_path 在运行时解析成绝对路径。
   try {
     const songsApi = songloft.songs as typeof songloft.songs & {
       localLibrary?: (params?: { includeTracks?: boolean }) => Promise<{ root?: string }>
@@ -230,7 +266,17 @@ export async function resolveMusicRoot(): Promise<string | null> {
       }
     }
   } catch {
-    // 老版本宿主无此桥接或未配置音乐目录，走下面的启发式
+    // 老版本宿主无此桥接或未配置音乐目录，继续尝试设置接口
+  }
+
+  try {
+    const hostPath = await getHostMusicPath()
+    if (hostPath) {
+      cachedRoot = hostPath
+      return cachedRoot
+    }
+  } catch {
+    // 老宿主无此路由 / 未配置音乐目录，继续往下尝试
   }
 
   const songs = await songloft.songs.list({ limit: 100 })
