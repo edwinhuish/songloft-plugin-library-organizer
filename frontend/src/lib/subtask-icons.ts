@@ -1,6 +1,5 @@
 import {
   AudioLines,
-  Copy,
   Fingerprint,
   FolderCog,
   FileWarning,
@@ -13,7 +12,6 @@ import type { LucideIcon } from 'lucide-react'
 import type { SubtaskType } from '@/data/mock-data'
 
 export const SUBTASK_ICONS: Record<SubtaskType, LucideIcon> = {
-  copy: Copy,
   'split-cue': Scissors,
   voiceprint: Fingerprint,
   scrape: Sparkles,

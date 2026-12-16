@@ -412,7 +412,6 @@ export const tracks: Track[] = [
    ============================================================ */
 
 export type SubtaskType =
-  | 'copy'
   | 'split-cue'
   | 'voiceprint'
   | 'scrape'
@@ -462,11 +461,6 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
     description: '按曲名、歌手等标签到在线音乐数据库检索并匹配条目',
   },
   {
-    type: 'copy',
-    label: '复制文件',
-    description: '按规则把匹配的文件复制到目标目录',
-  },
-  {
     type: 'organize',
     label: '文件整理',
     description: '按选定的目录层级把已入库歌曲归类移动到新目录',
@@ -489,7 +483,6 @@ export const SUBTASK_STAGE: Record<SubtaskType, SubtaskStage> = {
   index: '预处理',
   scrape: '检索',
   voiceprint: '检索',
-  copy: '整理',
   organize: '整理',
   loudness: '整理',
 }
@@ -667,29 +660,6 @@ export type SubtaskSettingsMeta = SubtaskMeta & {
 }
 
 export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
-  copy: [
-    {
-      kind: 'text',
-      key: 'targetDir',
-      label: '目标目录',
-      hint: '填写绝对路径（如 /volume1/backup/music 或 D:\\Backup\\Music）；不能是音乐库内的相对路径',
-      placeholder: '/volume1/backup/music',
-    },
-    {
-      kind: 'select',
-      key: 'onConflict',
-      label: '同名文件',
-      options: ['跳过', '覆盖', '重命名追加序号'],
-      defaultValue: '跳过',
-    },
-    {
-      kind: 'switch',
-      key: 'preserveStructure',
-      label: '保留目录结构',
-      hint: '按源目录层级复制；关闭后所有文件放在目标目录，同名覆盖会被阻止',
-      defaultValue: true,
-    },
-  ],
   'split-cue': [
     {
       kind: 'select',
@@ -1013,7 +983,6 @@ export type BatchActionKey =
   | 'garbled'
   | 'loudness'
   | 'clean'
-  | 'copy'
 
 export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
   scrape: SUBTASK_SETTINGS.scrape,
@@ -1131,7 +1100,6 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
     },
   ],
   loudness: SUBTASK_SETTINGS.loudness,
-  copy: SUBTASK_SETTINGS.copy,
   clean: [
     {
       kind: 'text',
@@ -1197,7 +1165,6 @@ export const initialTasks: ScheduleTask[] = [
       'split-cue',
       'voiceprint',
       'scrape',
-      'copy',
       'organize',
       'index',
       'loudness',
@@ -1238,7 +1205,6 @@ export const initialTasks: ScheduleTask[] = [
       'split-cue',
       'voiceprint',
       'scrape',
-      'copy',
       'organize',
       'index',
       'loudness',
@@ -1247,26 +1213,6 @@ export const initialTasks: ScheduleTask[] = [
       'zh-convert': { target: '简体', includeTags: true },
     },
     lastRun: '12-07 03:00 成功',
-  },
-  {
-    id: 'task-3',
-    name: 'NAS 备份到移动硬盘',
-    enabled: false,
-    directory: '',
-    schedule: { kind: 'monthly', days: [1, 15], time: '03:30' },
-    subtasks: ['copy'],
-    subtaskOrder: [
-      'garbled',
-      'zh-convert',
-      'split-cue',
-      'voiceprint',
-      'scrape',
-      'copy',
-      'organize',
-      'index',
-      'loudness',
-    ],
-    lastRun: '11-01 03:30 失败',
   },
   {
     id: 'task-4',
@@ -1281,7 +1227,6 @@ export const initialTasks: ScheduleTask[] = [
       'split-cue',
       'voiceprint',
       'scrape',
-      'copy',
       'organize',
       'index',
       'loudness',
@@ -1627,60 +1572,6 @@ export const taskRunLogs: Record<string, TaskRunLog[]> = {
           message: '全部数据源请求超时（QQ音乐 / 网易云音乐 / MusicBrainz）',
         },
         { time: '03:02:06', level: 'error', message: '任务执行失败，耗时 2 分 06 秒' },
-      ],
-    },
-  ],
-  'task-3': [
-    {
-      id: 'run-3-1',
-      startedAt: '11-01 03:30',
-      finishedAt: '11-01 03:34',
-      duration: '4 分 51 秒',
-      status: 'failed',
-      entries: [
-        { time: '03:30:00', level: 'info', message: '开始执行，扫描目录 /volume1/媒体库/音乐' },
-        {
-          time: '03:30:04',
-          level: 'info',
-          subtask: 'copy',
-          message: '待复制文件 3 812 个，合计 148.6 GB',
-        },
-        {
-          time: '03:34:12',
-          level: 'error',
-          subtask: 'copy',
-          message: '目标目录 /mnt/usb/Music 空间不足，剩余 12.4 GB，需要 148.6 GB',
-        },
-        {
-          time: '03:34:15',
-          level: 'warn',
-          subtask: 'copy',
-          message: '已复制 214 个文件，因「出错停止」中止后续子任务',
-        },
-        { time: '03:34:51', level: 'error', message: '任务执行失败，耗时 4 分 51 秒' },
-      ],
-    },
-    {
-      id: 'run-3-2',
-      startedAt: '10-15 03:30',
-      finishedAt: '10-15 04:16',
-      duration: '46 分 18 秒',
-      status: 'success',
-      entries: [
-        { time: '03:30:00', level: 'info', message: '开始执行，扫描目录 /volume1/媒体库/音乐' },
-        {
-          time: '03:30:06',
-          level: 'info',
-          subtask: 'copy',
-          message: '待复制文件 1 204 个，合计 46.2 GB',
-        },
-        {
-          time: '04:16:18',
-          level: 'success',
-          subtask: 'copy',
-          message: '已复制 1 204 个文件到 /mnt/usb/Music',
-        },
-        { time: '04:16:18', level: 'success', message: '任务执行完成，耗时 46 分 18 秒' },
       ],
     },
   ],

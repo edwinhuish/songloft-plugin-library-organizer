@@ -36,12 +36,10 @@ const items = [
 ]
 
 function main() {
-  const musicPaths = folderItemsToActionPaths('organize', items)
+  const musicPaths = folderItemsToActionPaths(items)
   check('普通文件级操作只保留音频与 CUE', musicPaths.length === 2, musicPaths)
   check('目录条目统一为 music:// 根相对路径', musicPaths[0] === 'music://Album/01.flac')
-  const copyPaths = folderItemsToActionPaths('copy', items)
-  check('复制操作保留封面和歌词等附属文件', copyPaths.length === 4, copyPaths)
-  check('空目录结果为空', folderItemsToActionPaths('scrape', []).length === 0)
+  check('空目录结果为空', folderItemsToActionPaths([]).length === 0)
 
   console.log(`\n${pass} passed, ${fail} failed`)
   if (fail) process.exitCode = 1

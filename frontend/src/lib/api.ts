@@ -866,7 +866,6 @@ export type BatchActionRequestKey =
   | 'replace'
   | 'index'
   | 'loudness'
-  | 'copy'
 export type RunActionResponse = {
   ok: boolean
   started: boolean
@@ -908,7 +907,6 @@ export async function runBatchActionApi(input: {
       replace: '替换文本',
       index: '同步曲库',
       loudness: '响度归一化',
-      copy: '复制文件',
     }
     mockActionRun = {
       taskId: `action-${input.action}`,

@@ -6,13 +6,6 @@
 import type { Song } from '@songloft/plugin-sdk'
 import { hasAcoustIdKey, lookupAcoustId } from './acoustid'
 import type { AcoustIdMatch } from './acoustid'
-import {
-  copyMusicFiles,
-  isPathWithin,
-  listMusicFilesRecursively,
-  validateCopyPlan,
-} from './copy-files'
-import type { CopyConflictPolicy, CopyFileItem } from './copy-files'
 import { splitCueFile } from './cue'
 import { repairGarbledText } from './garbled'
 import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
@@ -20,7 +13,6 @@ import { recordLibraryChanges, requestDirectoryScan } from './library-sync'
 import { normalizeFileLoudness, parseLoudnessSettings } from './loudness'
 import {
   commandPathError,
-  isAbsolutePath,
   isPathUsableByCommand,
   isSafeLibraryRelative,
   isSongInTaskDirectory,
@@ -30,7 +22,6 @@ import {
   renameMusicFile,
   resolveMusicRoot,
   resolveTaskDirectory,
-  rootRelativeToHostPath,
   songPathToLibraryRelative,
   normalizePath,
   pathBasename,
@@ -116,127 +107,6 @@ async function selectScopedLocalSongs(
     locals = locals.filter((s) => isSongInTaskDirectory(s.file_path, rootAbs, directoryRel))
   }
   return { rootAbs, locals }
-}
-
-/* ---------- 复制文件 ---------- */
-
-const copyAdapter: SubtaskAdapter = async (ctx) => {
-  const entries: RunLogEntry[] = []
-  try {
-    const rootAbs = await resolveMusicRoot()
-    if (!rootAbs) throw new Error('无法确认音乐根目录，不能执行系统文件复制')
-    const rawTarget =
-      typeof ctx.settings.targetDir === 'string' ? ctx.settings.targetDir.trim() : ''
-    if (!rawTarget) throw new Error('请填写目标目录（绝对路径，如 /volume1/backup/music）')
-    // 目标目录必须是绝对路径：相对路径会被拼进音乐根，容易误把备份写回曲库
-    const targetAbs = toAbsolutePath(rawTarget, rootAbs)
-    if (!isAbsolutePath(targetAbs)) {
-      throw new Error(`目标目录必须是绝对路径（当前为「${rawTarget}」），不能是音乐库内相对路径`)
-    }
-    if (isPathWithin(targetAbs, rootAbs)) {
-      throw new Error('目标目录不能位于音乐库内，请填写音乐库以外的绝对路径')
-    }
-
-    // 批量操作：按选中曲目逐个解析文件；定时任务：整目录枚举
-    let sourceRel: string
-    let files: CopyFileItem[]
-    if (ctx.trackPaths) {
-      const allSongs = await listAllHostSongs()
-      const rels = allSongs
-        .filter(
-          (s) =>
-            s.type === 'local' && s.file_path && ctx.trackPaths!.has(normalizePath(s.file_path)),
-        )
-        .map((s) => songPathToLibraryRelative(s.file_path, rootAbs))
-        .filter((rel): rel is string => rel !== null && isSafeLibraryRelative(rel))
-      const unique = Array.from(new Set(rels))
-      if (unique.length === 0) {
-        return { entries: [entry('info', 'copy', '选中曲目中没有可复制的本地音乐文件，跳过')] }
-      }
-      files = unique
-        .map((rel) => ({ rel, name: pathBasename(rel) }))
-        .sort((a, b) => a.rel.localeCompare(b.rel))
-      // 公共父目录作为 sourceRel：preserveStructure 时保留其下的层级
-      const splitDirs = unique.map((rel) => pathDirname(rel).split('/'))
-      const common: string[] = []
-      const first = splitDirs[0]
-      for (let i = 0; i < first.length; i++) {
-        const seg = first[i]
-        if (splitDirs.every((parts) => parts[i] === seg)) common.push(seg)
-        else break
-      }
-      sourceRel = common.join('/')
-    } else {
-      const resolvedRel = resolveTaskDirectory(ctx.task.directory, rootAbs)
-      if (resolvedRel === null) {
-        throw new Error(`源目录「${ctx.task.directory}」不在音乐根内或路径不安全`)
-      }
-      sourceRel = resolvedRel
-      files = await listMusicFilesRecursively(sourceRel)
-    }
-    if (files.length === 0) {
-      return { entries: [entry('info', 'copy', '源目录内没有文件，跳过')] }
-    }
-    const conflict: CopyConflictPolicy =
-      ctx.settings.onConflict === '覆盖' || ctx.settings.onConflict === '重命名追加序号'
-        ? ctx.settings.onConflict
-        : '跳过'
-    const preserveStructure = ctx.settings.preserveStructure !== false
-    const sourceAbs = rootRelativeToHostPath(sourceRel, rootAbs)
-    // cp 在插件数据目录执行（宿主 api_bridge_command.go 的 cmd.Dir）；
-    // 宿主把音乐目录配成相对值时 sourceAbs 仍是 music/...，命令必然找不到文件。
-    if (!isPathUsableByCommand(sourceAbs)) {
-      throw commandPathError(sourceAbs, '复制源目录')
-    }
-    entries.push(
-      entry(
-        'info',
-        'copy',
-        `待复制 ${files.length} 个文件到 ${targetAbs}；同名策略：${conflict}${preserveStructure ? '；保留目录结构' : '；不保留目录结构'}`,
-      ),
-    )
-    ctx.reportProgress({ subtask: 'copy', processed: 0, total: files.length })
-    validateCopyPlan({ sourceAbs, targetAbs, files, conflict, preserveStructure })
-
-    if (ctx.demo) {
-      for (const file of files.slice(0, 10)) {
-        entries.push(entry('info', 'copy', `演练：将复制 ${file.rel}`))
-      }
-      if (files.length > 10)
-        entries.push(entry('info', 'copy', `… 其余 ${files.length - 10} 个省略`))
-      entries.push(entry('info', 'copy', '演练未创建目录或复制文件'))
-      ctx.reportProgress({ processed: files.length })
-      return { entries }
-    }
-
-    const summary = await copyMusicFiles({
-      sourceRel,
-      sourceAbs,
-      targetAbs,
-      files,
-      conflict,
-      preserveStructure,
-      onProgress: (processed, total) => ctx.reportProgress({ processed, total }),
-    })
-    for (const failure of summary.failures) entries.push(entry('error', 'copy', failure))
-    if (summary.failed > summary.failures.length) {
-      entries.push(
-        entry('error', 'copy', `另有 ${summary.failed - summary.failures.length} 个失败未展开`),
-      )
-    }
-    entries.push(
-      entry(
-        summary.failed > 0 ? 'warn' : 'success',
-        'copy',
-        `复制结束：成功 ${summary.copied}，跳过 ${summary.skipped}，失败 ${summary.failed}；源文件未删除`,
-      ),
-    )
-    return { entries, failed: summary.failed > 0 }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    entries.push(entry('error', 'copy', message))
-    return { entries, failed: true }
-  }
 }
 
 /* ---------- 文件整理（宿主 organize 薄封装） ---------- */
@@ -1682,7 +1552,6 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
 }
 
 export const SUBTASK_ADAPTERS: Record<SubtaskType, SubtaskAdapter> = {
-  copy: copyAdapter,
   organize: organizeAdapter,
   'split-cue': splitCueAdapter,
   voiceprint: voiceprintAdapter,

@@ -332,7 +332,6 @@ export const DEFAULT_SOURCE_OPTIONS: Required<Omit<SourceOptions, 'custom'>> = {
 
 /** 子任务类型（与前端 SUBTASK_CATALOG 对齐） */
 export type SubtaskType =
-  | 'copy'
   | 'split-cue'
   | 'voiceprint'
   | 'scrape'

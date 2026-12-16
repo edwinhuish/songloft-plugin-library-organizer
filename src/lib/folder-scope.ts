@@ -18,13 +18,10 @@ function normalizeScopeRel(rel: string): string | null {
   return normalized
 }
 
-/** 目录枚举结果转为批量操作路径；copy 保留附属文件，其它操作只处理音频/CUE。 */
-export function folderItemsToActionPaths(
-  action: string,
-  items: { rel: string; name: string }[],
-): string[] {
+/** 目录枚举结果转为批量操作路径：只处理音频/CUE，封面歌词等附属文件不参与。 */
+export function folderItemsToActionPaths(items: { rel: string; name: string }[]): string[] {
   return items
-    .filter((item) => action === 'copy' || Boolean(formatFromFilename(item.name)))
+    .filter((item) => Boolean(formatFromFilename(item.name)))
     .map((item) => `music://${item.rel}`)
 }
 

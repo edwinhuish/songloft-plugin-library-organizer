@@ -58,7 +58,6 @@ export type BatchActionKey =
   | 'replace'
   | 'index'
   | 'loudness'
-  | 'copy'
 
 /** 复用子任务适配器的操作 → 子任务类型映射 */
 const ACTION_TO_SUBTASK: Partial<Record<BatchActionKey, keyof typeof SUBTASK_ADAPTERS>> = {
@@ -70,7 +69,6 @@ const ACTION_TO_SUBTASK: Partial<Record<BatchActionKey, keyof typeof SUBTASK_ADA
   organize: 'organize',
   index: 'index',
   loudness: 'loudness',
-  copy: 'copy',
 }
 
 /** 操作展示名（日志与前端进度共用） */
@@ -87,7 +85,6 @@ const ACTION_LABELS: Record<BatchActionKey, string> = {
   replace: '替换文本',
   index: '同步曲库',
   loudness: '音量均衡',
-  copy: '复制文件',
 }
 
 /** /api/actions POST 请求体 */
@@ -204,7 +201,7 @@ export async function executeActionJob(job: QueueJob<ActionRunPayload>): Promise
     paths = []
     for (const rel of rels) {
       const items = await listMusicFilesRecursively(rel)
-      paths.push(...folderItemsToActionPaths(req.action, items))
+      paths.push(...folderItemsToActionPaths(items))
     }
     paths = dedupeTrackPaths(paths)
     if (paths.length === 0) {
