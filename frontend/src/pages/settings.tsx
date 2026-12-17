@@ -21,7 +21,7 @@ import { Input } from '@/components/ui/input'
 import { MultiSelect } from '@/components/ui/multi-select'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { GENERAL_SETTINGS } from '@/data/mock-data'
+import { GENERAL_SETTINGS, SCRAPE_SOURCES } from '@/data/mock-data'
 import type { ScrapeSource, SettingValue, SubtaskSettings } from '@/data/mock-data'
 import {
   apiMode,
@@ -228,7 +228,8 @@ const GENERAL_FALLBACK: GeneralSettings = {
 }
 
 export function SettingsPage() {
-  const [sources, setSources] = useState<ScrapeSource[]>([])
+  /** 源卡片外壳本地优先：SCRAPE_SOURCES 目录提供首帧的 id+name，bootstrap 到达后整体替换为后端注册表清单（后端仍是权威，兼容源增删） */
+  const [sources, setSources] = useState<ScrapeSource[]>(SCRAPE_SOURCES)
   const [credentials, setCredentials] = useState<Record<string, SourceCredentials>>({})
   /** 源 id → 必需凭据字段（由后端注册表推导，见 bootstrap.sourceMeta） */
   const [sourceMeta, setSourceMeta] = useState<Record<string, string[]>>({})
@@ -284,6 +285,7 @@ export function SettingsPage() {
       .then((data) => {
         if (cancelled) return
         setRemote(data)
+        // 后端注册表清单覆盖本地目录（sourceMeta/凭据/每源配置随同一响应填充）
         setSources(data.sources)
         setCredentials(data.credentials ?? {})
         setAcoustidKey(data.acoustidKey ?? '')

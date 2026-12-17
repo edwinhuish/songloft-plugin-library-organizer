@@ -614,7 +614,7 @@ route('GET', '/api/bootstrap', async () => {
       .reverse(),
     // 每源基础配置（超时/重试/缓存）；声纹以 'voiceprint' 为键同表
     sourceOptions,
-    // 源元信息：前端据此标注「免配置 / 需凭据」，避免前端硬编码一份清单
+    // 源元信息：必填凭据字段以后端注册表为权威；前端仅用本地 SCRAPE_SOURCES 目录渲染卡片外壳（id+name），清单状态仍以此响应为准
     sourceMeta: SCRAPE_SOURCE_DEFS.map((def) => ({ id: def.id, requires: def.requires ?? [] })),
   })
 })
