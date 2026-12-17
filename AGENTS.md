@@ -301,7 +301,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 `activityLogs: ActivityLogEntry[]` 是**日志页操作日志分区**的数据（曲库工作台 / 刮削任务 / 系统的人工操作与系统事件），字段为 `id` / `time`（展示用文案，非 ISO 时间戳）/ `level`（复用 `RunLogLevel`）/ `source`（`OperationSource`）/ `message` / `detail?`，按新到旧排列。日志页把两个分区统一成内部 `LogRow` 渲染；定时任务日志分区直接摊平 `taskRunLogs`（批次时间 + 条目时间拼接展示）。`clear` 是演示态内存标记（`cleared` state），刷新即恢复，**不要**真的去改 mock 常量。
 
-`SCRAPE_SOURCES: ScrapeSource[]`（`{ id, name, enabled }`）是设置页「网络检索源」的数据，**数组顺序即「联网检索」的查询顺序**，UI 不提供拖拽排序。`GENERAL_SETTINGS: SettingField[]` 复用子任务设置的字段 schema 机制（`SettingsFields` 渲染器），当前为「写回曲库 / 注册歌词提供者 / 注册封面提供者 / 演练模式默认值 / 日志保留条数 / 单源检索超时」——写回曲库对应宿主 `songs.write` 权限，两个提供者开关对应宿主 `songloft.lyrics/covers.registerProvider()` 机制，单源检索超时上限 30 秒是宿主 fetch `X-Fetch-Timeout-Ms` 的硬上限。`PLUGIN_VERSION` 应与 `plugin.json` 的 `version` 一致，改版本号时两处同步。`FFMPEG_VERSION` 是宿主机上经 `songloft.command` 探测的 ffmpeg 版本（纯展示 + 「检测 FFmpeg」按钮）。
+`SCRAPE_SOURCES: ScrapeSource[]`（`{ id, name, enabled }`）是设置页「网络检索源」的数据，**数组顺序即「联网检索」的查询顺序**，UI 不提供拖拽排序；它同时是设置页源卡片的**首帧本地目录**（host 模式下 bootstrap 到达前先以其渲染卡片外壳，到达后整体替换为后端注册表清单）。`GENERAL_SETTINGS: SettingField[]` 复用子任务设置的字段 schema 机制（`SettingsFields` 渲染器），当前为「写回曲库 / 注册歌词提供者 / 注册封面提供者 / 演练模式默认值 / 日志保留条数 / 单源检索超时」——写回曲库对应宿主 `songs.write` 权限，两个提供者开关对应宿主 `songloft.lyrics/covers.registerProvider()` 机制，单源检索超时上限 30 秒是宿主 fetch `X-Fetch-Timeout-Ms` 的硬上限。`PLUGIN_VERSION` 应与 `plugin.json` 的 `version` 一致，改版本号时两处同步。`FFMPEG_VERSION` 是宿主机上经 `songloft.command` 探测的 ffmpeg 版本（纯展示 + 「检测 FFmpeg」按钮）。
 
 ### 4.7 `lib/library.ts`
 
@@ -434,13 +434,14 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 ### 4.18 `pages/settings.tsx`（设置页）
 
-五个分区自上而下：**曲库统计**（`StatCard` × 4 + 根目录/格式分布胶囊行）、**网络检索源**（`SCRAPE_SOURCES` 开关行）、**声纹识别**（复用 `SUBTASK_SETTINGS.voiceprint` schema + `SettingsFields`）、**通用**（`GENERAL_SETTINGS`）、**关于**（版本行 + 检查更新/服务状态按钮）。
+五个分区自上而下：**曲库统计**（`StatCard` × 4 + 根目录/格式分布胶囊行，首屏概览）、**网络检索源**（`SCRAPE_SOURCES` 卡片 + 声纹识别同规格卡片，含每源配置与凭据行）、**通用**（`GENERAL_SETTINGS`）、**曲库同步待处理**（host 模式且有批次时）、**关于**（版本行 + 检查更新/服务状态按钮）。
 
-1. **曲库统计必须从 mock 即时汇总**（`buildStats()` 基于 `tracks` / `folderTree` / `flattenFolders` / `countTracks`），**不要**手写常量——mock 数据变化时统计必须跟着变。占用空间由 `Track.size` 字符串解析累加（GB×1024 进位），仅作展示。
+1. **曲库统计走 `useLibraryStats()` 两档拉取**：轻量统计（宿主歌曲表聚合，立即请求，约 1s 内返回）与磁盘概况（文件夹/待整理，整库遍历，首次挂载延后 1.2s）。「文件夹 N · 待整理 M」只在磁盘概况返回后渲染；不要把这两个数字并回轻量统计——那会让 `/api/stats` 重新触发整库遍历，把同 VM 的设置页配置请求拖到十余秒后。统计放在页面最前是因为轻量化后响应恒快，可以承担首屏概览角色；若统计再次变慢，先拆请求而不是挪分区。
 2. **声纹识别是全局默认参数**，复用 `SUBTASK_SETTINGS.voiceprint` 的 schema 与 `SettingsFields` 渲染器，值存页面 state（演示态）；**不要**在 mock 里另造一份重复 schema。
 3. **通用设置持久化到 `localStorage['media-library-settings']`**，读取失败静默回退空对象；检索源开关只改页面 state 并 toast 反馈。通用设置项必须对照宿主实际能力设计（超时上限 30s、写回走 `songs.write`、提供者注册走 `songloft.lyrics/covers`），不要臆造宿主没有的开关。
 4. `PLUGIN_VERSION` / `SERVER_VERSION` / `FFMPEG_VERSION` 来自 mock-data（§4.6），版本行胶囊用 `font-mono tabular-nums`；改 `plugin.json` 版本时同步 `PLUGIN_VERSION`。
 5. 页面骨架与日志页一致：`h-full overflow-y-auto` + `max-w-[1280px] mx-auto` + 22px 标题 + 分区 `SectionTitle`（图标 + 标题 + hint）。
+6. **源卡片外壳本地优先渲染**：`sources` 以本地 `SCRAPE_SOURCES` 目录初始化（首帧即渲染卡片，不空等 bootstrap），bootstrap 到达后整体替换为后端注册表清单（后端仍是权威，兼容源增删）；必填凭据字段（`sourceMeta`）、凭据值与每源配置仍随 bootstrap 填充，缺省时由各 `DEFAULT_*` 常量兜底。不要把 `SCRAPE_SOURCES` 的演示 `enabled` 值当真值用——设置页不渲染启用开关，启用态由后端按凭据完整性推导。
 
 ### 4.19 `lib/router.ts`（自建 hash 路由）
 
