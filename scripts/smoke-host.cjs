@@ -86,6 +86,7 @@ const sandbox = {
 }
 
 let songUpdateCalls = 0
+let readdirCalls = 0
 const fsMock = {
   readFile: async (p) => {
     if (!files.has(p)) throw new Error('no such file')
@@ -94,6 +95,7 @@ const fsMock = {
   writeFile: async (p, content) => void files.set(p, String(content)),
   appendFile: async (p, content) => void files.set(p, (files.get(p) ?? '') + content),
   readdir: async (p) => {
+    readdirCalls++
     // music:// 根就是音乐目录本身：一级子目录含曲库容器 music 与 downloads。
     // Album / Downloads 是无子目录的目录（展开后前端移除箭头），Series 有多级子目录
     if (p === 'music://')
@@ -202,11 +204,24 @@ function check(name, cond, extra) {
   )
   check('bootstrap sources array', Array.isArray(r.json?.sources), r.json?.sources)
 
+  readdirCalls = 0
   r = await call('GET', '/api/stats')
   check(
-    'stats endpoint scans library and reports size',
-    r.status === 200 && r.json?.stats?.totalSizeBytes === 4_000_000,
-    JSON.stringify(r.json?.stats ?? r),
+    'stats endpoint aggregates host songs only (no disk walk)',
+    r.status === 200 &&
+      r.json?.stats?.totalSizeBytes === 4_000_000 &&
+      r.json?.stats?.trackCount === 1 &&
+      !('folderCount' in (r.json?.stats ?? {})) &&
+      !('orphanCount' in (r.json?.stats ?? {})),
+    JSON.stringify({ stats: r.json?.stats, readdirCalls }),
+  )
+  check('stats endpoint never touches the disk', readdirCalls === 0, { readdirCalls })
+  readdirCalls = 0
+  r = await call('GET', '/api/stats/disk')
+  check(
+    'disk stats walks the library once (folderCount 6, orphanCount 1)',
+    r.status === 200 && r.json?.folderCount === 6 && r.json?.orphanCount === 1,
+    JSON.stringify({ disk: r.json, readdirCalls }),
   )
   check(
     'songs.list complete pagination beyond 1000',

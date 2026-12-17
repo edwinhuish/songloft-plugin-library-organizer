@@ -763,8 +763,9 @@ export function LibraryWorkbenchPage() {
 
   const selectedSize = useMemo(() => sumTrackSizeMb(selectedTracks), [selectedTracks])
   const formatSize = (mb: number | null) => (mb === null ? '—' : `${mb.toFixed(1)} MB`)
-  // 右上角固定展示整库概览，不随文件夹勾选变化；统计需全库扫描，走模块级缓存 hook
-  const { stats: libraryStats } = useLibraryStats()
+  // 右上角固定展示整库概览，不随文件夹勾选变化；轻量统计立即拉取，
+  // 文件夹数需整库遍历（延后拉取、走模块级缓存 hook）
+  const { stats: libraryStats, disk: libraryDisk } = useLibraryStats()
 
   const headerTitle =
     selectedFolders.length === 0
@@ -815,7 +816,7 @@ export function LibraryWorkbenchPage() {
           />
           <StatChip
             icon={FolderSearch}
-            label={libraryStats ? `${libraryStats.folderCount} 个文件夹` : '文件夹统计中'}
+            label={libraryDisk ? `${libraryDisk.folderCount} 个文件夹` : '文件夹统计中'}
           />
           <StatChip
             icon={HardDrive}

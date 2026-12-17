@@ -126,17 +126,6 @@ export type BootstrapResponse = {
   pluginVersion: string
   serverVersion: string
   ffmpegVersion: string
-  /** 曲库统计（后端拆分后 bootstrap 不再返回；设置页经 fetchLibraryStats 单独拉取） */
-  stats?: {
-    trackCount: number
-    albumCount: number
-    artistCount: number
-    totalSizeBytes: number
-    folderCount: number
-    orphanCount: number
-    formatCounts: Record<string, number>
-    musicPath: string | null
-  }
   settings: {
     registerLyricsProvider: boolean
     registerCoversProvider: boolean
@@ -157,6 +146,22 @@ export type BootstrapResponse = {
   sourceMeta?: SourceMeta[]
   /** 未完成的文件变更同步批次（扫描通知/延迟删源） */
   librarySync?: LibrarySyncBatch[]
+}
+
+/** 曲库统计（轻量）：全部字段来自宿主歌曲表聚合，/api/stats 不遍历磁盘 */
+export type LibraryStatsSummary = {
+  trackCount: number
+  albumCount: number
+  artistCount: number
+  totalSizeBytes: number
+  formatCounts: Record<string, number>
+  musicPath: string | null
+}
+
+/** 磁盘概况：文件夹数与未入库文件数需要整库遍历，由 /api/stats/disk 单独返回 */
+export type LibraryDiskStats = {
+  folderCount: number
+  orphanCount: number
 }
 
 export type LibrarySyncBatch = {
@@ -326,41 +331,27 @@ export async function fetchBootstrap(): Promise<BootstrapResponse> {
   return request<BootstrapResponse>('GET', '/api/bootstrap')
 }
 
-/** 曲库统计（bootstrap 拆分后单独拉取，失败只影响统计卡） */
-export async function fetchLibraryStats(): Promise<BootstrapResponse['stats']> {
-  if (MOCK_ENABLED) return (await mockBootstrap()).stats
-  const data = await request<{ stats: BootstrapResponse['stats'] }>('GET', '/api/stats')
+/** 曲库统计（轻量）：只聚合宿主歌曲表，响应恒快；失败只影响统计卡 */
+export async function fetchLibraryStats(): Promise<LibraryStatsSummary> {
+  if (MOCK_ENABLED) return await mockLibraryStats()
+  const data = await request<{ stats: LibraryStatsSummary }>('GET', '/api/stats')
   return data.stats
+}
+
+/** 磁盘概况（文件夹数 / 未入库文件数）：需要整库遍历，与轻量统计分开拉取 */
+export async function fetchDiskStats(): Promise<LibraryDiskStats> {
+  if (MOCK_ENABLED) return await mockDiskStats()
+  return await request<LibraryDiskStats>('GET', '/api/stats/disk')
 }
 
 /** mock 模式下的 bootstrap：由演示曲库即时汇总，形状与后端返回保持一致 */
 async function mockBootstrap(): Promise<BootstrapResponse> {
-  const { SCRAPE_SOURCES, PLUGIN_VERSION, SERVER_VERSION, FFMPEG_VERSION, folderTree, tracks } =
+  const { SCRAPE_SOURCES, PLUGIN_VERSION, SERVER_VERSION, FFMPEG_VERSION } =
     await import('@/data/mock-data')
-  const { flattenFolders } = await import('@/lib/library')
-  const formatCounts: Record<string, number> = {}
-  const artists = new Set<string>()
-  const albums = new Set<string>()
-  for (const track of tracks) {
-    formatCounts[track.format] = (formatCounts[track.format] ?? 0) + 1
-    if (track.artist && track.artist !== '未知艺术家') artists.add(track.artist)
-    if (track.album && track.album !== '未知专辑') albums.add(track.album)
-  }
   return {
     pluginVersion: PLUGIN_VERSION,
     serverVersion: SERVER_VERSION,
     ffmpegVersion: FFMPEG_VERSION,
-    stats: {
-      trackCount: tracks.length,
-      albumCount: albums.size,
-      artistCount: artists.size,
-      // 演示数据没有真实文件大小，与后端 P0 一样留 0
-      totalSizeBytes: 0,
-      folderCount: Math.max(flattenFolders(folderTree).length - 1, 0),
-      orphanCount: 0,
-      formatCounts,
-      musicPath: folderTree.path,
-    },
     settings: {
       registerLyricsProvider: true,
       registerCoversProvider: true,
@@ -374,6 +365,38 @@ async function mockBootstrap(): Promise<BootstrapResponse> {
     acoustidKey: '',
     sourceOptions: {},
     sourceMeta: [{ id: 'spotify', requires: ['clientId', 'clientSecret'] }],
+  }
+}
+
+/** mock 曲库统计（轻量）：由演示曲库即时汇总 */
+async function mockLibraryStats(): Promise<LibraryStatsSummary> {
+  const { tracks, folderTree } = await import('@/data/mock-data')
+  const formatCounts: Record<string, number> = {}
+  const artists = new Set<string>()
+  const albums = new Set<string>()
+  for (const track of tracks) {
+    formatCounts[track.format] = (formatCounts[track.format] ?? 0) + 1
+    if (track.artist && track.artist !== '未知艺术家') artists.add(track.artist)
+    if (track.album && track.album !== '未知专辑') albums.add(track.album)
+  }
+  return {
+    trackCount: tracks.length,
+    albumCount: albums.size,
+    artistCount: artists.size,
+    // 演示数据没有真实文件大小，与后端 P0 一样留 0
+    totalSizeBytes: 0,
+    formatCounts,
+    musicPath: folderTree.path,
+  }
+}
+
+/** mock 磁盘概况：演示数据全部已入库，待整理恒为 0 */
+async function mockDiskStats(): Promise<LibraryDiskStats> {
+  const { folderTree } = await import('@/data/mock-data')
+  const { flattenFolders } = await import('@/lib/library')
+  return {
+    folderCount: Math.max(flattenFolders(folderTree).length - 1, 0),
+    orphanCount: 0,
   }
 }
 

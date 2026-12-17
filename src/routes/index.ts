@@ -20,7 +20,7 @@ import {
   readActivityLogs,
   readTaskRuns,
 } from '../lib/logger'
-import { resolveMusicRoot, isSafeLibraryRelative } from '../lib/music-root'
+import { resolveMusicRoot, isSafeLibraryRelative, pathBasename } from '../lib/music-root'
 import type { QueueJob } from '../lib/run-queue'
 import { getQueueSnapshot, registerQueueHandler } from '../lib/run-queue'
 import { folderId, getOrScanLibrary, listMusicDir, scanTracksIn } from '../lib/scanner'
@@ -47,10 +47,11 @@ import {
   mutateTasks,
 } from '../lib/storage'
 import type { SongMeta } from '../lib/storage'
-import { NETEASE_LYRIC_FORMATS } from '../lib/types'
+import { NETEASE_LYRIC_FORMATS, formatFromFilename } from '../lib/types'
 import type {
   FolderNode,
   GeneralSettings,
+  LibraryDiskStats,
   LibraryStats,
   ItunesCustomOptions,
   KugouCustomOptions,
@@ -526,38 +527,32 @@ route('GET', '/api/download/:id', async (req) => {
 
 /* ---------- 曲库统计聚合 ---------- */
 
-export function buildLibraryStats(
-  tracks: {
-    format: string
-    orphan?: boolean
-    artist: string
-    album: string
-    sizeBytes?: number
-  }[],
-  folderCount: number,
-  musicPath: string | null,
-): LibraryStats {
+/**
+ * 轻量曲库统计：全部字段来自宿主歌曲表（一次分页读取，不碰磁盘）。
+ * 整库 readdir 遍历曾把同 VM 的设置页配置请求拖到十余秒后才响应
+ * （见 scanner.ts 的让出点说明），因此 /api/stats 不做任何遍历；
+ * 文件夹数与未入库文件数必须遍历才能得知，由 /api/stats/disk 单独返回。
+ */
+export function buildLibraryStats(hostSongs: HostSong[], musicPath: string | null): LibraryStats {
   const formatCounts: Record<string, number> = {}
   const artists = new Set<string>()
   const albums = new Set<string>()
-  let orphanCount = 0
   let totalSizeBytes = 0
-  for (const t of tracks) {
-    formatCounts[t.format] = (formatCounts[t.format] ?? 0) + 1
-    if (t.artist && t.artist !== '未知艺术家') artists.add(t.artist)
-    if (t.album && t.album !== '未知专辑') albums.add(t.album)
-    if (t.orphan) orphanCount++
-    if (typeof t.sizeBytes === 'number' && Number.isFinite(t.sizeBytes)) {
-      totalSizeBytes += t.sizeBytes
+  for (const s of hostSongs) {
+    // 格式取自文件名扩展名（跨平台分隔符）；宿主记录的异常路径不计入分布
+    const format = formatFromFilename(pathBasename(s.filePath))
+    if (format) formatCounts[format] = (formatCounts[format] ?? 0) + 1
+    if (s.artist && s.artist !== '未知艺术家') artists.add(s.artist)
+    if (s.album && s.album !== '未知专辑') albums.add(s.album)
+    if (typeof s.fileSize === 'number' && Number.isFinite(s.fileSize) && s.fileSize > 0) {
+      totalSizeBytes += s.fileSize
     }
   }
   return {
-    trackCount: tracks.length,
+    trackCount: hostSongs.length,
     albumCount: albums.size,
     artistCount: artists.size,
     totalSizeBytes,
-    folderCount,
-    orphanCount,
     formatCounts: formatCounts as LibraryStats['formatCounts'],
     musicPath,
   }
@@ -619,11 +614,27 @@ route('GET', '/api/bootstrap', async () => {
   })
 })
 
+/** 曲库统计（轻量）：只聚合宿主歌曲表，响应恒快，不与磁盘遍历竞争 */
 route('GET', '/api/stats', async () => {
   const hostSongs = await fetchHostSongs()
-  const { tree, tracks } = await getOrScanLibrary(hostSongs)
-  const stats = buildLibraryStats(tracks, countFolders(tree), (await resolveMusicRoot()) ?? null)
+  const stats = buildLibraryStats(hostSongs, (await resolveMusicRoot()) ?? null)
   return jsonResponse({ stats })
+})
+
+/**
+ * 磁盘概况：文件夹数与未入库文件数必须整库遍历才能得知，与轻量统计拆开——
+ * 只有真正展示这两个数字的入口（统计卡右侧行）才会触发遍历，且遍历进程在
+ * 每批 readdir 后让出 VM（见 scanner.ts），不会把同 VM 的其它请求排到扫描后。
+ */
+route('GET', '/api/stats/disk', async () => {
+  const hostSongs = await fetchHostSongs()
+  const { tree, tracks } = await getOrScanLibrary(hostSongs)
+  let orphanCount = 0
+  for (const t of tracks) {
+    if (t.orphan) orphanCount++
+  }
+  const disk: LibraryDiskStats = { folderCount: countFolders(tree), orphanCount }
+  return jsonResponse(disk)
 })
 
 /**

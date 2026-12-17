@@ -41,6 +41,7 @@ import type {
   ItunesCustomOptions,
   KugouCustomOptions,
   KuwoCustomOptions,
+  LibraryStatsSummary,
   MiguCustomOptions,
   MusicBrainzCustomOptions,
   NeteaseCustomOptions,
@@ -238,7 +239,7 @@ export function SettingsPage() {
     () => loadGeneral().voiceprint ?? {},
   )
   const [general, setGeneral] = useState<GeneralSettings>(loadGeneral)
-  /** bootstrap 返回的真实数据（版本号/曲库统计/源清单） */
+  /** bootstrap 返回的真实数据（版本号/源清单/同步批次） */
   const [remote, setRemote] = useState<BootstrapResponse | null>(null)
   const [retryingSyncId, setRetryingSyncId] = useState<string | null>(null)
   /** 单源连通性测试状态（key=源 id） */
@@ -246,8 +247,9 @@ export function SettingsPage() {
   const [testResults, setTestResults] = useState<Record<string, SourceTestResult>>({})
   /** AcoustID client key（声纹反查歌名歌手用；必填，防抖保存） */
   const [acoustidKey, setAcoustidKey] = useState('')
-  // 曲库统计独立拉取（模块缓存 + 操作完成后失效刷新）：bootstrap 只回配置与版本
-  const { stats: remoteStats, loaded: statsLoaded } = useLibraryStats()
+  // 曲库统计独立拉取（模块缓存 + 操作完成后失效刷新）：bootstrap 只回配置与版本。
+  // 磁盘概况（文件夹/待整理）延后拉取，不让整库遍历挤占首屏配置请求
+  const { stats: remoteStats, disk: remoteDisk, loaded: statsLoaded } = useLibraryStats()
   const statsState = buildStats(remoteStats)
   /** AcoustID 密钥测试状态与最近一次结论 */
   const [acoustidTesting, setAcoustidTesting] = useState(false)
@@ -276,7 +278,7 @@ export function SettingsPage() {
     saveChainRef.current = saveChainRef.current.then(run, run)
   }
 
-  // 挂载时拉取 bootstrap（版本号、曲库统计、已存设置、源清单）
+  // 挂载时拉取 bootstrap（版本号、已存设置、源清单、同步批次）
   // set-state-in-effect 例外说明：这里只在挂载时发起一次异步请求，同步 setState
   // 位于 await 之后而非 effect 同步体，符合规则
   useEffect(() => {
@@ -518,9 +520,9 @@ export function SettingsPage() {
           )}
         </div>
 
-        {/* 曲库概况 */}
+        {/* 曲库概况（首屏概览：轻量聚合，响应恒快） */}
         <section className="flex flex-col gap-2.5">
-          <SectionTitle icon={Database} title="曲库统计" hint="基于当前扫描结果汇总" />
+          <SectionTitle icon={Database} title="曲库统计" hint="由宿主歌曲表实时聚合" />
           {stats ? (
             <>
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -542,13 +544,19 @@ export function SettingsPage() {
                       {stats.musicPath ?? '未配置'}
                     </span>
                   </p>
-                  <p className="text-[12px] text-muted-foreground">
-                    文件夹{' '}
-                    <span className="tabular-nums text-foreground/85">{stats.folderCount}</span>
-                    <span className="mx-1.5">·</span>
-                    待整理{' '}
-                    <span className="tabular-nums text-foreground/85">{stats.inboxCount}</span>
-                  </p>
+                  {remoteDisk && (
+                    <p className="text-[12px] text-muted-foreground">
+                      文件夹{' '}
+                      <span className="tabular-nums text-foreground/85">
+                        {remoteDisk.folderCount}
+                      </span>
+                      <span className="mx-1.5">·</span>
+                      待整理{' '}
+                      <span className="tabular-nums text-foreground/85">
+                        {remoteDisk.orphanCount}
+                      </span>
+                    </p>
+                  )}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {stats.formatBreakdown.map(([format, count]) => (
@@ -1655,16 +1663,14 @@ const SOURCE_HINTS: Record<string, string> = {
   musicbrainz: '开源音乐百科，适合古典与小众发行版',
 }
 
-/** 曲库统计：只在拿到后端聚合结果时展示，未加载/失败均为空 */
-function buildStats(remoteStats: BootstrapResponse['stats'] | null) {
+/** 曲库统计（轻量聚合）：只在拿到后端结果时展示，未加载/失败均为空 */
+function buildStats(remoteStats: LibraryStatsSummary | null) {
   if (!remoteStats) return null
   const totalGb = remoteStats.totalSizeBytes / 1024 / 1024 / 1024
   return {
     trackCount: remoteStats.trackCount,
     albumCount: remoteStats.albumCount,
     artistCount: remoteStats.artistCount,
-    folderCount: remoteStats.folderCount,
-    inboxCount: remoteStats.orphanCount,
     formatBreakdown: Object.entries(remoteStats.formatCounts).sort((a, b) => b[1] - a[1]),
     totalSize:
       remoteStats.totalSizeBytes > 0

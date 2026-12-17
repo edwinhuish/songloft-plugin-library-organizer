@@ -108,16 +108,25 @@ export type FolderNode = {
   children?: FolderNode[]
 }
 
-/** 曲库概览统计（设置页曲库统计卡 / bootstrap） */
+/** 曲库概览统计（设置页曲库统计卡）。基础字段全部来自宿主歌曲表（轻量，
+ *  /api/stats 不做任何磁盘遍历）；文件夹数与未入库文件数必须整库遍历才能
+ *  得知，由 /api/stats/disk 单独返回（LibraryDiskStats），避免统计请求占住
+ *  插件 VM 拖慢同 VM 的其它请求。 */
 export type LibraryStats = {
   trackCount: number
   albumCount: number
   artistCount: number
   totalSizeBytes: number
-  folderCount: number
-  orphanCount: number
   formatCounts: Record<AudioFormat, number>
   musicPath: string | null
+}
+
+/** 磁盘概况：需要整库遍历的统计（/api/stats/disk），与轻量统计分开拉取 */
+export type LibraryDiskStats = {
+  /** 磁盘上的目录总数（不含曲库根自身） */
+  folderCount: number
+  /** 磁盘上有、宿主歌曲表没有的音频文件数（待整理） */
+  orphanCount: number
 }
 
 /** 设置值联合类型（与前端 SettingValue 对齐） */
