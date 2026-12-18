@@ -43,9 +43,21 @@ async function main() {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText
   const module = { exports: {} }
+  // scanner 依赖打桩：记录 invalidateHostSongsCache 是否联动失效扫描缓存
+  let scanInvalidations = 0
+  const requireImpl = (request) => {
+    if (request === './scanner') {
+      return {
+        invalidateScanCache() {
+          scanInvalidations++
+        },
+      }
+    }
+    return {}
+  }
   vm.runInContext(`(function (module, exports, require) {\n${js}\n})`, sandbox, {
     filename: 'src/lib/host-songs.ts',
-  })(module, module.exports, () => ({}))
+  })(module, module.exports, requireImpl)
   const { listAllHostSongs, listAllHostSongsFresh, invalidateHostSongsCache } = module.exports
 
   // 翻页 id 必须连续，否则触发宿主 offset 保护
@@ -79,6 +91,8 @@ async function main() {
   pagesLeft = [page(1000, 0), page(7, 1000)]
   await invalidateThenRead(listAllHostSongs, invalidateHostSongsCache)
   check('显式失效后重新翻页', listCalls === 2)
+  // 5b. 显式失效联动整库扫描缓存（步骤 4 + 5 各失效一次）
+  check('失效联动整库扫描缓存', scanInvalidations === 2, scanInvalidations)
 
   // 6. fresh 读跳过缓存：立即翻页
   listCalls = 0

@@ -23,7 +23,7 @@ import {
 import { resolveMusicRoot, isSafeLibraryRelative, pathBasename } from '../lib/music-root'
 import type { QueueJob } from '../lib/run-queue'
 import { getQueueSnapshot, registerQueueHandler } from '../lib/run-queue'
-import { folderId, getOrScanLibrary, listMusicDir, scanTracksIn } from '../lib/scanner'
+import { folderId, getLibraryDiskScan, getScopedTracks, listMusicDir } from '../lib/scanner'
 import { startScheduler } from '../lib/scheduler'
 import { SCRAPE_SOURCE_DEFS, findSourceDefById } from '../lib/scrape-sources'
 import {
@@ -622,18 +622,29 @@ route('GET', '/api/stats', async () => {
 })
 
 /**
- * 磁盘概况：文件夹数与未入库文件数必须整库遍历才能得知，与轻量统计拆开——
- * 只有真正展示这两个数字的入口（统计卡右侧行）才会触发遍历，且遍历进程在
- * 每批 readdir 后让出 VM（见 scanner.ts），不会把同 VM 的其它请求排到扫描后。
+ * 磁盘概况：文件夹数与未入库文件数必须整库遍历才能得知。NAS 曲库上一次遍历
+ * 可达数分钟，同步等待会撞宿主 30s 超时（实测 504），遍历本身还会占住宿主
+ * fs 桥，把目录树懒加载的 readdir 排队到 30s——所以走「缓存 + 后台刷新 +
+ * pending 首响应」（见 scanner.ts getLibraryDiskScan）：pending=true 表示
+ * 后台扫描进行中，数字为空或即将刷新，前端按 pending 轮询直到落地。
+ * ?refresh=1 跳过缓存 TTL 强制重扫（「重新扫描曲库」按钮）。
  */
-route('GET', '/api/stats/disk', async () => {
-  const hostSongs = await fetchHostSongs()
-  const { tree, tracks } = await getOrScanLibrary(hostSongs)
+route('GET', '/api/stats/disk', async (req) => {
+  const forceRefresh = parseUrl(req).searchParams.get('refresh') === '1'
+  const outcome = getLibraryDiskScan(fetchHostSongs, { forceRefresh })
+  if (outcome.kind === 'pending') {
+    const disk: LibraryDiskStats = { folderCount: null, orphanCount: null, pending: true }
+    return jsonResponse(disk)
+  }
   let orphanCount = 0
-  for (const t of tracks) {
+  for (const t of outcome.result.tracks) {
     if (t.orphan) orphanCount++
   }
-  const disk: LibraryDiskStats = { folderCount: countFolders(tree), orphanCount }
+  const disk: LibraryDiskStats = {
+    folderCount: countFolders(outcome.result.tree),
+    orphanCount,
+    pending: outcome.kind === 'stale',
+  }
   return jsonResponse(disk)
 })
 
@@ -679,21 +690,28 @@ route('GET', '/api/library/tree', async () => {
   return jsonResponse({ tree })
 })
 
-/** 曲目清单：只扫描请求的目录（含子目录）；未指定目录时返回空清单 */
+/** 曲目清单：只扫描请求的目录（含子目录）；未指定目录时返回空清单。
+ *  大子树的一次范围遍历在 NAS 上可达分钟级，同步等待会撞宿主 30s 超时
+ *  （实测 504），因此复刻 /api/stats/disk 的三态模式：结果已缓存直接回
+ *  done，否则立即回 pending 并在后台扫描，前端按 pending 轮询收敛。
+ *  rels 与 excluded 同样按路径段校验：宿主 fs 桥按子串拒绝 ..，
+ *  一个非法段会让整批 readdir 直接失败。 */
 route('GET', '/api/library/tracks', async (req) => {
   const url = parseUrl(req)
   const rels = (url.searchParams.get('dirs') ?? '')
     .split(',')
     .map((rel) => rel.trim())
-    .filter((rel) => rel !== '')
-  if (rels.length === 0) return jsonResponse({ tracks: [], total: 0 })
+    .filter((rel) => rel !== '' && isSafeLibraryRelative(rel))
+  if (rels.length === 0) return jsonResponse({ status: 'done', tracks: [], total: 0 })
   const excluded = (url.searchParams.get('excludeDirs') ?? '')
     .split(',')
     .map((rel) => rel.trim())
     .filter((rel) => rel !== '' && isSafeLibraryRelative(rel))
-  const hostSongs = await fetchHostSongs()
-  const tracks = await scanTracksIn(hostSongs, rels, excluded)
-  return jsonResponse({ tracks, total: tracks.length })
+  const outcome = getScopedTracks(fetchHostSongs, rels, excluded)
+  if (outcome.kind === 'done') {
+    return jsonResponse({ status: 'done', tracks: outcome.tracks, total: outcome.tracks.length })
+  }
+  return jsonResponse({ status: 'pending' })
 })
 
 route('GET', '/api/settings', async () => {

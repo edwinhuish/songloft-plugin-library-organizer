@@ -11,13 +11,21 @@ import type { LibraryDiskStats, LibraryStatsSummary } from '@/lib/api'
  * 由工作台调用 invalidateLibraryStats 失效缓存，已挂载的统计卡立即重新拉取。
  *
  * 磁盘概况延后发起：遍历可能吃满 VM 一段时间，让设置页首屏配置请求先走完，
- * 避免抢同一 VM（后端遍历虽已让出，仍按请求 FIFO 排队）。
+ * 避免抢同一 VM（后端遍历虽已让出，仍按请求 FIFO 排队）。后端返回 pending
+ * （后台整库扫描进行中）时按 DISK_POLL_INTERVAL_MS 轮询直到数字落地。
  */
 type StatsState = { stats: LibraryStatsSummary | null; loaded: boolean }
 type DiskState = { disk: LibraryDiskStats | null }
 
+/** pending 轮询间隔与上限：整库扫描在 NAS 上可达数分钟，轮询到上限后停住
+ *  展示占位，避免无限请求；用户再次进入页面时会重新开始轮询 */
+const DISK_POLL_INTERVAL_MS = 3000
+const DISK_POLL_MAX = 20
+
 let cached: Promise<LibraryStatsSummary> | null = null
 let cachedDisk: Promise<LibraryDiskStats> | null = null
+/** 下一次 loadDiskStats 是否强制服务端重扫（「重新扫描曲库」按钮置位） */
+let forceDiskRefresh = false
 /** 已挂载的统计卡：缓存失效后立即重新拉取，不必等待页面重挂载 */
 const listeners = new Set<() => void>()
 
@@ -33,18 +41,29 @@ function loadLibraryStats(): Promise<LibraryStatsSummary> {
 
 function loadDiskStats(): Promise<LibraryDiskStats> {
   if (!cachedDisk) {
-    cachedDisk = fetchDiskStats().catch((err: unknown) => {
-      cachedDisk = null
-      throw err
-    })
+    const refresh = forceDiskRefresh
+    forceDiskRefresh = false
+    cachedDisk = fetchDiskStats({ refresh }).then(
+      (disk) => {
+        // pending 表示后台扫描尚未完成：占位结果不进缓存，让下一轮轮询重新请求
+        if (disk.pending) cachedDisk = null
+        return disk
+      },
+      (err: unknown) => {
+        cachedDisk = null
+        throw err
+      },
+    )
   }
   return cachedDisk
 }
 
-/** 操作可能移动、删除或新增文件后清除两档统计缓存 */
-export function invalidateLibraryStats(): void {
+/** 操作可能移动、删除或新增文件后清除两档统计缓存；
+ *  refreshDisk=true 时同时要求服务端跳过缓存强制重扫（重新扫描按钮） */
+export function invalidateLibraryStats(options: { refreshDisk?: boolean } = {}): void {
   cached = null
   cachedDisk = null
+  forceDiskRefresh = options.refreshDisk === true
   for (const reload of listeners) reload()
 }
 
@@ -63,22 +82,31 @@ export function useLibraryStats(): StatsState & DiskState {
         // 失败只影响统计卡，不阻塞设置页其它区块
         if (alive) setState((prev) => ({ ...prev, loaded: true }))
       })
-    // 磁盘概况延后发起：首次挂载让首屏配置请求先走完；操作后的失效刷新立即拉取
-    const timer = window.setTimeout(
-      () => {
+    // 磁盘概况延后发起：首次挂载让首屏配置请求先走完；操作后的失效刷新立即拉取。
+    // pending（后台扫描进行中）时按 3s 轮询，直到数字落地或达到轮询上限。
+    let pollTimer: number | null = null
+    let attempts = 0
+    const requestDisk = (delay: number) => {
+      pollTimer = window.setTimeout(() => {
+        if (!alive) return
+        attempts += 1
         loadDiskStats()
           .then((disk) => {
-            if (alive) setDiskState({ disk })
+            if (!alive) return
+            setDiskState({ disk })
+            if (disk.pending && attempts < DISK_POLL_MAX) {
+              requestDisk(DISK_POLL_INTERVAL_MS)
+            }
           })
           .catch(() => {
             // 失败只影响「文件夹 · 待整理」行，占位文案保持显示
           })
-      },
-      revision === 0 && !cachedDisk ? 1200 : 0,
-    )
+      }, delay)
+    }
+    requestDisk(revision === 0 && !cachedDisk ? 1200 : 0)
     return () => {
       alive = false
-      window.clearTimeout(timer)
+      if (pollTimer !== null) window.clearTimeout(pollTimer)
     }
   }, [revision])
 

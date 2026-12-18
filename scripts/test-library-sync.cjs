@@ -92,7 +92,10 @@ async function main() {
   vm.createContext(sandbox)
 
   const musicRoot = loadModule('src/lib/music-root.ts', sandbox)
-  const hostSongsModule = loadModule('src/lib/host-songs.ts', sandbox)
+  const hostSongsModule = loadModule('src/lib/host-songs.ts', sandbox, (id) => {
+      if (id === './scanner') return { invalidateScanCache: () => {} }
+    throw new Error(`unexpected require ${id}`)
+  })
   const librarySync = loadModule('src/lib/library-sync.ts', sandbox, (id) => {
       if (id === './music-root') return musicRoot
       if (id === './host-songs') return hostSongsModule

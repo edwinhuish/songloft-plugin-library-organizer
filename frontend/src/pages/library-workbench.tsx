@@ -348,30 +348,24 @@ export function LibraryWorkbenchPage() {
 
   useEffect(() => {
     if (includedDirs.length === 0) return
-    let alive = true
-    // 全选时一次请求可能递归整个曲库（数万目录），超过宿主 30s 调用上限
-    // 会 504。按目录数分批并发请求，每批控制在秒级，全部完成后合并去重。
-    const BATCH = 50
-    const batches: string[][] = []
-    for (let i = 0; i < includedDirs.length; i += BATCH) {
-      batches.push(includedDirs.slice(i, i + BATCH))
-    }
-    Promise.all(batches.map((b) => fetchLibraryTracks(b, excludedDirs).then((res) => res.tracks)))
-      .then((groups) => {
-        if (!alive) return
-        const seen = new Set<string>()
+    // AbortController 让轮询在销毁/依赖变化时真正停止：勾选切换或卸载后
+    // 不再白白轮询最多 4 分钟占用宿主桥并发额度；后端旧扫描由取代语义
+    // （下一次不同勾选的请求标记 cancelled）负责取消。
+    const controller = new AbortController()
+    fetchLibraryTracks(includedDirs, excludedDirs, controller.signal)
+      .then((res) => {
         const merged: Track[] = []
-        for (const list of groups) {
-          for (const t of list) {
-            if (seen.has(t.id)) continue
-            seen.add(t.id)
-            merged.push(t)
-          }
+        const seen = new Set<string>()
+        for (const t of res.tracks ?? []) {
+          if (seen.has(t.id)) continue
+          seen.add(t.id)
+          merged.push(t)
         }
         setTracks({ key: trackRequestKey, status: 'ready', tracks: merged })
       })
       .catch((err: unknown) => {
-        if (!alive) return
+        // 中止是正常的生命周期事件（卸载/勾选切换），不是错误
+        if (controller.signal.aborted) return
         setTracks({
           key: trackRequestKey,
           status: 'error',
@@ -379,7 +373,7 @@ export function LibraryWorkbenchPage() {
         })
       })
     return () => {
-      alive = false
+      controller.abort()
     }
   }, [includedDirs, excludedDirs, trackRequestKey])
 
@@ -816,7 +810,11 @@ export function LibraryWorkbenchPage() {
           />
           <StatChip
             icon={FolderSearch}
-            label={libraryDisk ? `${libraryDisk.folderCount} 个文件夹` : '文件夹统计中'}
+            label={
+              libraryDisk && libraryDisk.folderCount !== null
+                ? `${libraryDisk.folderCount} 个文件夹`
+                : '文件夹统计中'
+            }
           />
           <StatChip
             icon={HardDrive}
@@ -829,7 +827,7 @@ export function LibraryWorkbenchPage() {
           <button
             type="button"
             onClick={() => {
-              invalidateLibraryStats()
+              invalidateLibraryStats({ refreshDisk: true })
               setReloadKey((key) => key + 1)
             }}
             disabled={treeLoading}

@@ -123,10 +123,12 @@ export type LibraryStats = {
 
 /** 磁盘概况：需要整库遍历的统计（/api/stats/disk），与轻量统计分开拉取 */
 export type LibraryDiskStats = {
-  /** 磁盘上的目录总数（不含曲库根自身） */
-  folderCount: number
-  /** 磁盘上有、宿主歌曲表没有的音频文件数（待整理） */
-  orphanCount: number
+  /** 磁盘上的目录总数（不含曲库根自身）；后台扫描未完成时为 null */
+  folderCount: number | null
+  /** 磁盘上有、宿主歌曲表没有的音频文件数（待整理）；后台扫描未完成时为 null */
+  orphanCount: number | null
+  /** true 表示后台扫描进行中：数字可能为空或即将刷新，前端可按此轮询 */
+  pending: boolean
 }
 
 /** 设置值联合类型（与前端 SettingValue 对齐） */

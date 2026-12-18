@@ -66,8 +66,12 @@ async function request<T>(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
   body?: unknown,
+  signal?: AbortSignal,
 ): Promise<T> {
   if (apiMode === 'host') {
+    // 宿主桥不接受 signal（宿主侧 InvokeHTTP 无取消语义），signal 只在
+    // fetch 分支生效；宿主模式下靠调用方丢弃结果 + 轮询停止兜底
+    void signal
     const b = bridge()
     if (!b) throw new Error('宿主桥接不可用')
     try {
@@ -87,6 +91,7 @@ async function request<T>(
   }
   const res = await fetch(`${API_BASE}${path}`, {
     method,
+    signal,
     ...(body !== undefined
       ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
       : {}),
@@ -160,8 +165,12 @@ export type LibraryStatsSummary = {
 
 /** 磁盘概况：文件夹数与未入库文件数需要整库遍历，由 /api/stats/disk 单独返回 */
 export type LibraryDiskStats = {
-  folderCount: number
-  orphanCount: number
+  /** 磁盘目录总数；后台扫描未完成时为 null */
+  folderCount: number | null
+  /** 待整理文件数；后台扫描未完成时为 null */
+  orphanCount: number | null
+  /** true 表示后台扫描进行中：数字可能为空或即将刷新 */
+  pending: boolean
 }
 
 export type LibrarySyncBatch = {
@@ -316,10 +325,11 @@ export type LibraryDirsResponse = {
   }>
 }
 
-/** GET /api/library/tracks 响应 */
+/** GET /api/library/tracks 响应：done=结果就绪；pending=后台扫描中，稍后重试 */
 export type LibraryTracksResponse = {
-  tracks: Track[]
-  total: number
+  status: 'done' | 'pending'
+  tracks?: Track[]
+  total?: number
 }
 
 /* ============================================================
@@ -339,9 +349,12 @@ export async function fetchLibraryStats(): Promise<LibraryStatsSummary> {
 }
 
 /** 磁盘概况（文件夹数 / 未入库文件数）：需要整库遍历，与轻量统计分开拉取 */
-export async function fetchDiskStats(): Promise<LibraryDiskStats> {
+export async function fetchDiskStats(
+  options: { refresh?: boolean } = {},
+): Promise<LibraryDiskStats> {
   if (MOCK_ENABLED) return await mockDiskStats()
-  return await request<LibraryDiskStats>('GET', '/api/stats/disk')
+  const path = options.refresh ? '/api/stats/disk?refresh=1' : '/api/stats/disk'
+  return await request<LibraryDiskStats>('GET', path)
 }
 
 /** mock 模式下的 bootstrap：由演示曲库即时汇总，形状与后端返回保持一致 */
@@ -397,6 +410,7 @@ async function mockDiskStats(): Promise<LibraryDiskStats> {
   return {
     folderCount: Math.max(flattenFolders(folderTree).length - 1, 0),
     orphanCount: 0,
+    pending: false,
   }
 }
 
@@ -428,21 +442,44 @@ export async function fetchLibraryDirs(relPath: string): Promise<LibraryDirsResp
   return request<LibraryDirsResponse>('GET', `/api/library/dirs${query ? `?${query}` : ''}`)
 }
 
-/** 只扫描指定目录（含子目录）下的曲目；未勾选任何目录时前端不会调用 */
+/** pending 轮询间隔与上限：大子树后台扫描可达分钟级，上限只防接口异常死循环 */
+const TRACKS_POLL_INTERVAL_MS = 1_000
+const TRACKS_POLL_MAX = 240
+
+/** 只扫描指定目录（含子目录）下的曲目；未勾选任何目录时前端不会调用。
+ *  后端为三态协议：缓存命中直接 done，否则回 pending 且后台扫描，
+ *  这里按 1s 间隔轮询直到 done（上限 240 次 = 4 分钟，超出视为失败）。
+ *  signal 中止时立即停止轮询并抛 AbortError——组件销毁/勾选变更后
+ *  不能再白白轮询 4 分钟占用宿主桥并发额度。 */
 export async function fetchLibraryTracks(
   relPaths: string[],
   excludedRelPaths: string[] = [],
+  signal?: AbortSignal,
 ): Promise<LibraryTracksResponse> {
   if (MOCK_ENABLED) {
     const { tracks } = await import('@/data/mock-data')
-    if (relPaths.length === 0) return { tracks: [], total: 0 }
-    return { tracks, total: tracks.length }
+    if (relPaths.length === 0) return { status: 'done', tracks: [], total: 0 }
+    return { status: 'done', tracks, total: tracks.length }
   }
   const search = new URLSearchParams()
   if (relPaths.length > 0) search.set('dirs', relPaths.join(','))
   if (excludedRelPaths.length > 0) search.set('excludeDirs', excludedRelPaths.join(','))
   const query = search.toString()
-  return request<LibraryTracksResponse>('GET', `/api/library/tracks${query ? `?${query}` : ''}`)
+  const path = `/api/library/tracks${query ? `?${query}` : ''}`
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted()
+    const res = await request<LibraryTracksResponse>('GET', path, undefined, signal)
+    if (res.status === 'done') return res
+    if (attempt >= TRACKS_POLL_MAX) {
+      throw new Error('曲目扫描超时（超过 4 分钟未完成），请稍后重试')
+    }
+    // 分段 sleep：长 sleep 无法响应中途的中止，100ms 粒度保证销毁后
+    // 至多 100ms 内退出轮询
+    for (let waited = 0; waited < TRACKS_POLL_INTERVAL_MS; waited += 100) {
+      signal?.throwIfAborted()
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  }
 }
 
 /** mock 模式下按绝对路径在演示树中定位目录节点 */

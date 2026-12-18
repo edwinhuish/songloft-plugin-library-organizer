@@ -544,19 +544,21 @@ export function SettingsPage() {
                       {stats.musicPath ?? '未配置'}
                     </span>
                   </p>
-                  {remoteDisk && (
-                    <p className="text-[12px] text-muted-foreground">
-                      文件夹{' '}
-                      <span className="tabular-nums text-foreground/85">
-                        {remoteDisk.folderCount}
-                      </span>
-                      <span className="mx-1.5">·</span>
-                      待整理{' '}
-                      <span className="tabular-nums text-foreground/85">
-                        {remoteDisk.orphanCount}
-                      </span>
-                    </p>
-                  )}
+                  {remoteDisk !== null &&
+                    remoteDisk.folderCount !== null &&
+                    remoteDisk.orphanCount !== null && (
+                      <p className="text-[12px] text-muted-foreground">
+                        文件夹{' '}
+                        <span className="tabular-nums text-foreground/85">
+                          {remoteDisk.folderCount}
+                        </span>
+                        <span className="mx-1.5">·</span>
+                        待整理{' '}
+                        <span className="tabular-nums text-foreground/85">
+                          {remoteDisk.orphanCount}
+                        </span>
+                      </p>
+                    )}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {stats.formatBreakdown.map(([format, count]) => (

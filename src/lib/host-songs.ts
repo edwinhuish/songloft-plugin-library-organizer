@@ -7,6 +7,7 @@
    ============================================================ */
 
 import type { Song } from '@songloft/plugin-sdk'
+import { invalidateScanCache } from './scanner'
 
 /** 每页 1000 首，兼顾桥接 JSON 体积与万首曲库的调用次数 */
 const PAGE_SIZE = 1000
@@ -70,6 +71,9 @@ export async function listAllHostSongsFresh(): Promise<Song[]> {
 /** 数据库或磁盘变更后调用：下一轮全量读取重新翻页 */
 export function invalidateHostSongsCache(): void {
   cache = null
+  // 整库扫描结果含按 file_path 匹配的曲目视图，数据库变更后同样作废，
+  // 让下一次磁盘概况请求按新数据重扫（scanner.ts invalidateScanCache）
+  invalidateScanCache()
 }
 
 /** 翻页读取主体（结果写入缓存前不含拷贝，共享数组由 listAllHostSongs 拷贝出站） */

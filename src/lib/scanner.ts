@@ -19,6 +19,14 @@ import { formatFromFilename } from './types'
 const MAX_DIRS = 50_000
 /** walk 每批并发 readdir 的目录数；宿主 fs 桥可承受的合理并发 */
 const WALK_CONCURRENCY = 32
+/** 后台整库扫描的并发上限：NAS 上一次整库遍历可达数分钟，32 并发会把宿主
+ *  fs 桥的请求队列填满，让同期的目录树懒加载 readdir 排队 26-30s（实测撞上
+ *  宿主 30s 超时返回 504）。降到 8 给其它请求留出空档；后台扫描有缓存兜底，
+ *  慢一点无妨。 */
+const BACKGROUND_WALK_CONCURRENCY = 8
+/** 磁盘概况缓存 TTL：整库遍历在 NAS 上代价极高（分钟级），10 分钟内的重复
+ *  请求直接复用；插件内的文件变更走 invalidateScanCache 即时失效。 */
+const SCAN_CACHE_TTL_MS = 10 * 60_000
 
 /**
  * 宿主内部内容寻址目录（exclude_paths 同款），不属于用户曲库且子目录数上万，
@@ -26,31 +34,195 @@ const WALK_CONCURRENCY = 32
  */
 const SKIP_DIRS = new Set(['attachments', '.@#local'])
 
-/**
- * 实时性要求：目录树必须反映磁盘当前状态，不做结果缓存；
- * 每次请求都重新遍历。性能靠 walk 的并发 readdir 保证。
- * 并发合并：磁盘概况（/api/stats/disk）同时被多个前端入口触发时，
- * 进行中的整库扫描直接共享，
- * 避免同一时刻多棵树并发遍历把 VM 打满。
- */
-let scanInFlight: Promise<ScanResult> | null = null
+/** 磁盘概况扫描的三态结果（见 getLibraryDiskScan） */
+export type ScanOutcome =
+  | { kind: 'fresh'; result: ScanResult }
+  | { kind: 'stale'; result: ScanResult }
+  | { kind: 'pending' }
 
-export async function getOrScanLibrary(
-  hostSongs: Parameters<typeof scanLibrary>[0],
-): Promise<ScanResult> {
-  if (scanInFlight) return scanInFlight
-  const promise = (async () => {
-    // 延后一个 tick 再开始扫描：请求方先排到队列，扫描在 VM 空闲时执行，
-    // 让同一 VM 上排队的轻量请求先走，不被整棵目录树遍历阻塞
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    return scanLibrary(hostSongs)
-  })()
-  scanInFlight = promise
-  const clear = () => {
-    if (scanInFlight === promise) scanInFlight = null
+/**
+ * 全局 walk 门闩：任意时刻最多一个 walk 在跑（整库扫描或曲目范围扫描）。
+ * 实测两个并发 walk（32+ 并发 readdir）会把宿主 fs 桥压满，让目录树懒加载
+ * 排队 26-30s 撞 504。cancelled 标记在 walk 的批次边界检查，让被取代/失效的
+ * 扫描尽早退出，而不是跑完全程浪费 fs 桥。
+ */
+type WalkJob =
+  | { kind: 'disk'; generation: number; cancelled: boolean }
+  | { kind: 'tracks'; key: string; cancelled: boolean }
+
+let walkActive: WalkJob | null = null
+/** 进行中/已落地扫描所属的失效代数：invalidateScanCache 后旧扫描结果不再落地 */
+let scanGeneration = 0
+let scanCache: { result: ScanResult; scannedAt: number; generation: number } | null = null
+
+/** 曲目范围扫描的结果缓存：key = 排序后的 dirs#excluded；LRU 上限防内存膨胀 */
+const TRACKS_CACHE_TTL_MS = 60_000
+const TRACKS_CACHE_MAX = 8
+const trackCaches = new Map<
+  string,
+  { tracks: LibraryTrack[]; scannedAt: number; generation: number }
+>()
+
+/** 数据库或磁盘变更后调用：作废缓存；进行中的旧扫描在下一个批次边界退出 */
+export function invalidateScanCache(): void {
+  scanGeneration += 1
+  scanCache = null
+  trackCaches.clear()
+  if (walkActive) walkActive.cancelled = true
+}
+
+/**
+ * 磁盘概况的扫描调度（缓存 + 后台刷新 + pending 首响应），自身不做任何 await：
+ * - fresh：缓存新鲜（TTL 内且未失效）直接返回，不遍历；
+ * - stale：缓存过期（或 forceRefresh）立即返回旧值，同时后台重新扫描；
+ * - pending：无缓存可用时后台启动扫描，本次请求只回 pending，绝不阻塞等待。
+ * 整库遍历在 NAS 上可达数分钟，任何同步等扫描完成的请求都会撞宿主 30s
+ * 超时（实测 504），所以扫描一律放后台，前端按 pending 轮询收敛。
+ */
+export function getLibraryDiskScan(
+  fetchSongs: () => Promise<HostSongLike[]>,
+  options: { forceRefresh?: boolean } = {},
+): ScanOutcome {
+  const generation = scanGeneration
+  if (walkActive) {
+    // 已有扫描在跑（含已被失效的旧代扫描，其结果不会落地）：先回旧值或
+    // pending，不再叠加第二个整库遍历——并发 walk 会把 fs 桥压得更死
+    if (scanCache && scanCache.generation === generation) {
+      return { kind: 'stale', result: scanCache.result }
+    }
+    return { kind: 'pending' }
   }
-  promise.then(clear, clear)
-  return promise
+  if (scanCache && scanCache.generation === generation) {
+    if (!options.forceRefresh && Date.now() - scanCache.scannedAt < SCAN_CACHE_TTL_MS) {
+      return { kind: 'fresh', result: scanCache.result }
+    }
+    startBackgroundScan(fetchSongs, generation)
+    return { kind: 'stale', result: scanCache.result }
+  }
+  startBackgroundScan(fetchSongs, generation)
+  return { kind: 'pending' }
+}
+
+/** 启动后台整库扫描：结果按代数落地缓存，被失效的扫描完成后直接丢弃 */
+function startBackgroundScan(fetchSongs: () => Promise<HostSongLike[]>, generation: number): void {
+  const job: WalkJob = { kind: 'disk', generation, cancelled: false }
+  walkActive = job
+  void runLibraryScan(fetchSongs, job).finally(() => {
+    if (walkActive === job) walkActive = null
+  })
+}
+
+/** 后台整库扫描主体：不抛错（失败打日志），被失效的结果不落地 */
+async function runLibraryScan(
+  fetchSongs: () => Promise<HostSongLike[]>,
+  job: Extract<WalkJob, { kind: 'disk' }>,
+): Promise<void> {
+  // 延后一个 tick 再开始扫描：让同一 VM 上排队的轻量请求先走，
+  // 不被整棵目录树遍历阻塞
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const generation = job.generation
+  if (job.cancelled || generation !== scanGeneration) return
+  const startedAt = Date.now()
+  try {
+    const hostSongs = await fetchSongs()
+    const result = await scanLibrary(hostSongs, {
+      concurrency: BACKGROUND_WALK_CONCURRENCY,
+      shouldStop: () => job.cancelled || job.generation !== scanGeneration,
+    })
+    if (job.cancelled || job.generation !== scanGeneration) return
+    scanCache = { result, scannedAt: Date.now(), generation }
+    const dirs = countTreeFolders(result.tree)
+    const seconds = ((Date.now() - startedAt) / 1000).toFixed(1)
+    songloft.log.info(`整库扫描完成：${dirs} 目录 / ${result.tracks.length} 曲目，耗时 ${seconds}s`)
+  } catch (err) {
+    if (generation === scanGeneration) {
+      songloft.log.error(`整库扫描失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+}
+
+/** 曲目范围扫描的三态结果（见 getScopedTracks） */
+export type ScopedTracksOutcome = { kind: 'done'; tracks: LibraryTrack[] } | { kind: 'pending' }
+
+/**
+ * 曲目范围扫描的调度（缓存 + 后台扫描 + pending 首响应），与磁盘概况同一套模式：
+ * - 缓存命中（TTL 内、代数未失效）直接返回，不遍历；
+ * - 否则启动后台范围扫描，本次请求只回 pending，前端按 pending 轮询收敛。
+ * 大子树的一次范围遍历同样可达分钟级，同步等待必然撞宿主 30s 超时（实测 504）。
+ * 全局与整库扫描共用 walk 门闩：用户正在浏览（track 请求）优先于后台统计刷新
+ * （disk 扫描被标记取消，下次 /api/stats/disk 请求会重新触发）。
+ */
+export function getScopedTracks(
+  fetchSongs: () => Promise<HostSongLike[]>,
+  dirRels: string[],
+  excludedRels: string[],
+): ScopedTracksOutcome {
+  const generation = scanGeneration
+  const key = `${dirRels.slice().sort().join('|')}#${excludedRels.slice().sort().join('|')}`
+  const cached = trackCaches.get(key)
+  if (cached) {
+    if (cached.generation !== generation) {
+      trackCaches.delete(key)
+    } else if (Date.now() - cached.scannedAt < TRACKS_CACHE_TTL_MS) {
+      // LRU 触碰：命中后挪到队尾，淘汰时优先丢最久未用
+      trackCaches.delete(key)
+      trackCaches.set(key, cached)
+      return { kind: 'done', tracks: cached.tracks }
+    }
+  }
+  if (walkActive) {
+    // 门闩被占：同为曲目扫描但 key 不同（用户切换了勾选）→ 取代旧扫描；
+    // 是后台整库统计 → 让位给用户浏览，统计由下次 /api/stats/disk 重启。
+    if (walkActive.kind === 'tracks' && walkActive.key !== key) walkActive.cancelled = true
+    if (walkActive.kind === 'disk') walkActive.cancelled = true
+    return { kind: 'pending' }
+  }
+  startTrackScan(fetchSongs, dirRels, excludedRels, key)
+  return { kind: 'pending' }
+}
+
+/** 启动后台曲目范围扫描：被取代/失效的结果不落地 */
+function startTrackScan(
+  fetchSongs: () => Promise<HostSongLike[]>,
+  dirRels: string[],
+  excludedRels: string[],
+  key: string,
+): void {
+  const job: WalkJob = { kind: 'tracks', key, cancelled: false }
+  walkActive = job
+  void runTrackScan(fetchSongs, dirRels, excludedRels, job).finally(() => {
+    if (walkActive === job) walkActive = null
+  })
+}
+
+/** 后台曲目范围扫描主体：不抛错（失败打日志），被取代/失效的结果不落地 */
+async function runTrackScan(
+  fetchSongs: () => Promise<HostSongLike[]>,
+  dirRels: string[],
+  excludedRels: string[],
+  job: Extract<WalkJob, { kind: 'tracks' }>,
+): Promise<void> {
+  // 延后一个 tick：让同一 VM 上排队的轻量请求先走
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  if (job.cancelled) return
+  try {
+    const hostSongs = await fetchSongs()
+    const tracks = await scanTracksIn(hostSongs, dirRels, excludedRels, {
+      concurrency: BACKGROUND_WALK_CONCURRENCY,
+      shouldStop: () => job.cancelled,
+    })
+    if (job.cancelled) return
+    trackCaches.delete(job.key)
+    trackCaches.set(job.key, { tracks, scannedAt: Date.now(), generation: scanGeneration })
+    // LRU 淘汰：超过上限丢最旧（Map 迭代序即插入序）
+    while (trackCaches.size > TRACKS_CACHE_MAX) {
+      const oldest = trackCaches.keys().next().value
+      if (oldest === undefined) break
+      trackCaches.delete(oldest)
+    }
+  } catch (err) {
+    songloft.log.error(`曲目范围扫描失败：${err instanceof Error ? err.message : String(err)}`)
+  }
 }
 
 type ScanEntry = {
@@ -70,9 +242,11 @@ async function readDirOnce(dirRel: string): Promise<RawEntry[] | null> {
   }
 }
 
-/** 异常名称不参与扫描：防止拼出 .. 路径（宿主 fs 也会做穿越校验） */
+/** 异常名称不参与扫描：宿主 fs 桥按「完整路径子串含 ..」拒绝请求（实测
+ *  readdir 报 path cannot contain '..'，不只校验路径段），名字里任何位置
+ *  出现 .. 的目录都读不了，直接跳过。 */
 function isSafeEntryName(name: string): boolean {
-  return Boolean(name) && name !== '.' && name !== '..' && !name.includes('/')
+  return Boolean(name) && name !== '.' && !name.includes('/') && !name.includes('..')
 }
 
 /** 宿主歌曲中本模块需要的字段（由路由层从 songs 表投影） */
@@ -130,18 +304,26 @@ export async function listMusicDir(dirRel: string): Promise<ScanEntry[]> {
  * rootRel 非空时只扫描该子目录（相对路径），调用方负责保证其合法。
  * 同层目录并发 readdir（walk 并发数），整库遍历从串行的数十秒降到秒级。
  */
-async function walk(rootRel: string, out: ScanEntry[], scope?: FolderScope): Promise<void> {
+async function walk(
+  rootRel: string,
+  out: ScanEntry[],
+  scope?: FolderScope,
+  concurrency = WALK_CONCURRENCY,
+  shouldStop?: () => boolean,
+): Promise<void> {
   const visited = new Set<string>()
   const shouldVisit = (rel: string) => (scope ? folderScopeShouldTraverse(scope, rel) : true)
   const shouldInclude = (rel: string) => (scope ? folderScopeAllows(scope, rel) : true)
   // 根路径 '' 是 music:// 本身（不属于任何排除规则），必须始终可访问
   let pending: string[] = rootRel === '' || shouldVisit(rootRel) ? [rootRel] : []
   while (pending.length > 0) {
+    // 批次边界检查取消标记：被取代/失效的扫描尽早退出，不浪费 fs 桥
+    if (shouldStop?.()) return
     if (visited.size > MAX_DIRS) return
     const batch = pending
     pending = []
-    for (let i = 0; i < batch.length; i += WALK_CONCURRENCY) {
-      const slice = batch.slice(i, i + WALK_CONCURRENCY)
+    for (let i = 0; i < batch.length; i += concurrency) {
+      const slice = batch.slice(i, i + concurrency)
       const results = await Promise.all(
         slice.map(async (dirRel) => {
           if (visited.has(dirRel) || visited.size > MAX_DIRS) return []
@@ -168,9 +350,13 @@ async function walk(rootRel: string, out: ScanEntry[], scope?: FolderScope): Pro
 }
 
 /** 扫描 music:// 根目录（或指定子目录），返回扁平条目清单（相对路径） */
-export async function scanMusicRoot(rootRel = ''): Promise<ScanEntry[]> {
+export async function scanMusicRoot(
+  rootRel = '',
+  concurrency = WALK_CONCURRENCY,
+  shouldStop?: () => boolean,
+): Promise<ScanEntry[]> {
   const out: ScanEntry[] = []
-  await walk(rootRel, out)
+  await walk(rootRel, out, undefined, concurrency, shouldStop)
   return out
 }
 
@@ -186,8 +372,11 @@ type ScanResult = {
  * music:// 根就是音乐目录本身（music_path 相对宿主 cwd），树根直接列其下的
  * 一级子目录（music、downloads 等），没有需要隐藏的「容器层」。
  */
-export async function scanLibrary(hostSongs: HostSongLike[]): Promise<ScanResult> {
-  const entries = await scanMusicRoot()
+export async function scanLibrary(
+  hostSongs: HostSongLike[],
+  options: { concurrency?: number; shouldStop?: () => boolean } = {},
+): Promise<ScanResult> {
+  const entries = await scanMusicRoot('', options.concurrency, options.shouldStop)
 
   const tree: FolderNode = {
     id: 'root',
@@ -230,12 +419,13 @@ export async function scanTracksIn(
   hostSongs: HostSongLike[],
   dirRels: string[],
   excludedRels: string[] = [],
+  options: { concurrency?: number; shouldStop?: () => boolean } = {},
 ): Promise<LibraryTrack[]> {
   const scope = normalizeFolderScope(dirRels, excludedRels)
   const roots = topLevelIncludedRels(scope.included)
   const entries: ScanEntry[] = []
   for (const rel of roots) {
-    await walk(rel, entries, scope)
+    await walk(rel, entries, scope, options.concurrency, options.shouldStop)
   }
   // 多个包含根可能在目录/文件重叠时重复；按相对路径去重后再匹配宿主元数据。
   const uniqueEntries = new Map(entries.map((entry) => [entry.relPath, entry]))
@@ -251,6 +441,15 @@ export function folderId(relPath: string): string {
 
 function dirParent(relPath: string): string {
   return relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : ''
+}
+
+/** 统计树内目录数（不含根）：整库扫描完成日志用 */
+function countTreeFolders(node: FolderNode): number {
+  let n = 0
+  for (const c of node.children ?? []) {
+    n += 1 + countTreeFolders(c)
+  }
+  return n
 }
 
 /** 宿主曲目 → 统一曲目视图：按路径匹配已入库歌曲，补齐大小/码率/时长 */
