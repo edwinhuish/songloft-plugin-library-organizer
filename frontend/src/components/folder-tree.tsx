@@ -28,7 +28,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import type { FolderNode } from '@/data/library'
 import type { BatchActionKey } from '@/data/mock-data'
-import { folderRelPath, selectionStateForRel } from '@/lib/folder-selection'
+import { folderRelPath, displayStateForNode } from '@/lib/folder-selection'
 import type { FolderSelection, FolderSelectionState } from '@/lib/folder-selection'
 import { cn } from '@/lib/utils'
 
@@ -166,7 +166,6 @@ export function FolderTree({
       <div className="border-t border-outline-variant/50 px-4 py-3">
         <p className="text-[11px] text-muted-foreground">
           已选 <span className="font-medium text-foreground">{effectiveCount}</span> 个目录范围
-          {selection.excluded.length > 0 && ` · 排除 ${selection.excluded.length} 项`}
         </p>
       </div>
     </div>
@@ -202,9 +201,10 @@ function TreeNode({
   const isOpen = expanded.has(node.id)
   const isLoading = loading.has(node.id)
   const rel = folderRelPath(root, node)
-  const selectionState = rel ? selectionStateForRel(selection, rel) : 'none'
+  // 展示状态用 displayStateForNode：排除按未勾选渲染；父目录子级全部未勾选时也显示未勾选
+  const childRels = (node.children ?? []).map((child) => folderRelPath(root, child))
+  const selectionState = rel ? displayStateForNode(selection, rel, childRels) : 'none'
   const isSelected = selectionState === 'selected'
-  const isExcluded = selectionState === 'excluded'
 
   // 展开过（含确认无子目录）即视为已加载，不再重复请求；标记由 onExpand 写入
   const handleExpand = () => {
@@ -218,11 +218,7 @@ function TreeNode({
       <div
         className={cn(
           'group flex h-9 items-center gap-1 pr-2 transition-colors',
-          isSelected
-            ? 'bg-primary-container/70'
-            : isExcluded
-              ? 'bg-error/[0.04]'
-              : 'hover:bg-accent/70',
+          isSelected ? 'bg-primary-container/70' : 'hover:bg-accent/70',
         )}
         style={{ paddingLeft: depth * 14 + 2 }}
       >
@@ -262,11 +258,7 @@ function TreeNode({
             <FolderOpen
               className={cn(
                 'size-4 shrink-0',
-                isSelected
-                  ? 'text-primary'
-                  : isExcluded
-                    ? 'text-error/70'
-                    : 'text-muted-foreground',
+                isSelected ? 'text-primary' : 'text-muted-foreground',
               )}
               strokeWidth={1.8}
             />
@@ -274,11 +266,7 @@ function TreeNode({
             <Folder
               className={cn(
                 'size-4 shrink-0',
-                isSelected
-                  ? 'text-primary'
-                  : isExcluded
-                    ? 'text-error/70'
-                    : 'text-muted-foreground',
+                isSelected ? 'text-primary' : 'text-muted-foreground',
               )}
               strokeWidth={1.8}
             />
@@ -286,20 +274,11 @@ function TreeNode({
           <span
             className={cn(
               'truncate text-[13px]',
-              isSelected
-                ? 'font-medium text-on-primary-container'
-                : isExcluded
-                  ? 'text-muted-foreground line-through decoration-error/40'
-                  : 'text-foreground',
+              isSelected ? 'font-medium text-on-primary-container' : 'text-foreground',
             )}
           >
             {node.name}
           </span>
-          {isExcluded && (
-            <span className="shrink-0 rounded-full bg-error/10 px-1.5 py-0.5 text-[10px] text-error">
-              排除
-            </span>
-          )}
         </button>
 
         {/* 目录级操作：面向文件夹而非勾选的音乐，悬浮行时显示，与文件级批量操作区分 */}

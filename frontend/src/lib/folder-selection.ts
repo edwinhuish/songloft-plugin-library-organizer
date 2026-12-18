@@ -118,6 +118,10 @@ export function toggleFolderSelection(previous: FolderSelection, rel: string): F
   }
 }
 
+/**
+ * 规则状态。'excluded' 只描述规则本身（排除规则仍会提交给后端）；
+ * 树节点展示一律走 displayStateForNode——排除与未勾选在 UI 上同样显示为未勾选。
+ */
 export type FolderSelectionState = 'selected' | 'excluded' | 'indeterminate' | 'none'
 
 export function selectionStateForRel(
@@ -133,6 +137,28 @@ export function selectionStateForRel(
   if (descendantRules) return 'indeterminate'
   if (effective === 'include') return 'selected'
   return deepestRule(selection, path) ? 'excluded' : 'none'
+}
+
+/**
+ * 树节点勾选框的展示状态：排除一律按未勾选渲染（不显示删除线与「排除」标识）。
+ * 父目录在自身包含、而其已加载子目录全部未勾选时也显示为未勾选，
+ * 与「取消全部子目录 = 父目录不选」的直觉一致。
+ */
+export function displayStateForNode(
+  selection: FolderSelection,
+  rel: string,
+  childrenRels: string[],
+): FolderSelectionState {
+  const path = normalizeRelPath(rel)
+  if (!path) return 'none'
+  const state = selectionStateForRel(selection, path)
+  if (state !== 'indeterminate') return state
+  // indeterminate 只可能来自子级规则；若已加载的子目录没有一个是「选中」，
+  // 父目录应显示为未勾选而不是半选。
+  const anyChildSelected = childrenRels.some(
+    (childRel) => selectionStateForRel(selection, childRel) === 'selected',
+  )
+  return anyChildSelected ? 'indeterminate' : 'excluded'
 }
 
 /** 请求使用的目录列表：父包含根已覆盖子时只提交父根，排除例外仍完整保留。 */

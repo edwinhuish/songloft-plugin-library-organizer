@@ -151,6 +151,29 @@ async function main() {
     !selection.selectionAllowsRel(state, 'Album/Disc2/Unloaded/Unknown/a.mp3'),
   )
 
+  // UI 展示层：排除规则按未勾选渲染，父目录在已加载子级全部未勾选时也显示未勾选
+  const base = selection.toggleFolderSelection(selection.EMPTY_FOLDER_SELECTION, 'Album')
+  const withExclusion = selection.toggleFolderSelection(base, 'Album/Disc2')
+  const allChildrenOff = selection.toggleFolderSelection(withExclusion, 'Album/Disc1')
+  check(
+    '展示：排除子目录不显示为半选（按未勾选）',
+    selection.displayStateForNode(withExclusion, 'Album/Disc2', ['Album/Disc2/Other', 'Album/Disc2/Bonus']) ===
+      'excluded',
+  )
+  check(
+    '展示：已加载子级全部未勾选时父目录显示未勾选',
+    selection.displayStateForNode(allChildrenOff, 'Album', ['Album/Disc1', 'Album/Disc2']) === 'excluded',
+  )
+  check(
+    '展示：存在选中子级时父目录保持半选',
+    selection.displayStateForNode(withExclusion, 'Album', ['Album/Disc1', 'Album/Disc2']) === 'indeterminate',
+  )
+  check(
+    '展示：规则状态仍标记排除（规则层不变）',
+    selection.selectionStateForRel(withExclusion, 'Album/Disc2') === 'excluded',
+  )
+  check('展示：包含目录显示选中', selection.displayStateForNode(base, 'Album/Disc1', []) === 'selected')
+
   const { scanner, scope } = await loadScanner()
   const scan = async (included, excluded) => {
     const tracks = await scanner.scanTracksIn([], included, excluded)
