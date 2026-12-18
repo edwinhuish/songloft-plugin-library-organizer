@@ -81,3 +81,13 @@ export function convertZhText(text: string, target: '简体' | '繁体'): string
   const direction: Direction = target === '繁体' ? 'cn2t' : 't2cn'
   return getConverter(direction)(text)
 }
+
+/**
+ * 预构建两个方向的转换器（onInit 时调用）：字典 Trie 构建是 CPU 密集的
+ * 同步操作（实测首转秒级），放到初始化阶段做掉，避免首个 zh-convert
+ * 子任务/请求被构建卡住整个 VM 事件循环。
+ */
+export function prebuildConverters(): void {
+  getConverter('cn2t')
+  getConverter('t2cn')
+}

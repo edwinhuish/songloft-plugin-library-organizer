@@ -21,6 +21,7 @@ import type {
   NeteaseCustomOptions,
   QQCustomOptions,
 } from './lib/types'
+import { prebuildConverters } from './lib/zh-convert'
 import { createRouteHandler, registerRoutes } from './routes'
 
 /** 探测宿主机 ffmpeg 版本（command.exec 5s 超时） */
@@ -335,6 +336,9 @@ async function handleCoverSearch(req: HTTPRequest): Promise<HTTPResponse> {
 
 async function onInit(): Promise<void> {
   songloft.log.info('library-organizer initialized (P2)')
+  // 简繁转换字典 Trie 预构建：CPU 密集同步操作提前到初始化，避免首个
+  // zh-convert 请求被秒级构建卡住事件循环
+  prebuildConverters()
   await syncProviders()
 }
 
