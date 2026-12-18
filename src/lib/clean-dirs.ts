@@ -1,0 +1,280 @@
+/* ============================================================
+   清理空文件夹核心：定时任务「清理空文件夹」子任务与批量操作
+   「清理文件夹」共用本模块（模式同 ./loudness.ts），保证两条
+   入口行为一致：自底向上删除空目录；「无音乐文件的文件夹」
+   模式会先删目录内非音频文件再删空目录。
+   ============================================================ */
+
+import {
+  folderScopeAllows,
+  folderScopeShouldTraverse,
+  normalizeFolderScope,
+  topLevelIncludedRels,
+} from './folder-scope'
+import { recordLibraryChanges } from './library-sync'
+import {
+  commandPathError,
+  isPathUsableByCommand,
+  isSafeLibraryRelative,
+  joinPath,
+  pathBasename,
+  pathDirname,
+  removeEmptyMusicDir,
+  removeMusicFile,
+  toAbsolutePath,
+  toLibraryRelative,
+} from './music-root'
+
+/** 清理范围与参数；includedDirs 原样传入，由本模块归一校验 */
+export type CleanDirsOptions = {
+  /** 清理范围：music:// 相对路径或库内相对目录；'' 表示音乐根本身 */
+  includedDirs: string[]
+  /** 文本排除项：目录名（任意层级命中）或相对路径 */
+  excludedDirs: string[]
+  /** music:// 根相对路径的排除目录（目录树场景） */
+  folderExcludedDirs: string[]
+  /** true = 「无音乐文件的文件夹」：先删目录内非音频文件再删空目录 */
+  removeNonMusic: boolean
+  rootAbs: string | null
+  demo: boolean
+  log: (level: 'info' | 'success' | 'warn' | 'error', message: string) => void
+}
+
+export type CleanDirsResult = {
+  scanned: number
+  removedDirs: number
+  removedFiles: number
+  skippedNotEmpty: number
+  failedDirs: number
+  failedFiles: number
+}
+
+const extOf = (p: string): string => (p.includes('.') ? p.split('.').pop()!.toLowerCase() : '')
+
+/** 执行清理；范围为空（路径不在音乐根内等）时记录警告并原样返回 */
+export async function runCleanDirs(options: CleanDirsOptions): Promise<CleanDirsResult> {
+  const {
+    excludedDirs: requestedExcluded,
+    folderExcludedDirs: requestedFolderExcludes,
+    removeNonMusic,
+    rootAbs,
+    demo,
+    log,
+  } = options
+  const counters: CleanDirsResult = {
+    scanned: 0,
+    removedDirs: 0,
+    removedFiles: 0,
+    skippedNotEmpty: 0,
+    failedDirs: 0,
+    failedFiles: 0,
+  }
+
+  const includedRels = options.includedDirs
+    .map((p) => (p === '' ? '' : toLibraryRelative(p, null)))
+    .filter((rel): rel is string => rel !== null && (rel === '' || isSafeLibraryRelative(rel)))
+  const excludedRels = requestedFolderExcludes
+    .map((p) => toLibraryRelative(p, null))
+    .filter(isSafeLibraryRelative)
+  const excludedDirNames = new Set<string>()
+  // 文本排除项是目录名（可带相对路径），需匹配任意层级的同名目录；
+  // 不能直接作为根相对路径加入 scope，否则只有根下同名目录会生效。
+  for (const raw of requestedExcluded) {
+    const rel = raw
+      .replace(/\\/g, '/')
+      .replace(/^music:\/\//, '')
+      .replace(/^\/+|\/+$/g, '')
+    if (!isSafeLibraryRelative(rel)) continue
+    if (rel.includes('/')) excludedRels.push(rel)
+    else excludedDirNames.add(rel)
+  }
+  const scope = normalizeFolderScope(includedRels, excludedRels)
+  const roots = topLevelIncludedRels(scope.included)
+  if (roots.length === 0) {
+    log('warn', '无法定位所选目录（宿主未配置音乐根目录或路径不在曲库内），未执行清理')
+    return counters
+  }
+
+  // 删文件走 fs.unlink（music:// 由宿主解析），但删空目录要调 rmdir，
+  // 而 rmdir 在插件数据目录执行；相对音乐根下目标仍是 music/... 形式。
+  // 此时仍继续清理非音频文件，只是跳过删目录并一次性说明原因。
+  const dirRemovalUsable = isPathUsableByCommand(toAbsolutePath(roots[0], rootAbs))
+  if (!demo && !dirRemovalUsable) {
+    log('warn', commandPathError(toAbsolutePath(roots[0], rootAbs), '删除空目录').message)
+  }
+  const audioExts = new Set([
+    'mp3',
+    'flac',
+    'wav',
+    'ape',
+    'm4a',
+    'aac',
+    'ogg',
+    'wma',
+    'aiff',
+    'alac',
+    'opus',
+    'dsf',
+    'dff',
+  ])
+
+  type DirNode = {
+    rel: string
+    files: string[]
+    dirs: DirNode[]
+    hasAudio: boolean
+    /** 被排除的目录不读取、不删除；作为保护标记阻止父级被误判为空。 */
+    excluded?: boolean
+  }
+  const MAX_CLEAN_DEPTH = 32
+  let toolUnsupported = false
+  const scanDir = async (rel: string, depth: number): Promise<DirNode | null> => {
+    if (depth > MAX_CLEAN_DEPTH) {
+      log('warn', `目录层级超过 ${MAX_CLEAN_DEPTH} 层，未继续扫描：${rel}`)
+      return null
+    }
+    if (!folderScopeShouldTraverse(scope, rel)) {
+      return { rel, files: [], dirs: [], hasAudio: true, excluded: true }
+    }
+    if (rel && excludedDirNames.has(pathBasename(rel))) {
+      return { rel, files: [], dirs: [], hasAudio: true, excluded: true }
+    }
+    let items: { name: string; isDir: boolean }[] = []
+    try {
+      items = await songloft.fs.readdir(`music://${rel}`)
+    } catch (err) {
+      log('warn', `无法读取目录：${rel}（${err instanceof Error ? err.message : String(err)}）`)
+      return null
+    }
+    const allowedHere = folderScopeAllows(scope, rel)
+    const node: DirNode = {
+      rel,
+      files: [],
+      dirs: [],
+      hasAudio: false,
+      ...(allowedHere ? {} : { excluded: true }),
+    }
+    for (const item of items) {
+      if (!item.name || item.name === '.' || item.name === '..' || item.name.includes('/')) {
+        continue
+      }
+      const childRel = joinPath(rel, item.name)
+      if (item.isDir) {
+        if (!folderScopeShouldTraverse(scope, childRel)) {
+          node.dirs.push({ rel: childRel, files: [], dirs: [], hasAudio: true, excluded: true })
+          node.hasAudio = true
+          continue
+        }
+        const child = await scanDir(childRel, depth + 1)
+        if (child) {
+          node.dirs.push(child)
+          if (child.hasAudio) node.hasAudio = true
+        }
+      } else if (allowedHere && folderScopeAllows(scope, childRel)) {
+        node.files.push(childRel)
+        if (audioExts.has(extOf(item.name))) node.hasAudio = true
+      }
+    }
+    return node
+  }
+
+  /** 返回该目录清理后是否仍应视为「有音乐」，供父目录决定能否继续清理 */
+  const walk = async (node: DirNode): Promise<boolean> => {
+    const excludedHere = Boolean(node.excluded && !folderScopeAllows(scope, node.rel))
+    // 完全排除的边界没有可处理的子节点；若存在重新包含的例外，则先递归例外分支。
+    if (excludedHere && node.dirs.length === 0) return true
+    let descendantAudio = false
+    for (const child of node.dirs) {
+      if (await walk(child)) descendantAudio = true
+    }
+    // 排除目录自身不删文件、不删目录；只允许处理其更具体的包含例外。
+    if (excludedHere) return true
+    counters.scanned++
+
+    const abs = toAbsolutePath(node.rel, rootAbs)
+    const canRemoveNonMusic = removeNonMusic && !node.hasAudio && !descendantAudio
+    if (canRemoveNonMusic) {
+      // 子树内没有音频：先删本目录封面/歌词等文件，再删空目录。
+      // 删除失败的文件仍保留，因此最后 rmdir 会安全失败，不会递归删除。
+      for (const file of node.files) {
+        if (demo) {
+          counters.removedFiles++
+          continue
+        }
+        try {
+          await removeMusicFile(toAbsolutePath(file, rootAbs), rootAbs)
+          counters.removedFiles++
+        } catch (err) {
+          counters.failedFiles++
+          log('warn', `删除失败：${file}（${err instanceof Error ? err.message : String(err)}）`)
+        }
+      }
+    }
+
+    // 「仅删空目录」不删文件；「无音乐」模式若仍有音频/删除失败，rmdir 会非空。
+    if (demo) {
+      if (canRemoveNonMusic || node.files.length === 0) counters.removedDirs++
+      return node.hasAudio || descendantAudio || (!canRemoveNonMusic && node.files.length > 0)
+    }
+    // 相对音乐根下 rmdir 无法定位目录：跳过（原因已在上方说明），
+    // 并告知上层「目录仍在」，避免父目录被当作空目录继续处理。
+    if (!dirRemovalUsable) return true
+
+    const result = await removeEmptyMusicDir(abs, rootAbs)
+    if (result.status === 'removed') {
+      counters.removedDirs++
+      return false
+    }
+    if (result.status === 'not-empty') {
+      counters.skippedNotEmpty++
+    } else if (result.status === 'unsupported') {
+      counters.failedDirs++
+      toolUnsupported = true
+      log('error', `当前宿主无法执行删空目录命令：${result.message ?? 'rmdir 不可用'}`)
+    } else if (result.status === 'failed') {
+      counters.failedDirs++
+      log('warn', `删除目录失败：${node.rel}${result.message ? `（${result.message}）` : ''}`)
+    }
+    return node.hasAudio || descendantAudio || node.files.length > 0
+  }
+
+  for (const rootRel of roots) {
+    const root = await scanDir(rootRel, 0)
+    if (root) await walk(root)
+  }
+  const hasFailure = counters.failedDirs > 0 || counters.failedFiles > 0
+  if (toolUnsupported) {
+    log('error', '删空目录需要宿主机提供 rmdir（Windows 回退 cmd），本次未完整执行')
+  }
+  let syncSuffix = ''
+  if (!demo && (counters.removedDirs > 0 || counters.removedFiles > 0)) {
+    // 被删除的根目录不能再作为扫描起点；提交其父目录，仍在的根目录由宿主递归扫描。
+    const scanDirs = roots.map((rel) => {
+      const abs = toAbsolutePath(rel, rootAbs)
+      return pathDirname(abs) || abs
+    })
+    try {
+      const batch = await recordLibraryChanges({
+        directories: scanDirs,
+        musicRoot: rootAbs,
+        message: '清理操作已删除文件或目录，等待宿主扫描移除旧记录',
+      })
+      syncSuffix =
+        batch.status === 'error'
+          ? '；宿主扫描通知失败，请手动扫描'
+          : '；已请求宿主扫描以移除旧路径记录'
+      if (batch.status === 'error')
+        log('error', `扫描通知失败：${batch.lastError ?? batch.message}`)
+    } catch (err) {
+      syncSuffix = '；扫描同步登记失败，请手动扫描'
+      log('error', `扫描同步登记失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  log(
+    hasFailure ? 'warn' : counters.removedDirs > 0 ? 'success' : 'info',
+    demo
+      ? `演练：将删除 ${counters.removedFiles} 个非音频文件、尝试清理 ${counters.removedDirs} 个空目录，未实际写入`
+      : `清理完成：删除 ${counters.removedDirs} 个目录${removeNonMusic ? `、${counters.removedFiles} 个非音频文件` : ''}，${counters.skippedNotEmpty} 个非空目录跳过${hasFailure ? `，${counters.failedDirs + counters.failedFiles} 项失败` : ''}${dirRemovalUsable ? '' : '；已跳过删目录（音乐目录为相对路径，系统命令无法定位）'}${syncSuffix}`,
+  )
+  return counters
+}

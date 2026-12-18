@@ -140,11 +140,11 @@ export type VoiceprintScope = '兜底模式' | '修正模式' | '全面模式'
 
 /** 声纹识别的全局默认参数（任务级 subtaskSettings.voiceprint 缺省时回退到这里） */
 export type VoiceprintSettings = {
-  /** AcoustID 匹配置信度阈值（0-1），低于该值不回写 */
+  /** AcoustID 匹配置信度阈值（0-1），低于该值不填充元数据 */
   threshold: number
 }
 export const DEFAULT_VOICEPRINT_SETTINGS: VoiceprintSettings = {
-  threshold: 0.8,
+  threshold: 0.9,
 }
 
 /** 通用设置键（对应前端 GENERAL_SETTINGS schema 的 key） */
@@ -152,7 +152,8 @@ export type GeneralSettings = {
   registerLyricsProvider: boolean
   registerCoversProvider: boolean
   demoByDefault: boolean
-  logRetention: number
+  /** 日志按天保留的天数；0 = 不按天数清理（操作日志另有内部固定条数护栏） */
+  logRetentionDays: number
   scrapeTimeout: number
   /** 声纹识别的全局默认参数 */
   voiceprint: VoiceprintSettings
@@ -161,7 +162,7 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   registerLyricsProvider: true,
   registerCoversProvider: true,
   demoByDefault: false,
-  logRetention: 2000,
+  logRetentionDays: 7,
   scrapeTimeout: 15,
   voiceprint: DEFAULT_VOICEPRINT_SETTINGS,
 }
@@ -351,6 +352,7 @@ export type SubtaskType =
   | 'organize'
   | 'index'
   | 'loudness'
+  | 'clean-dirs'
 
 export type IntervalUnit = 'minute' | 'hour' | 'day'
 
@@ -442,6 +444,8 @@ export type CurrentRun = {
   trigger: RunTrigger
   /** 当前执行的子任务在 subtasks 中的下标 */
   subtaskIndex: number
+  /** 本次运行启用的子任务总数（整体进度分母）；批量操作无子任务划分，缺省 */
+  stepCount?: number
   subtask: SubtaskType | null
   /** 已处理文件数（由子任务适配器上报） */
   processed: number

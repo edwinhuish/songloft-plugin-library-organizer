@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react'
-import { ArrowRight, Plus, X } from 'lucide-react'
+import { useRef, useState } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
+import { ArrowRight, CircleHelp, Plus, X } from 'lucide-react'
 import { DirectoryInput } from '@/components/directory-input'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -13,7 +14,13 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { ReplaceRule, SettingField, SettingValue } from '@/data/mock-data'
+import {
+  ORGANIZE_TEMPLATE_KEYS,
+  previewOrganizeTemplate,
+  validateOrganizeTemplate,
+} from '@/lib/organize-template'
 import { cn, isValidRegExp } from '@/lib/utils'
 
 /** 一组设置字段，按传入的 `SettingField[]` schema 渲染；刮削子任务与批量操作共用 */
@@ -144,67 +151,109 @@ function TogglesGroup({
   )
 }
 
-/** 目录层级：每行一个下拉，选择该层目录使用的元数据；可增删、可重复 */
-function LevelsInput({
-  options,
+/** 整理路径模板：占位符 chip 悬浮显示说明、点击插入到输入框光标处，下方实时预览示例路径并提示不合法输入 */
+function TemplateInput({
   value,
   onChange,
   ariaLabel,
+  tokens,
 }: {
-  options: string[]
-  value: string[]
-  onChange: (value: string[]) => void
+  value: string
+  onChange: (value: string) => void
   ariaLabel: string
+  tokens?: { token: string; description: string }[]
 }) {
-  const levels = value
-  const update = (index: number, next: string) =>
-    onChange(levels.map((item, i) => (i === index ? next : item)))
+  const inputRef = useRef<HTMLInputElement>(null)
+  const error = validateOrganizeTemplate(value)
+  /** 占位符 chip：无效输入时预览退回默认模板的示例，保证下方始终有可读示例 */
+  const samplePath = previewOrganizeTemplate(
+    value.trim() && !error ? value : '{albumartist}/{album}/{filename}',
+  )
+  /** chip 顺序与说明以 schema 的 placeholderHelp 为准；缺省按全集键渲染（无说明） */
+  const chips = tokens ?? ORGANIZE_TEMPLATE_KEYS.map((token) => ({ token, description: '' }))
+
+  /** 在光标处插入 `{token}`，插入后光标停在占位符末尾 */
+  const insertToken = (token: string) => {
+    const input = inputRef.current
+    const text = `{${token}}`
+    if (!input) {
+      onChange(`${value}${text}`)
+      return
+    }
+    const start = input.selectionStart ?? value.length
+    const end = input.selectionEnd ?? start
+    onChange(value.slice(0, start) + text + value.slice(end))
+    const caret = start + text.length
+    requestAnimationFrame(() => {
+      input.focus()
+      input.setSelectionRange(caret, caret)
+    })
+  }
 
   return (
-    <div className="flex flex-col gap-1.5">
-      {levels.map((level, index) => (
-        <div key={`${index}-${level}`} className="flex items-center gap-1.5">
-          <span className="w-4 shrink-0 text-center text-[11px] text-muted-foreground tabular-nums">
-            {index + 1}
-          </span>
-          <Select value={level} onValueChange={(next) => update(index, next)}>
-            <SelectTrigger
-              className="h-9 flex-1 text-[12.5px]"
-              aria-label={`${ariaLabel}第 ${index + 1} 层`}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="min-w-[var(--radix-select-trigger-width)]">
-              {options.map((option) => (
-                <SelectItem key={option} value={option}>
-                  <span className="text-[13px] leading-5">{option}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <button
-            type="button"
-            aria-label={`删除第 ${index + 1} 层`}
-            onClick={() => onChange(levels.filter((_, i) => i !== index))}
-            className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-3.5" />
-          </button>
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap gap-1.5">
+        {chips.map((item) => (
+          <Tooltip key={item.token}>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={() => insertToken(item.token)}
+                aria-label={`插入占位符 {${item.token}}`}
+                className="rounded-md border border-outline-variant/60 bg-surface-lowest px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-primary"
+              >
+                {`{${item.token}}`}
+              </button>
+            </TooltipTrigger>
+            {item.description && (
+              <TooltipContent side="top" className="max-w-[240px]">
+                {item.description}
+              </TooltipContent>
+            )}
+          </Tooltip>
+        ))}
+      </div>
+      <Input
+        ref={inputRef}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder="{albumartist}/{album}/{filename}"
+        aria-label={ariaLabel}
+        aria-invalid={error ? true : undefined}
+        className={cn(
+          'h-9 rounded-lg font-mono text-[12px]',
+          error && 'border-destructive focus-visible:border-destructive',
+        )}
+      />
+      <div aria-live="polite">
+        <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+          <p className="truncate" aria-label="整理路径示例">
+            示例：{samplePath}
+          </p>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="整理路径示例说明"
+                className="shrink-0 text-muted-foreground/70 transition-colors hover:text-muted-foreground"
+              >
+                <CircleHelp className="size-3" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="top" className="max-w-[260px]">
+              示例为相对任务「执行目录」的整理结果；模板未带扩展名时自动保留原扩展名
+            </TooltipContent>
+          </Tooltip>
         </div>
-      ))}
-
-      <button
-        type="button"
-        onClick={() => onChange([...levels, options[0]])}
-        className="mt-0.5 inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] text-primary transition-colors hover:bg-accent"
-      >
-        <Plus className="size-3.5" />
-        添加目录层级
-      </button>
+        {error && (
+          <p role="alert" className="text-[11px] text-destructive">
+            「整理路径」{error}
+          </p>
+        )}
+      </div>
     </div>
   )
 }
-
 /** 替换规则：可增删的「查找内容 → 替换为」行，按行序依次执行 */
 function RulesInput({
   mode,
@@ -290,6 +339,92 @@ function RulesInput({
   )
 }
 
+/** 标签输入：回车（含中文逗号/分号）提交一个标签，Backspace 删末项，避免分隔符歧义 */
+function TagsInput({
+  value,
+  onChange,
+  placeholder,
+  ariaLabel,
+}: {
+  value: string[]
+  onChange: (value: string[]) => void
+  placeholder?: string
+  ariaLabel: string
+}) {
+  const [draft, setDraft] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  /** 提交草稿为一个标签：去首尾空白、去重；空串不产生标签 */
+  const commitDraft = () => {
+    const item = draft.trim()
+    if (item !== '' && !value.includes(item)) onChange([...value, item])
+    setDraft('')
+  }
+
+  /** 中文逗号 / 全角逗号 / 分号在输入阶段即切分为标签，用户无须关心分隔符 */
+  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      commitDraft()
+    } else if (event.key === 'Backspace' && draft === '' && value.length > 0) {
+      onChange(value.slice(0, -1))
+    }
+  }
+
+  const handleChange = (next: string) => {
+    // 输入了逗号（中英文）或分号：把已输入内容立即固化为标签
+    if (/[,，;；]/.test(next)) {
+      const parts = next
+        .split(/[,，;；]/)
+        .map((item) => item.trim())
+        .filter(Boolean)
+      const merged = [...value]
+      for (const part of parts) {
+        if (!merged.includes(part)) merged.push(part)
+      }
+      onChange(merged)
+      setDraft('')
+      return
+    }
+    setDraft(next)
+  }
+
+  return (
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className="flex min-h-11 w-full flex-wrap items-center gap-1.5 rounded-xl border border-outline-variant/70 bg-surface-lowest px-2.5 py-1.5 transition-colors hover:border-outline-variant dark:bg-surface-low"
+    >
+      {value.map((item) => (
+        <span
+          key={item}
+          className="inline-flex max-w-full items-center gap-1 rounded-md bg-primary-container py-1 pr-1 pl-2.5 text-[12px] text-on-primary-container"
+        >
+          <span className="truncate">{item}</span>
+          <button
+            type="button"
+            aria-label={`移除「${item}」`}
+            onClick={() => onChange(value.filter((tag) => tag !== item))}
+            className="grid size-5 shrink-0 place-items-center rounded-sm transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <X className="size-3" />
+          </button>
+        </span>
+      ))}
+      <input
+        ref={inputRef}
+        value={draft}
+        onChange={(event) => handleChange(event.target.value)}
+        onKeyDown={handleKeyDown}
+        onBlur={commitDraft}
+        placeholder={value.length === 0 ? placeholder : undefined}
+        aria-label={ariaLabel}
+        className="h-7 min-w-[120px] flex-1 bg-transparent text-[12.5px] outline-none placeholder:text-muted-foreground"
+      />
+    </div>
+  )
+}
+
 function SettingRow({
   field,
   value,
@@ -312,13 +447,13 @@ function SettingRow({
         ? value
         : (field.defaultValue ?? field.options)
       : []
-  // 目录层级未配置时取 schema 的 defaultValue（缺省空）
-  const levelValue =
-    field.kind === 'levels'
-      ? Array.isArray(value) && value.every((item) => typeof item === 'string')
+  // 整理路径模板未配置时取 schema 的 defaultValue（缺省空，由 TemplateInput 展示空态与错误）
+  const templateValue =
+    field.kind === 'template'
+      ? typeof value === 'string'
         ? value
-        : (field.defaultValue ?? [])
-      : []
+        : (field.defaultValue ?? '')
+      : ''
   // 替换规则未配置时取 schema 的 defaultValue（缺省空）
   const ruleValue =
     field.kind === 'rules'
@@ -326,7 +461,6 @@ function SettingRow({
         ? value
         : (field.defaultValue ?? [])
       : []
-
   const label = (
     <div className="min-w-0">
       <Label className="text-[12.5px] text-foreground">
@@ -436,12 +570,12 @@ function SettingRow({
         />
       )}
 
-      {field.kind === 'levels' && (
-        <LevelsInput
-          options={field.options}
-          value={levelValue}
+      {field.kind === 'template' && (
+        <TemplateInput
+          value={typeof templateValue === 'string' ? templateValue : ''}
           onChange={onChange}
           ariaLabel={field.label}
+          tokens={field.placeholderHelp}
         />
       )}
 
@@ -460,6 +594,25 @@ function SettingRow({
           onChange={(event) => onChange(event.target.value)}
           placeholder={field.placeholder}
           className="h-9 rounded-lg font-mono text-[12px]"
+        />
+      )}
+
+      {field.kind === 'tags' && (
+        <TagsInput
+          value={
+            Array.isArray(value) && value.every((item) => typeof item === 'string')
+              ? value
+              : // 旧逗号串值：按分隔符切分迁移，避免升级后悄悄丢配置
+                typeof value === 'string'
+                ? value
+                    .split(/[,，;；]/)
+                    .map((item) => item.trim())
+                    .filter(Boolean)
+                : []
+          }
+          onChange={onChange}
+          placeholder={field.placeholder}
+          ariaLabel={field.label}
         />
       )}
 
@@ -496,13 +649,14 @@ function SettingRow({
     </>
   )
 
-  // 多选、单选、目录、目录层级与替换规则：控件整行占满，上下堆叠
+  // 多选、单选、目录、标签、整理路径与替换规则：控件整行占满，上下堆叠
   if (
     field.kind === 'multiselect' ||
     field.kind === 'toggles' ||
     field.kind === 'radio' ||
     field.kind === 'directory' ||
-    field.kind === 'levels' ||
+    field.kind === 'tags' ||
+    field.kind === 'template' ||
     field.kind === 'rules'
   ) {
     return (

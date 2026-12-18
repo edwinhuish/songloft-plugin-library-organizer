@@ -6,6 +6,7 @@
 import type { Song } from '@songloft/plugin-sdk'
 import { hasAcoustIdKey, lookupAcoustId } from './acoustid'
 import type { AcoustIdMatch } from './acoustid'
+import { runCleanDirs } from './clean-dirs'
 import { splitCueFile } from './cue'
 import { repairGarbledText } from './garbled'
 import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
@@ -20,6 +21,7 @@ import {
   musicFileExists,
   removeMusicFile,
   renameMusicFile,
+  resolveCommandRoot,
   resolveMusicRoot,
   resolveTaskDirectory,
   songPathToLibraryRelative,
@@ -29,6 +31,14 @@ import {
   toAbsolutePath,
   toLibraryRelative,
 } from './music-root'
+import {
+  ORGANIZE_KEY_ALIASES,
+  ORGANIZE_KEY_LABELS,
+  ORGANIZE_LEVEL_RESOLVERS,
+  resolveOrganizeFileName,
+  resolveTemplateText,
+  sanitizeSegment,
+} from './organize-name'
 import { validateOrganizeResults } from './organize-result'
 import { runScrapeSubtask } from './scrape-task'
 import type { PerSourceOptionsMap } from './scrape-task'
@@ -62,6 +72,12 @@ export type SubtaskContext = {
   reportProgress: (
     patch: Partial<Pick<CurrentRun, 'subtask' | 'subtaskIndex' | 'processed' | 'total'>>,
   ) => void
+  /**
+   * 逐条日志回调（executor 提供）：实时流入运行批次日志（节流落盘），
+   * 长循环子任务用它逐条上报，不必攒到子任务结束。
+   * 批量操作通道未提供时，适配器回落到本地 entries 收集。
+   */
+  log?: (entry: RunLogEntry) => void
 }
 
 /** 子任务执行结果 */
@@ -111,26 +127,13 @@ async function selectScopedLocalSongs(
 
 /* ---------- 文件整理（宿主 organize 薄封装） ---------- */
 
-/** 目录层级 → 段名解析。宿主 Song 无专辑艺术家/音轨号独立字段，按可得字段回退 */
-const ORGANIZE_LEVEL_RESOLVERS: Record<string, (song: Song) => string> = {
-  专辑艺术家: (song) => song.artist || '未知专辑艺术家',
-  专辑: (song) => song.album || '未知专辑',
-  艺术家: (song) => song.artist || '未知艺术家',
-  年份: (song) => (song.year > 0 ? String(song.year) : '未知年份'),
-  格式: (song) => {
-    const ext = song.format || pathBasename(song.file_path).split('.').pop() || ''
-    return ext.replace(/^\./, '').toUpperCase() || '未知格式'
-  },
-  音轨号: (song) => {
-    // 仅 CUE 切割出的曲目带 cue_track_index，普通曲目无法判断音轨号
-    const track = song.cue_track_index
-    return track && track > 0 ? String(track).padStart(2, '0') : '未知音轨'
-  },
-  标题: (song) => song.title || '未知标题',
-}
+// 目录层级段名解析与文件名模板在 ./organize-name（纯函数模块，回归见 scripts/test-organize-name.cjs）
 
 const organizeAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
+
+  // 逐条日志出口：任务运行时实时流入批次（executor 节流落盘）；批量操作回落本地收集
+  const emit = ctx.log ?? ((e: RunLogEntry) => entries.push(e))
   // 宿主 organize 按「已入库歌曲」为单位操作（id + target_path 相对 music_path），
   // 磁盘孤儿文件不在此列——它们要等刮削入库后才可被整理。
   const hostSongs = await listAllHostSongs()
@@ -141,51 +144,98 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
   entries.push(entry('info', 'organize', `待整理 ${locals.length} 首已入库歌曲`))
   ctx.reportProgress({ subtask: 'organize', processed: 0, total: locals.length })
 
-  // 自定义根目录：宿主只接受相对 music_path 的目标，因此仅支持音乐根内子目录，
-  // 超出音乐根的值回退音乐根并在日志说明（不静默吞掉）。
-  let rootPrefix = ''
-  const rawRoot = typeof ctx.settings.rootDir === 'string' ? ctx.settings.rootDir.trim() : ''
-  if (rawRoot) {
-    const relRoot = toLibraryRelative(rawRoot, rootAbs)
-    if (relRoot === '') {
-      // 恰好指向音乐根本身
-    } else if (isSafeLibraryRelative(relRoot)) {
-      rootPrefix = `${relRoot}/`
-    } else {
-      entries.push(
-        entry('warn', 'organize', `根目录 ${rawRoot} 不在音乐库内，已按音乐库根目录整理`),
-      )
+  // 整理路径模板（P3：合并旧「根目录 / 目录层级 / 文件名」三字段为单一模板）：
+  // 相对音乐库根的输出路径，/ 分隔目录段、最后一段为文件名；
+  // 占位符与 ./organize-name 的键一致（英文键，历史中文键在解析时归一），{filename} 还原原始文件名。
+  const rawTemplate =
+    typeof ctx.settings.pathTemplate === 'string' ? ctx.settings.pathTemplate.trim() : ''
+  let templateDir = ''
+  let templateName = ''
+  if (rawTemplate) {
+    const cut = rawTemplate.lastIndexOf('/')
+    templateDir = cut >= 0 ? rawTemplate.slice(0, cut) : ''
+    templateName = cut >= 0 ? rawTemplate.slice(cut + 1) : rawTemplate
+    if (templateDir.startsWith('/')) {
+      // 库内绝对路径转相对；超出音乐根回退音乐根并在日志说明（不静默吞掉）
+      const rel = toLibraryRelative(templateDir, rootAbs)
+      if (rel === '') {
+        templateDir = ''
+      } else if (isSafeLibraryRelative(rel)) {
+        templateDir = rel
+      } else {
+        entries.push(
+          entry('warn', 'organize', `整理路径 ${templateDir} 不在音乐库内，已按音乐库根目录整理`),
+        )
+        templateDir = ''
+      }
+    } else if (templateDir && !isSafeLibraryRelative(templateDir)) {
+      entries.push(entry('warn', 'organize', '整理路径包含不安全的相对目录，已忽略目录部分'))
+      templateDir = ''
     }
   }
 
-  // 目录层级：按设置构建；未设置或全部无效时回退默认两级
-  const levelKeys = Array.isArray(ctx.settings.levels)
-    ? (ctx.settings.levels as unknown[]).filter(
-        (key): key is string => typeof key === 'string' && key in ORGANIZE_LEVEL_RESOLVERS,
-      )
-    : []
-  if (levelKeys.length === 0) levelKeys.push('专辑艺术家', '专辑')
-  entries.push(
-    entry(
-      'info',
-      'organize',
-      `整理层级：${levelKeys.join(' / ')}${rootPrefix ? `（根目录 ${rootPrefix.replace(/\/$/, '')}）` : ''}`,
-    ),
-  )
+  // 旧三字段兜底（normalizeTask 已迁移为 pathTemplate，此分支仅覆盖极端旧数据）：
+  // 根目录、目录层级与文件名模板的旧语义保持不变。
+  let rootPrefix = ''
+  let levelKeys: string[] = []
+  let fileNamePattern = ''
+  if (!rawTemplate) {
+    const rawRoot = typeof ctx.settings.rootDir === 'string' ? ctx.settings.rootDir.trim() : ''
+    if (rawRoot) {
+      const relRoot = toLibraryRelative(rawRoot, rootAbs)
+      if (relRoot === '') {
+        // 恰好指向音乐根本身
+      } else if (isSafeLibraryRelative(relRoot)) {
+        rootPrefix = `${relRoot}/`
+      } else {
+        entries.push(
+          entry('warn', 'organize', `根目录 ${rawRoot} 不在音乐库内，已按音乐库根目录整理`),
+        )
+      }
+    }
+    levelKeys = Array.isArray(ctx.settings.levels)
+      ? (ctx.settings.levels as unknown[])
+          .filter((key): key is string => typeof key === 'string')
+          .map((key) => ORGANIZE_KEY_ALIASES[key] ?? key)
+          .filter((key) => key in ORGANIZE_LEVEL_RESOLVERS)
+      : []
+    if (levelKeys.length === 0) levelKeys.push('albumartist', 'album')
+    fileNamePattern = typeof ctx.settings.fileName === 'string' ? ctx.settings.fileName.trim() : ''
+    entries.push(
+      entry(
+        'info',
+        'organize',
+        `整理层级：${levelKeys.map((key) => ORGANIZE_KEY_LABELS[key] ?? key).join(' / ')}；文件名：${fileNamePattern}`,
+      ),
+    )
+  } else {
+    entries.push(entry('info', 'organize', `整理路径模板：${rawTemplate}`))
+  }
 
-  const safeSeg = (value: string) => value.replace(/[/\\:*?"<>|]/g, '_').trim() || '未知'
   const items = locals
     .map((song) => {
-      const filename = pathBasename(song.file_path)
+      const originalName = pathBasename(song.file_path)
+      const filename = resolveOrganizeFileName(
+        song,
+        rawTemplate ? templateName : fileNamePattern,
+        originalName,
+      )
       // 先确认该歌曲位于音乐根之内（target_path 必须相对 music_path）
       const relPath = songPathToLibraryRelative(song.file_path, rootAbs)
       if (!isSafeLibraryRelative(relPath)) return null
-      const segments = levelKeys.map((key) => safeSeg(ORGANIZE_LEVEL_RESOLVERS[key](song)))
+      const segments = rawTemplate
+        ? templateDir
+            .split('/')
+            .map((seg) => sanitizeSegment(resolveTemplateText(seg, song, originalName)).trim())
+            .filter((seg) => seg !== '' && seg !== '.' && seg !== '..')
+        : levelKeys.map((key) => sanitizeSegment(ORGANIZE_LEVEL_RESOLVERS[key](song)) || '未知')
       // 相邻同值段只保留一个（如艺术家与专辑同名时不再嵌套重复目录）
       const deduped = segments.filter((seg, index) => index === 0 || seg !== segments[index - 1])
       return {
         id: song.id,
-        target_path: `${rootPrefix}${deduped.join('/')}/${filename}`,
+        target_path: rawTemplate
+          ? [...deduped, filename].join('/')
+          : `${rootPrefix}${deduped.join('/')}/${filename}`,
       }
     })
     .filter((item): item is { id: number; target_path: string } => item !== null)
@@ -209,13 +259,10 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
           `演练：${movable} 可移动，${conflicts} 冲突，${preview.length - movable - conflicts} 跳过/错误`,
         ),
       )
-      for (const p of preview.filter((p) => p.status === 'ok').slice(0, 10)) {
-        entries.push(
-          entry('info', 'organize', `${(p.old_path ?? '').split('/').pop()} → ${p.new_path}`),
-        )
+      for (const p of preview.filter((p) => p.status === 'ok')) {
+        emit(entry('info', 'organize', `${(p.old_path ?? '').split('/').pop()} → ${p.new_path}`))
       }
-      if (movable > 10) entries.push(entry('info', 'organize', `… 其余 ${movable - 10} 项省略`))
-      for (const p of preview.filter((p) => p.status === 'conflict').slice(0, 5)) {
+      for (const p of preview.filter((p) => p.status === 'conflict')) {
         entries.push(
           entry(
             'warn',
@@ -239,7 +286,15 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
         `整理完成：${summary.ok} 成功，${summary.skipped} 跳过，${summary.failed} 失败/待核对`,
       ),
     )
-    for (const e of summary.errors.slice(0, 8)) entries.push(entry('warn', 'organize', e))
+    // 全量逐首明细：成功移动的逐条流式记录（失败/跳过由 summary.errors 全量承接）
+    const resultsById = new Map(results.map((r) => [r.id, r]))
+    for (const item of items) {
+      const result = resultsById.get(item.id)
+      if (result?.status !== 'ok') continue
+      const from = result.file_path ?? songsById.get(item.id)?.file_path ?? `歌曲 ${item.id}`
+      emit(entry('info', 'organize', `${from.split('/').pop()} → ${item.target_path}`))
+    }
+    for (const e of summary.errors) entries.push(entry('warn', 'organize', e))
     if (summary.verifyDirectories.length > 0) {
       const batch = await recordLibraryChanges({
         directories: summary.verifyDirectories,
@@ -430,6 +485,9 @@ async function washScopedSongs(
 
 const splitCueAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
+
+  // 逐条日志出口：任务运行时实时流入批次（executor 节流落盘）；批量操作回落本地收集
+  const emit = ctx.log ?? ((e: RunLogEntry) => entries.push(e))
   const rootAbs = await resolveMusicRoot()
 
   let cues: { rel: string; name: string }[] = []
@@ -486,11 +544,9 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
   ctx.reportProgress({ subtask: 'split-cue', processed: 0, total: cues.length })
 
   if (ctx.demo) {
-    for (const cue of cues.slice(0, 10)) {
-      entries.push(entry('info', 'split-cue', `演练：将切割 ${cue.name}`))
+    for (const cue of cues) {
+      emit(entry('info', 'split-cue', `演练：将切割 ${cue.name}`))
     }
-    if (cues.length > 10)
-      entries.push(entry('info', 'split-cue', `… 其余 ${cues.length - 10} 个省略`))
     ctx.reportProgress({ processed: cues.length })
     return { entries }
   }
@@ -506,7 +562,7 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
     // ffmpeg 在插件数据目录执行，相对音乐根下 cueAbs 仍是 music/... 形式
     if (!isPathUsableByCommand(cueAbs)) {
       failedCount += 1
-      entries.push(
+      emit(
         entry(
           'error',
           'split-cue',
@@ -529,10 +585,10 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
         }
         deferredDeleteCount += sources.length
       }
-      entries.push(entry('success', 'split-cue', `${cues[i].name}：切出 ${outcome.count} 轨`))
+      emit(entry('success', 'split-cue', `${cues[i].name}：切出 ${outcome.count} 轨`))
     } else {
       failedCount++
-      entries.push(entry('error', 'split-cue', `${cues[i].name}：${outcome.message ?? '切割失败'}`))
+      emit(entry('error', 'split-cue', `${cues[i].name}：${outcome.message ?? '切割失败'}`))
     }
     ctx.reportProgress({ processed: i + 1 })
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -837,6 +893,9 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
 
 const loudnessAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
+
+  // 逐条日志出口：任务运行时实时流入批次（executor 节流落盘）；批量操作回落本地收集
+  const emit = ctx.log ?? ((e: RunLogEntry) => entries.push(e))
   const options = parseLoudnessSettings(ctx.settings)
 
   const hostSongsList = await listAllHostSongs()
@@ -859,6 +918,11 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
     return { entries }
   }
 
+  // 宿主把音乐根配成相对目录名时，推导命令可用的绝对根（pwd 剥插件数据
+  // 目录后缀得宿主 cwd，test -d 校验）。推导失败保持 rootAbs，由下方
+  // isPathUsableByCommand 给出「宿主设置改绝对路径」的指引。
+  const commandRoot = await resolveCommandRoot(rootAbs)
+
   let normalized = 0
   let skipped = 0
   let failed = 0
@@ -866,26 +930,27 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
   const refreshDirs = new Set<string>()
   for (let i = 0; i < locals.length; i++) {
     const song = locals[i]
-    // file_path 为宿主绝对路径；相对形式则拼到音乐根后交给 ffmpeg
-    const abs = toAbsolutePath(song.file_path, rootAbs)
-    // ffmpeg 在插件数据目录执行，相对音乐根下 abs 仍是 music/... 形式，必然失败
+    // file_path 为宿主绝对路径，或「根名 + 子路径」的相对形式（相对
+    // music_path 配置）；toAbsolutePath 统一剥根名前缀后拼到命令根上
+    const abs = toAbsolutePath(song.file_path, commandRoot ?? rootAbs)
+    // 兜底：绝对根推导失败时 abs 仍是相对形式，ffmpeg 在插件数据目录下必然失败
     if (!isPathUsableByCommand(abs)) {
       failed += 1
-      entries.push(entry('error', 'loudness', commandPathError(abs, '响度归一化').message))
+      emit(entry('error', 'loudness', commandPathError(abs, '响度归一化').message))
       ctx.reportProgress({ processed: i + 1 })
       continue
     }
     const format = (song.file_path.split('.').pop() ?? '').toUpperCase()
     const displayName = pathBasename(abs)
-    const outcome = await normalizeFileLoudness(abs, format, options, rootAbs)
+    const outcome = await normalizeFileLoudness(abs, format, options, commandRoot ?? rootAbs)
     if (outcome.status === 'ok') {
       normalized += 1
       refreshDirs.add(outcome.refreshDir)
       if (outcome.warning) {
-        entries.push(entry('warn', 'loudness', `${displayName}：${outcome.warning}`))
+        emit(entry('warn', 'loudness', `${displayName}：${outcome.warning}`))
       }
       if (outcome.fromLufs !== null) {
-        entries.push(
+        emit(
           entry(
             'info',
             'loudness',
@@ -897,7 +962,7 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
       skipped += 1
     } else {
       failed += 1
-      entries.push(entry('error', 'loudness', `${displayName}：${outcome.message}`))
+      emit(entry('error', 'loudness', `${displayName}：${outcome.message}`))
     }
     ctx.reportProgress({ processed: i + 1 })
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -932,6 +997,8 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
 
 const garbledAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
+  // 逐条日志出口：任务运行时实时流入批次（executor 节流落盘）；批量操作回落本地收集
+  const emit = ctx.log ?? ((e: RunLogEntry) => entries.push(e))
   // encoding：本版只支持「自动检测」（双重编码还原）；GBK/Big5 需码表，显式选择时日志说明
   const encoding = typeof ctx.settings.encoding === 'string' ? ctx.settings.encoding : '自动检测'
   if (encoding === 'GBK' || encoding === 'Big5') {
@@ -975,7 +1042,7 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
       if (isSafeLibraryRelative(relTarget)) {
         renameItems.push({ id: song.id, target_path: relTarget, from: filename })
       } else {
-        entries.push(entry('warn', 'garbled', `无法定位音乐根目录，跳过重命名：${filename}`))
+        emit(entry('warn', 'garbled', `无法定位音乐根目录，跳过重命名：${filename}`))
       }
     }
 
@@ -989,7 +1056,7 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
         })
         invalidateHostSongsCache()
       } catch (err) {
-        entries.push(
+        emit(
           entry(
             'warn',
             'garbled',
@@ -1012,13 +1079,8 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
 
   if (renameItems.length > 0) {
     if (ctx.demo) {
-      for (const item of renameItems.slice(0, 10)) {
-        entries.push(
-          entry('info', 'garbled', `${item.from} → ${item.target_path.split('/').pop()}`),
-        )
-      }
-      if (renameItems.length > 10) {
-        entries.push(entry('info', 'garbled', `… 其余 ${renameItems.length - 10} 项省略`))
+      for (const item of renameItems) {
+        emit(entry('info', 'garbled', `${item.from} → ${item.target_path.split('/').pop()}`))
       }
     } else {
       try {
@@ -1034,7 +1096,7 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
             `文件名还原：${summary.ok} 成功，${summary.skipped} 跳过，${summary.failed} 失败`,
           ),
         )
-        for (const error of summary.errors.slice(0, 5)) {
+        for (const error of summary.errors) {
           entries.push(entry('warn', 'garbled', error))
         }
         if (summary.verifyDirectories.length > 0) {
@@ -1070,6 +1132,8 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
 
 const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
+  // 逐条日志出口：任务运行时实时流入批次（executor 节流落盘）；批量操作回落本地收集
+  const emit = ctx.log ?? ((e: RunLogEntry) => entries.push(e))
   const target = ctx.settings.target === '繁体' ? '繁体' : '简体'
   const includeTags = ctx.settings.includeTags !== false
   const hostSongs = await listAllHostSongs()
@@ -1107,7 +1171,7 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
           to: `${newName}${ext}`,
         })
       } else {
-        entries.push(entry('warn', 'zh-convert', `无法定位音乐根目录，跳过重命名：${filename}`))
+        emit(entry('warn', 'zh-convert', `无法定位音乐根目录，跳过重命名：${filename}`))
       }
     }
 
@@ -1120,7 +1184,7 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
         })
         invalidateHostSongsCache()
       } catch (err) {
-        entries.push(
+        emit(
           entry(
             'warn',
             'zh-convert',
@@ -1143,11 +1207,8 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
 
   if (renameItems.length > 0) {
     if (ctx.demo) {
-      for (const item of renameItems.slice(0, 10)) {
-        entries.push(entry('info', 'zh-convert', `${item.from} → ${item.to}`))
-      }
-      if (renameItems.length > 10) {
-        entries.push(entry('info', 'zh-convert', `… 其余 ${renameItems.length - 10} 项省略`))
+      for (const item of renameItems) {
+        emit(entry('info', 'zh-convert', `${item.from} → ${item.to}`))
       }
       ctx.reportProgress({ processed: checked })
       return { entries }
@@ -1165,7 +1226,7 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
           `文件名转换：${summary.ok} 成功，${summary.skipped} 跳过，${summary.failed} 失败`,
         ),
       )
-      for (const error of summary.errors.slice(0, 5)) {
+      for (const error of summary.errors) {
         entries.push(entry('warn', 'zh-convert', error))
       }
       if (summary.verifyDirectories.length > 0) {
@@ -1266,6 +1327,7 @@ const scrapeAdapter: SubtaskAdapter = async (ctx) => {
     ctx.demo,
     enabledSourceNames,
     credentials,
+    ctx.log,
   )
   ctx.reportProgress({ processed: filteredPending.length })
   return { entries: outcome.entries, failed: outcome.failed }
@@ -1303,7 +1365,7 @@ const hostSongs = (): HostSongsApi => songloft.songs as unknown as HostSongsApi
 /** 双重编码还原后与原文不同 = 该字段是乱码（只用于挑歌，不改写标签） */
 const looksGarbled = (value: string): boolean => repairGarbledText(value) !== ''
 
-/** 按 scope 挑选待处理歌曲：兜底=字段缺失/乱码，修正=任一字段缺失或乱码，全面=全部本地歌曲 */
+/** 按 scope 挑选待处理歌曲：修正=任一标题/艺术家/专辑缺失或乱码，全面=全部本地歌曲 */
 type VoiceprintSong = { id: number; title: string; artist: string; album: string; duration: number }
 
 function pickVoiceprintTargets(locals: VoiceprintSong[], scope: VoiceprintScope): VoiceprintSong[] {
@@ -1312,34 +1374,34 @@ function pickVoiceprintTargets(locals: VoiceprintSong[], scope: VoiceprintScope)
     const missingTitle = !s.title.trim() || looksGarbled(s.title)
     const missingArtist = !s.artist.trim() || looksGarbled(s.artist)
     const missingAlbum = !s.album.trim() || looksGarbled(s.album)
-    return scope === '兜底模式' ? missingTitle : missingTitle || missingArtist || missingAlbum
+    return missingTitle || missingArtist || missingAlbum
   })
   return broken
 }
 
 const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
+  // 逐条日志出口：任务运行时实时流入批次（executor 节流落盘）；批量操作回落本地收集
+  const emit = ctx.log ?? ((e: RunLogEntry) => entries.push(e))
   const general = await getGeneralSettings()
-  // 处理范围与回写策略由任务级设置决定，缺省沿用「修正模式 + 全回写」
-  const scope: VoiceprintScope =
-    ctx.settings.scope === '兜底模式' ||
-    ctx.settings.scope === '全面模式' ||
-    ctx.settings.scope === '修正模式'
-      ? ctx.settings.scope
-      : '修正模式'
-  const writeBackCover = ctx.settings.writeBackCover !== false
-  const acoustidLookup = ctx.settings.acoustidLookup !== false
+  // 处理范围由任务级设置决定；旧数据里的「兜底模式」等未知值回落「修正模式」
+  const scope: VoiceprintScope = ctx.settings.scope === '全面模式' ? '全面模式' : '修正模式'
+  // 任务里排在声纹之前的简繁转换，同样作用于 AcoustID 取回的元数据
+  const zhOrder = ctx.task.subtasks.indexOf('zh-convert')
+  const vpOrder = ctx.task.subtasks.indexOf('voiceprint')
+  const zhConvertBefore = zhOrder !== -1 && vpOrder !== -1 && zhOrder < vpOrder
+  const zhTarget = ctx.task.subtaskSettings?.['zh-convert']?.target === '繁体' ? '繁体' : '简体'
   const thresholdRaw = ctx.settings.threshold ?? general.voiceprint.threshold
   const rawThreshold = typeof thresholdRaw === 'number' ? thresholdRaw : Number.NaN
   // 旧任务里阈值存的是百分数（50-95），统一折算成 0-1 分数
   const threshold = Number.isFinite(rawThreshold)
     ? Math.min(1, Math.max(0, rawThreshold > 1 ? rawThreshold / 100 : rawThreshold))
-    : 0.8
+    : 0.9
   // AcoustID 是声纹反查的唯一数据源，密钥为必填项
   const acoustidKey = (await getAcoustIdKey()) ?? ''
   const useAcoustId = hasAcoustIdKey(acoustidKey)
   if (!useAcoustId) {
-    entries.push(entry('warn', 'voiceprint', '未配置 AcoustID API key，本次仅做宿主歌词/封面匹配'))
+    entries.push(entry('warn', 'voiceprint', '未配置 AcoustID API key，本次仅做宿主歌词匹配'))
   }
   // 声纹与检索源共用同一套基础配置（超时/重试/缓存），key 固定为 'voiceprint'
   const vpOptions = await getSourceOptions('voiceprint')
@@ -1404,17 +1466,14 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
   ctx.reportProgress({ subtask: 'voiceprint', processed: 0, total: targets.length })
 
   if (ctx.demo) {
-    for (const song of targets.slice(0, 10)) {
-      entries.push(
+    for (const song of targets) {
+      emit(
         entry(
           'info',
           'voiceprint',
-          `演练：将为「${song.title || `#${song.id}`}」提取声纹并匹配歌词/封面`,
+          `演练：将为「${song.title || `#${song.id}`}」提取声纹并反查元数据`,
         ),
       )
-    }
-    if (targets.length > 10) {
-      entries.push(entry('info', 'voiceprint', `… 其余 ${targets.length - 10} 首省略`))
     }
     ctx.reportProgress({ processed: targets.length })
     return { entries }
@@ -1425,7 +1484,6 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
   let written = 0
   let identified = 0
   let done = 0
-  const failures: string[] = []
 
   for (const song of targets) {
     const label = song.title || `#${song.id}`
@@ -1437,7 +1495,13 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
       fpDuration = fp?.fingerprint_duration ?? 0
       if (fingerprint) fingerprinted += 1
     } catch (err) {
-      failures.push(`${label}：提取声纹失败（${err instanceof Error ? err.message : String(err)}）`)
+      ctx.log?.(
+        entry(
+          'warn',
+          'voiceprint',
+          `${label}：提取声纹失败（${err instanceof Error ? err.message : String(err)}）`,
+        ),
+      )
     }
 
     if (fingerprint) {
@@ -1449,31 +1513,23 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
           duration: song.duration || undefined,
           fingerprint,
           lookup_lyrics: true,
-          lookup_cover: true,
+          lookup_cover: false,
         })
-        const coverUrl = media?.cover_url ?? ''
         const hasLyrics = Boolean(media?.lyrics?.lyric)
-        if (coverUrl || hasLyrics) {
-          matched += 1
-          // 宿主 provider 链只回传歌词/封面：歌词由宿主落库，封面可由插件写回
-          if (writeBackCover && coverUrl) {
-            try {
-              await songloft.songs.update(song.id, { coverUrl })
-              invalidateHostSongsCache()
-              written += 1
-            } catch (err) {
-              failures.push(
-                `${label}：封面回写失败（${err instanceof Error ? err.message : String(err)}）`,
-              )
-            }
-          }
-        }
+        // 宿主 provider 链只回传歌词：命中即由宿主落库；插件不再回写封面
+        if (hasLyrics) matched += 1
       } catch (err) {
-        failures.push(`${label}：匹配失败（${err instanceof Error ? err.message : String(err)}）`)
+        ctx.log?.(
+          entry(
+            'warn',
+            'voiceprint',
+            `${label}：匹配失败（${err instanceof Error ? err.message : String(err)}）`,
+          ),
+        )
       }
 
-      // 宿主 provider 链拿不到歌名歌手，这里用指纹到 AcoustID 反查并回写
-      if (useAcoustId && acoustidLookup) {
+      // 宿主 provider 链拿不到歌名歌手，这里用指纹到 AcoustID 反查，只填充缺失字段
+      if (useAcoustId) {
         try {
           // 指纹是音频内容的唯一标识，同一指纹结果稳定 → 以指纹作缓存键
           const cached = vpCache ? acoustidCache.get(fingerprint) : undefined
@@ -1493,26 +1549,56 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
           }
           if (hit && hit.score >= threshold) {
             identified += 1
-            await songloft.songs.update(song.id, {
-              ...(hit.title ? { title: hit.title } : {}),
-              ...(hit.artist ? { artist: hit.artist } : {}),
-              ...(hit.album ? { album: hit.album } : {}),
-            })
-            invalidateHostSongsCache()
-            written += 1
-            entries.push(
-              entry(
-                'info',
-                'voiceprint',
-                `${label} → 「${hit.title}」/ ${hit.artist || '未知歌手'}（AcoustID ${Math.round(
-                  hit.score * 100,
-                )}%）`,
-              ),
-            )
+            // 只填充缺失字段：已有值（含乱码）交给乱码修复子任务，避免覆盖用户改过的标签
+            const patch: { title?: string; artist?: string; album?: string } = {}
+            const filled: string[] = []
+            const take = (
+              current: string,
+              fetched: string | undefined,
+              field: '标题' | '艺术家' | '专辑',
+            ) => {
+              if (!fetched || current.trim()) return
+              const value = zhConvertBefore ? convertZhText(fetched, zhTarget) : fetched
+              if (field === '标题') {
+                patch.title = value
+                filled.push('标题')
+              } else if (field === '艺术家') {
+                patch.artist = value
+                filled.push('艺术家')
+              } else {
+                patch.album = value
+                filled.push('专辑')
+              }
+            }
+            take(song.title, hit.title, '标题')
+            take(song.artist, hit.artist, '艺术家')
+            take(song.album, hit.album, '专辑')
+            if (
+              patch.title !== undefined ||
+              patch.artist !== undefined ||
+              patch.album !== undefined
+            ) {
+              await songloft.songs.update(song.id, patch)
+              invalidateHostSongsCache()
+              written += 1
+              ctx.log?.(
+                entry(
+                  'info',
+                  'voiceprint',
+                  `${label} → 「${patch.title ?? (song.title || '未知标题')}」/ ${
+                    patch.artist ?? (song.artist || '未知歌手')
+                  }（AcoustID ${Math.round(hit.score * 100)}%，补齐${filled.join('、')}）`,
+                ),
+              )
+            }
           }
         } catch (err) {
-          failures.push(
-            `${label}：AcoustID 反查失败（${err instanceof Error ? err.message : String(err)}）`,
+          ctx.log?.(
+            entry(
+              'warn',
+              'voiceprint',
+              `${label}：AcoustID 反查失败（${err instanceof Error ? err.message : String(err)}）`,
+            ),
           )
         }
       }
@@ -1528,17 +1614,11 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
     entry(
       'info',
       'voiceprint',
-      `指纹 ${fingerprinted}/${targets.length} 首，匹配到歌词或封面 ${matched} 首${
-        useAcoustId && acoustidLookup ? `，AcoustID 识别出歌名歌手 ${identified} 首` : ''
-      }，回写 ${written} 首`,
+      `指纹 ${fingerprinted}/${targets.length} 首，宿主匹配到歌词 ${matched} 首${
+        useAcoustId ? `，AcoustID 命中 ${identified} 首（补齐缺失元数据 ${written} 首）` : ''
+      }`,
     ),
   )
-  for (const failure of failures.slice(0, 5)) {
-    entries.push(entry('warn', 'voiceprint', failure))
-  }
-  if (failures.length > 5) {
-    entries.push(entry('warn', 'voiceprint', `… 其余 ${failures.length - 5} 条失败省略`))
-  }
   entries.push(
     entry(
       fingerprinted > 0 ? 'success' : 'warn',
@@ -1551,6 +1631,63 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
   return { entries }
 }
 
+/* ---------- 清理空文件夹（与批量操作「清理文件夹」共用 ./clean-dirs） ---------- */
+
+const cleanDirsAdapter: SubtaskAdapter = async (ctx) => {
+  const entries: RunLogEntry[] = []
+  const rootAbs = await resolveMusicRoot().catch(() => null)
+  // 批量操作（fakeTask.directory 为空）：范围由 params.folderPaths 携带；
+  // 定时任务：范围 = 执行目录（根目录本身归一为 ''，表示音乐根）。
+  const requestedDirs = Array.isArray(ctx.settings.folderPaths)
+    ? (ctx.settings.folderPaths as unknown[]).filter((p): p is string => typeof p === 'string')
+    : []
+  let includedDirs: string[]
+  if (requestedDirs.length > 0) {
+    includedDirs = requestedDirs
+  } else {
+    const directoryRel = resolveTaskDirectory(ctx.task.directory, rootAbs)
+    if (directoryRel === null) {
+      throw new Error(
+        `执行目录「${ctx.task.directory}」不在音乐根内或无法解析；为避免误清理全库，本次未执行，请在任务设置中选择音乐目录内的文件夹`,
+      )
+    }
+    includedDirs = [directoryRel]
+  }
+  // 排除目录：任务设置存原始字符串（逗号分隔）；批量操作直接传 string[]
+  const rawExcluded = ctx.settings.excludedDirs
+  const excludedDirs = Array.isArray(rawExcluded)
+    ? (rawExcluded as unknown[]).filter((p): p is string => typeof p === 'string')
+    : typeof rawExcluded === 'string'
+      ? rawExcluded
+          .split(/[,，]/)
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : []
+  const folderExcludedDirs = Array.isArray(ctx.settings.folderExcludedDirs)
+    ? (ctx.settings.folderExcludedDirs as unknown[]).filter(
+        (p): p is string => typeof p === 'string',
+      )
+    : []
+  const removeNonMusic = ctx.settings.target === '无音乐文件的文件夹'
+  const log = (level: 'info' | 'success' | 'warn' | 'error', message: string) => {
+    const item = entry(level, 'clean-dirs', message)
+    entries.push(item)
+    ctx.log?.(item)
+  }
+  ctx.reportProgress({ subtask: 'clean-dirs', processed: 0, total: 1 })
+  await runCleanDirs({
+    includedDirs,
+    excludedDirs,
+    folderExcludedDirs,
+    removeNonMusic,
+    rootAbs,
+    demo: ctx.demo,
+    log,
+  })
+  ctx.reportProgress({ processed: 1 })
+  return { entries }
+}
+
 export const SUBTASK_ADAPTERS: Record<SubtaskType, SubtaskAdapter> = {
   organize: organizeAdapter,
   'split-cue': splitCueAdapter,
@@ -1560,4 +1697,5 @@ export const SUBTASK_ADAPTERS: Record<SubtaskType, SubtaskAdapter> = {
   'zh-convert': zhConvertAdapter,
   index: indexAdapter,
   loudness: loudnessAdapter,
+  'clean-dirs': cleanDirsAdapter,
 }

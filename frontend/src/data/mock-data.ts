@@ -420,6 +420,7 @@ export type SubtaskType =
   | 'organize'
   | 'index'
   | 'loudness'
+  | 'clean-dirs'
 
 export type SubtaskMeta = {
   type: SubtaskType
@@ -461,14 +462,19 @@ export const SUBTASK_CATALOG: SubtaskMeta[] = [
     description: '按曲名、歌手等标签到在线音乐数据库检索并匹配条目',
   },
   {
+    type: 'loudness',
+    label: '音量均衡',
+    description: '按目标响度归一化音量，避免不同曲目忽大忽小',
+  },
+  {
     type: 'organize',
     label: '文件整理',
     description: '按选定的目录层级把已入库歌曲归类移动到新目录',
   },
   {
-    type: 'loudness',
-    label: '音量均衡',
-    description: '按目标响度归一化音量，避免不同曲目忽大忽小',
+    type: 'clean-dirs',
+    label: '清理空文件夹',
+    description: '自底向上删除执行目录内的空文件夹，可排除指定目录名',
   },
 ]
 
@@ -485,6 +491,7 @@ export const SUBTASK_STAGE: Record<SubtaskType, SubtaskStage> = {
   voiceprint: '检索',
   organize: '整理',
   loudness: '整理',
+  'clean-dirs': '整理',
 }
 
 /** 保留用户设定的执行顺序，仅去重并丢弃未知类型；用于读取与保存前归一化 */
@@ -575,6 +582,8 @@ type SettingFieldBase = {
   showWhen?: FieldCondition
   /** 后端尚未实装：控件禁用并标注「未实装」，避免 UI 承诺不存在的行为 */
   disabled?: boolean
+  /** 占位符帮助卡：标签旁 ⓘ 悬停展示「可用占位符 → 含义」（如「文件名」模板字段） */
+  placeholderHelp?: { token: string; description: string }[]
 }
 
 export type SettingField = SettingFieldBase &
@@ -638,11 +647,22 @@ export type SettingField = SettingFieldBase &
         /** 未配置时启用的选项集合，缺省只启用第一项 */
         defaultValue?: string[]
       }
-    /** 目录层级：可增删的多行下拉，每行从 options 里选一项元数据，值按行序存放 */
+    /**
+     * 整理路径模板：/ 分隔目录段与文件名段，段内用 {占位符} 引用元数据；
+     * placeholderHelp 提供占位符插入点（chip 悬浮显示说明），下方实时预览示例路径并提示不合法输入
+     */
     | {
-        kind: 'levels'
-        options: string[]
-        defaultValue?: string[]
+        kind: 'template'
+        defaultValue?: string
+      }
+    /**
+     * 标签输入：逐个回车提交为标签（string[]），避免自由文本分隔符歧义；
+     * 旧逗号串值由渲染层与 matchesKind 兜底为「未配置」
+     */
+    | {
+        kind: 'tags'
+        /** 输入框占位文案 */
+        placeholder?: string
       }
     /** 替换规则：可增删的「查找内容 / 替换为」对，按行序依次执行 */
     | {
@@ -688,37 +708,22 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       key: 'scope',
       label: '处理歌曲',
       hint: '选择声纹识别的适用范围',
-      options: ['兜底模式', '修正模式', '全面模式'],
+      options: ['修正模式', '全面模式'],
       optionHints: {
-        兜底模式: '仅处理缺失标题或标题乱码的音乐',
         修正模式: '仅处理标题、艺术家或专辑缺失/乱码的音乐',
-        全面模式: '处理曲库内全部本地音乐',
+        全面模式: '处理选中范围内的所有歌曲',
       },
       defaultValue: '修正模式',
-    },
-    {
-      kind: 'switch',
-      key: 'writeBackCover',
-      label: '命中后回写封面',
-      hint: '匹配到封面时写入曲库，关闭后只记日志',
-      defaultValue: true,
-    },
-    {
-      kind: 'switch',
-      key: 'acoustidLookup',
-      label: 'AcoustID 反查歌名歌手',
-      hint: '用指纹到 AcoustID 反查并回写标题、艺术家与专辑',
-      defaultValue: true,
     },
     {
       kind: 'number',
       key: 'threshold',
       label: '匹配置信度阈值',
-      hint: 'AcoustID 返回的相似度低于该值时不回写，避免写错元数据',
+      hint: 'AcoustID 返回的相似度低于该值时不填充，避免写错元数据',
       min: 0,
       max: 1,
       step: 0.05,
-      defaultValue: 0.8,
+      defaultValue: 0.9,
     },
   ],
   scrape: [
@@ -750,7 +755,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
         'Spotify',
         'MusicBrainz',
       ],
-      defaultValue: ['QQ音乐', '网易云音乐', 'Spotify'],
+      defaultValue: ['QQ音乐', '网易云音乐', 'iTunes'],
     },
     {
       kind: 'multiselect',
@@ -826,20 +831,24 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
   ],
   organize: [
     {
-      kind: 'directory',
-      key: 'rootDir',
-      label: '根目录',
-      // 宿主 organize 只接受相对 music_path 的目标，因此仅支持音乐根内子目录
-      hint: '整理后的文件落到该目录下；相对曲库根选择，留空表示音乐库根目录',
-      placeholder: '留空表示音乐库根目录',
-    },
-    {
-      kind: 'levels',
-      key: 'levels',
-      label: '目录层级',
-      hint: '自上而下代表目录嵌套顺序，可增删；相邻重复段自动合并',
-      options: ['专辑艺术家', '专辑', '艺术家', '年份', '格式', '音轨号', '标题'],
-      defaultValue: ['专辑艺术家', '专辑'],
+      kind: 'template',
+      key: 'pathTemplate',
+      label: '整理路径',
+      hint: '用 / 分隔目录与文件名，点击上方英文占位符插入到输入框，下方实时预览示例；自动保留原扩展名',
+      defaultValue: '{albumartist}/{album}/{filename}',
+      placeholderHelp: [
+        {
+          token: 'albumartist',
+          description: '专辑艺术家名；缺失时回退艺术家，再缺失为「未知专辑艺术家」',
+        },
+        { token: 'album', description: '专辑名；缺失时为「未知专辑」' },
+        { token: 'artist', description: '艺术家名；缺失时为「未知艺术家」' },
+        { token: 'year', description: '发行年份；缺失时为「未知年份」' },
+        { token: 'format', description: '音频格式（大写扩展名）；缺失时为「未知格式」' },
+        { token: 'track', description: '两位数音轨号，仅 CUE 切割出的曲目带；否则为「未知音轨」' },
+        { token: 'title', description: '曲目标题；缺失时为「未知标题」' },
+        { token: 'filename', description: '原始文件名（不含路径）；整理后保留' },
+      ],
     },
     {
       kind: 'switch',
@@ -958,6 +967,15 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       key: 'skipLossy',
       label: '跳过高压缩格式',
       hint: 'MP3 / OGG 二次增益会放大底噪',
+    },
+  ],
+  'clean-dirs': [
+    {
+      kind: 'tags',
+      key: 'excludedDirs',
+      label: '排除目录',
+      hint: '输入目录名后回车添加为标签，命中的目录及其子目录不会被清理',
+      placeholder: '输入目录名后回车，如：草稿箱',
     },
   ],
 }
@@ -1100,15 +1118,7 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
     },
   ],
   loudness: SUBTASK_SETTINGS.loudness,
-  clean: [
-    {
-      kind: 'text',
-      key: 'excludedDirs',
-      label: '排除目录',
-      hint: '逗号分隔的目录名，命中的目录及其子目录不会被清理',
-      placeholder: '比如：草稿箱, drafts',
-    },
-  ],
+  clean: SUBTASK_SETTINGS['clean-dirs'],
 }
 
 /** 单个子任务的运行开关 */
@@ -1165,9 +1175,10 @@ export const initialTasks: ScheduleTask[] = [
       'split-cue',
       'voiceprint',
       'scrape',
-      'organize',
-      'index',
       'loudness',
+      'index',
+      'organize',
+      'clean-dirs',
     ],
     subtaskSettings: {
       garbled: { encoding: '自动检测', renameFiles: true },
@@ -1180,8 +1191,7 @@ export const initialTasks: ScheduleTask[] = [
         sameDirAsAlbum: true,
       },
       organize: {
-        rootDir: '',
-        levels: ['专辑艺术家', '专辑'],
+        pathTemplate: '{albumartist}/{album}/{filename}',
         formatPriority: ['FLAC', 'WAV', 'AIFF', 'APE', 'M4A', 'MP3', 'OGG'],
         sizeRule: '删除较小文件',
         bitrateRule: '删除较小比特率',
@@ -1205,9 +1215,10 @@ export const initialTasks: ScheduleTask[] = [
       'split-cue',
       'voiceprint',
       'scrape',
-      'organize',
-      'index',
       'loudness',
+      'index',
+      'organize',
+      'clean-dirs',
     ],
     subtaskSettings: {
       'zh-convert': { target: '简体', includeTags: true },
@@ -1227,15 +1238,14 @@ export const initialTasks: ScheduleTask[] = [
       'split-cue',
       'voiceprint',
       'scrape',
-      'organize',
-      'index',
       'loudness',
+      'index',
+      'organize',
+      'clean-dirs',
     ],
     subtaskSettings: {
       voiceprint: {
-        scope: '兜底模式',
-        writeBackCover: true,
-        acoustidLookup: true,
+        scope: '修正模式',
         threshold: 0.85,
       },
     },
@@ -1809,16 +1819,6 @@ export const GENERAL_SETTINGS: SettingField[] = [
   },
   {
     kind: 'number',
-    key: 'logRetention',
-    label: '日志保留条数',
-    hint: '每类日志超过该条数后，最早的记录会被丢弃',
-    min: 100,
-    max: 100000,
-    suffix: '条',
-    defaultValue: 2000,
-  },
-  {
-    kind: 'number',
     key: 'scrapeTimeout',
     label: '单源检索超时',
     hint: '超过该时长未响应时跳过当前数据源；宿主 fetch 超时上限为 30 秒',
@@ -1826,5 +1826,15 @@ export const GENERAL_SETTINGS: SettingField[] = [
     max: 30,
     suffix: '秒',
     defaultValue: 15,
+  },
+  {
+    kind: 'number',
+    key: 'logRetentionDays',
+    label: '日志保留天数',
+    hint: '超过该天数的日志（运行明细与操作日志）在启动与写入时清理；0 表示不按天清理',
+    min: 0,
+    max: 3650,
+    suffix: '天',
+    defaultValue: 7,
   },
 ]

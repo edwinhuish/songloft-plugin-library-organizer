@@ -653,13 +653,17 @@ export function LibraryWorkbenchPage() {
       params.folderExcludedDirs = excludedDirs.map((rel) => `music://${rel}`)
     }
     if (action === 'clean') {
-      const rawExcluded = typeof values.excludedDirs === 'string' ? values.excludedDirs.trim() : ''
-      params.excludedDirs = rawExcluded
-        ? rawExcluded
-            .split(/[,，]/)
-            .map((item) => item.trim())
-            .filter(Boolean)
-        : []
+      // tags 控件直接产出 string[]；旧持久化的逗号串按分隔符切分迁移
+      const rawExcluded = values.excludedDirs
+      params.excludedDirs =
+        Array.isArray(rawExcluded) && rawExcluded.every((item) => typeof item === 'string')
+          ? (rawExcluded as string[]).map((item) => item.trim()).filter(Boolean)
+          : typeof rawExcluded === 'string' && rawExcluded.trim()
+            ? rawExcluded
+                .split(/[,，]/)
+                .map((item) => item.trim())
+                .filter(Boolean)
+            : []
     }
     setSubmitting(true)
     try {
@@ -715,14 +719,17 @@ export function LibraryWorkbenchPage() {
       action === 'clean' ? ('clean' as BatchActionRequestKey) : ACTION_KEY_MAP[action]
     const demo = values.demo === true
     const defaults = buildBatchActionParams(BATCH_ACTION_SETTINGS[action] ?? [], {})
-    // 排除目录是逗号分隔的自由文本，转成后端要求的 string[]
-    const rawExcluded = typeof values.excludedDirs === 'string' ? values.excludedDirs.trim() : ''
-    const excludedDirs = rawExcluded
-      ? rawExcluded
-          .split(/[,，]/)
-          .map((item) => item.trim())
-          .filter(Boolean)
-      : []
+    // 排除目录由 tags 控件产出 string[]；旧逗号串按分隔符切分迁移
+    const rawExcluded = values.excludedDirs
+    const excludedDirs =
+      Array.isArray(rawExcluded) && rawExcluded.every((item) => typeof item === 'string')
+        ? (rawExcluded as string[]).map((item) => item.trim()).filter(Boolean)
+        : typeof rawExcluded === 'string' && rawExcluded.trim()
+          ? rawExcluded
+              .split(/[,，]/)
+              .map((item) => item.trim())
+              .filter(Boolean)
+          : []
     setSubmitting(true)
     try {
       const result = await runBatchActionApi({
@@ -1098,9 +1105,18 @@ export function LibraryWorkbenchPage() {
                 const details = [`影响范围：目录「${folderFileAction.name}」`]
                 if (folderFileAction.action === 'clean') {
                   details.push('将递归删除该目录范围内所有空文件夹，删除后无法撤销')
-                  const excluded =
-                    typeof values.excludedDirs === 'string' ? values.excludedDirs.trim() : ''
-                  if (excluded) details.push(`已排除目录：${excluded}`)
+                  const excluded = values.excludedDirs
+                  const excludedList =
+                    Array.isArray(excluded) && excluded.every((item) => typeof item === 'string')
+                      ? (excluded as string[]).filter(Boolean)
+                      : typeof excluded === 'string' && excluded.trim()
+                        ? excluded
+                            .split(/[,，]/)
+                            .map((item) => item.trim())
+                            .filter(Boolean)
+                        : []
+                  if (excludedList.length > 0)
+                    details.push(`已排除目录：${excludedList.join('、')}`)
                 } else if (folderFileAction.action === 'index') {
                   details.push('将请求宿主扫描该目录并入库其中的未录入音乐文件')
                 } else {

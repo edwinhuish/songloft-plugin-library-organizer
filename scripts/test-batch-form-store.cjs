@@ -71,13 +71,8 @@ const fields = [
     options: ['文件名', '标题', '艺术家'],
     defaultValue: ['文件名', '标题'],
   },
-  {
-    kind: 'levels',
-    key: 'levels',
-    label: '层级',
-    options: ['艺术家', '专辑'],
-    defaultValue: ['艺术家'],
-  },
+  { kind: 'template', key: 'pathTemplate', label: '整理路径', defaultValue: '{album}/{title}' },
+  { kind: 'tags', key: 'excludedDirs', label: '排除目录' },
   { kind: 'rules', key: 'rules', label: '规则', modeKey: 'mode' },
 ]
 
@@ -113,7 +108,7 @@ check('保存的脏数据不会回读', Object.keys(cleanedAfterSave).length ===
 const legal = {
   mode: '正则替换',
   scope: ['标题', '艺术家'],
-  levels: ['专辑'],
+  pathTemplate: '{albumartist}/{album}/{filename}',
   rules: [
     { from: '\\s+-.*$', to: '$1' },
     { from: 'A', to: 'B' },
@@ -123,11 +118,35 @@ saveBatchFormValues('replace', legal, fields)
 const legalBack = loadBatchFormValues('replace', fields)
 check('radio 值往返', legalBack.mode === '正则替换', legalBack)
 check('multiselect 值往返', JSON.stringify(legalBack.scope) === JSON.stringify(legal.scope))
-check('levels 值往返', JSON.stringify(legalBack.levels) === JSON.stringify(legal.levels))
+check('template 值往返', legalBack.pathTemplate === '{albumartist}/{album}/{filename}', legalBack)
+// template 的数组旧值（旧 levels 形态）类型不符按未配置处理（load 不回填默认，渲染时再回落）
+saveBatchFormValues('replace', { pathTemplate: ['专辑'] }, fields)
+const templateFallback = loadBatchFormValues('replace', fields)
+check(
+  'template 数组旧值按未配置丢弃',
+  templateFallback.pathTemplate === undefined,
+  templateFallback,
+)
 check(
   'rules 值往返',
-  Array.isArray(legalBack.rules) && legalBack.rules[1].from === 'A' && legalBack.rules[1].to === 'B',
+  Array.isArray(legalBack.rules) &&
+    legalBack.rules[1].from === 'A' &&
+    legalBack.rules[1].to === 'B',
   legalBack.rules,
+)
+
+// 4b. tags 值往返；旧逗号串值类型不符按未配置丢弃（迁移由渲染层负责）
+saveBatchFormValues('clean', { excludedDirs: ['草稿箱', 'drafts'] }, fields)
+const tagsBack = loadBatchFormValues('clean', fields)
+check(
+  'tags 数组值往返',
+  JSON.stringify(tagsBack.excludedDirs) === JSON.stringify(['草稿箱', 'drafts']),
+  tagsBack,
+)
+saveBatchFormValues('clean', { excludedDirs: '草稿箱, drafts' }, fields)
+check(
+  'tags 旧逗号串值按未配置丢弃',
+  loadBatchFormValues('clean', fields).excludedDirs === undefined,
 )
 
 // 5. 按操作隔离：互不覆盖
@@ -141,7 +160,10 @@ check(
 
 // 6. 损坏数据：JSON 解析失败、非对象、数组按无记录处理
 const broken = loadModule(makeStorage({ 'media-library-batch-forms': '{not json' }))
-check('损坏 JSON 读取不抛错', Object.keys(broken.loadBatchFormValues('convert', fields)).length === 0)
+check(
+  '损坏 JSON 读取不抛错',
+  Object.keys(broken.loadBatchFormValues('convert', fields)).length === 0,
+)
 const nonObject = loadModule(makeStorage({ 'media-library-batch-forms': JSON.stringify([1, 2]) }))
 check(
   '数组形态的存储按无记录处理',
@@ -163,7 +185,10 @@ const throwingStorage = {
   },
 }
 const guarded = loadModule(throwingStorage)
-check('getItem 抛错时读取返回空对象', Object.keys(guarded.loadBatchFormValues('convert', fields)).length === 0)
+check(
+  'getItem 抛错时读取返回空对象',
+  Object.keys(guarded.loadBatchFormValues('convert', fields)).length === 0,
+)
 let saveThrew = false
 try {
   guarded.saveBatchFormValues('convert', { format: 'MP3' }, fields)
