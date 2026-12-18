@@ -223,9 +223,9 @@ const GENERAL_FALLBACK: GeneralSettings = {
   registerLyricsProvider: true,
   registerCoversProvider: true,
   demoByDefault: false,
-  logRetention: 2000,
+  logRetentionDays: 7,
   scrapeTimeout: 15,
-  voiceprint: { threshold: 0.8 },
+  voiceprint: { threshold: 0.9 },
 }
 
 export function SettingsPage() {
@@ -1407,7 +1407,9 @@ export function SettingsPage() {
                         </span>
                         <span className="text-[10.5px] leading-4 text-muted-foreground/80">
                           用指纹反查歌名、歌手与专辑；在{' '}
-                          <ExtLink href="https://acoustid.org/my-application">acoustid.org</ExtLink>{' '}
+                          <ExtLink href="https://acoustid.org/my-applications">
+                            acoustid.org
+                          </ExtLink>{' '}
                           注册应用后获取
                         </span>
                       </span>

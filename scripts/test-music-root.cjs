@@ -85,6 +85,14 @@ async function main() {
   check('绝对路径原样返回', musicRoot.toAbsolutePath('/media/Music/Album/a.mp3', 'music') === '/media/Music/Album/a.mp3')
   check('绝对根仍正常拼接', musicRoot.toAbsolutePath('Album/a.mp3', '/media/Music') === '/media/Music/Album/a.mp3')
 
+  // 绝对根 + 「根名+子路径」相对 file_path（相对根配置下保存的记录）：
+  // 按根名末段剥一次前缀，与相对根同一语义，不能拼出 /app/music/music/...
+  check('绝对根 + 已带根名路径剥一次根名', musicRoot.toAbsolutePath('music/Album/a.mp3', '/app/music') === '/app/music/Album/a.mp3')
+  check('绝对根 + 纯子路径正常拼接', musicRoot.toAbsolutePath('Album/a.mp3', '/app/music') === '/app/music/Album/a.mp3')
+  check('绝对根宿主相对 file_path 去掉一次根名', musicRoot.songPathToLibraryRelative('music/Album/a.mp3', '/app/music') === 'Album/a.mp3')
+  check('绝对根宿主同名子目录 file_path 只去一次根名', musicRoot.songPathToLibraryRelative('music/music/a.mp3', '/app/music') === 'music/a.mp3')
+  check('绝对根 music:// 不按根名剥除', musicRoot.toAbsolutePath('music://music/a.mp3', '/app/music') === '/app/music/music/a.mp3')
+
   // 变体集合：宿主 file_path 是绝对路径时，扫描条目（根相对路径）也能命中
   const variants = musicRoot.buildTrackPathVariants(['/media/Music/Album/a.mp3'], '/media/Music')
   check('绝对 file_path 生成根相对变体', variants.has('Album/a.mp3'))
@@ -106,6 +114,35 @@ async function main() {
       return err.message.includes('music/Album') && err.message.includes('复制源目录')
     })(),
   )
+
+  // 命令用绝对根推导（resolveCommandRoot）：宿主把 music_path 配成相对目录名时，
+  // pwd 给出插件数据目录绝对路径，剥 data/jsplugins_data/{entryPath} 后缀得宿主
+  // cwd，拼相对根名并 test -d 校验；推导失败返回 null，调用方走 commandPathError
+  globalThis.songloft.command = {
+    exec: async () => ({ exitCode: 0, stdout: '/srv/somewhere\n' }),
+  }
+  check('绝对根原样返回', (await musicRoot.resolveCommandRoot('/media/Music')) === '/media/Music')
+  check('根未知返回 null', (await musicRoot.resolveCommandRoot(null)) === null)
+  check('pwd 输出不含插件数据目录后缀时放弃推导', (await musicRoot.resolveCommandRoot('music')) === null)
+
+  globalThis.songloft.command = {
+    exec: async (program, args) => {
+      if (program === 'pwd') return { exitCode: 0, stdout: '/app/data/jsplugins_data/library-organizer\n' }
+      if (program === 'test') return { exitCode: args[1] === '/app/music' ? 0 : 1, stdout: '', stderr: '' }
+      throw new Error(`unexpected program ${program}`)
+    },
+  }
+  check('相对根推导出命令可用绝对根', (await musicRoot.resolveCommandRoot('music')) === '/app/music')
+  globalThis.songloft.command = {
+    exec: async () => ({ exitCode: 1, stdout: '', stderr: '' }),
+  }
+  check('候选根目录不存在时放弃推导', (await musicRoot.resolveCommandRoot('music')) === null)
+  globalThis.songloft.command = {
+    exec: async () => {
+      throw new Error('/bin/test: not found')
+    },
+  }
+  check('校验命令缺失时信任推导结果', (await musicRoot.resolveCommandRoot('music')) === '/app/music')
 
   Module._load = originalLoad
   console.log(`\n${pass} passed, ${fail} failed`)

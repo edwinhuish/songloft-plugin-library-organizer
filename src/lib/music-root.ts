@@ -7,8 +7,9 @@
      （如 music/Album/a.mp3）
    - songloft.fs 的 music:// 由宿主解析为 {music_path}/<rel>
    - songs.organize / organizePreview 的 target_path 必须是相对 music_path 的路径
-   - songloft.command.exec 是裸进程执行，不解析 music://；传入相对路径时由
-     宿主进程 cwd 解析，因此不能假定拿到的是绝对路径
+   - songloft.command.exec 是裸进程执行，不解析 music://；工作目录是插件
+     数据目录（data/jsplugins_data/{entryPath}），相对路径按它解析，必然
+     找不到音乐文件——外部命令一律要绝对路径（相对根见 resolveCommandRoot）
    ============================================================ */
 
 import type { Song } from '@songloft/plugin-sdk'
@@ -63,23 +64,31 @@ export function joinPath(dir: string, name: string): string {
   return `${dir.replace(/\/+$/, '')}/${name.replace(/^\/+/, '')}`
 }
 
+/** 绝对根的末段目录名（/app/music → music）；根为 "/" 时返回空串 */
+function rootBasename(root: string): string {
+  return root.split('/').pop() || ''
+}
+
 /** 相对路径是否已带上音乐根自身（宿主把根配成目录名 "music" 时，
-    file_path 形如 music/Album/a.mp3，再拼一次根会得到 music/music/...） */
+    file_path 形如 music/Album/a.mp3，再拼一次根会得到 music/music/...）。
+    绝对根同理：相对根配置下保存的 file_path 就是「根目录名 + 子路径」，
+    按根的末段目录名剥一次前缀，与相对根保持同一语义。 */
 function relativeAlreadyUnderRoot(rel: string, rootAbs: string): boolean {
   const root = normalizePath(rootAbs).replace(/\/+$/, '')
   if (!root) return false
-  // 只处理相对形式的根（如 "music"、"Media/Music"）；绝对根由 isAbsolutePath 分支处理
-  if (isAbsolutePath(root)) return false
-  return rel === root || rel.startsWith(`${root}/`)
+  const prefix = isAbsolutePath(root) ? rootBasename(root) : root
+  if (!prefix) return false
+  return rel === prefix || rel.startsWith(`${prefix}/`)
 }
 
 function stripRootPrefix(rel: string, rootAbs: string | null): string {
   const clean = cleanRelative(rel)
   if (!rootAbs) return clean
   const root = normalizePath(rootAbs).replace(/\/+$/, '')
-  // 绝对根由调用方的绝对路径分支处理；这里只处理相对根名。
-  if (!root || isAbsolutePath(root)) return clean
-  return relativeAlreadyUnderRoot(clean, root) ? clean.slice(root.length + 1) : clean
+  if (!root || !relativeAlreadyUnderRoot(clean, root)) return clean
+  // 相对根剥整个根名；绝对根剥根名末段（file_path 携带的是目录名，不是全路径）
+  const prefix = isAbsolutePath(root) ? rootBasename(root) : root
+  return clean.slice(prefix.length + 1)
 }
 
 /**
@@ -112,7 +121,11 @@ export function toAbsolutePath(filePath: string, rootAbs: string | null): string
   const rel = cleanRelative(p)
   if (!rootAbs) return rel
   if (isMusicUri) return rootRelativeToHostPath(rel, rootAbs)
-  if (relativeAlreadyUnderRoot(rel, rootAbs)) return rel
+  if (relativeAlreadyUnderRoot(rel, rootAbs)) {
+    // 已带根名（music/Album/a.mp3）：剥一次根名再拼根。相对根下结果与原样
+    // 返回恒等（music/ + sub）；绝对根下补上 /app 前缀，不能原样返回
+    return rootRelativeToHostPath(stripRootPrefix(rel, rootAbs), rootAbs)
+  }
   return rootRelativeToHostPath(rel, rootAbs)
 }
 
@@ -157,6 +170,65 @@ export function commandPathError(p: string, purpose: string): Error {
   return new Error(
     `${purpose}需要绝对路径，当前为「${p}」：宿主把音乐目录配置成了相对路径，系统命令无法定位文件，请在宿主设置中改为绝对路径`,
   )
+}
+
+let cachedHostCwd: string | null | undefined
+
+/**
+ * 推导宿主进程 cwd。songloft.command.exec 以插件数据目录
+ * （data/jsplugins_data/{entryPath}，相对宿主 cwd）为工作目录，pwd 输出
+ * 其绝对路径，剥掉该固定后缀即得宿主 cwd（music_path 相对值的基准目录）。
+ * 成功结果缓存；推导失败不缓存，下次任务运行重新尝试（成本一次 exec）。
+ */
+async function detectHostCwd(): Promise<string | null> {
+  if (cachedHostCwd !== undefined) return cachedHostCwd
+  let out = ''
+  try {
+    const run = await songloft.command.exec('pwd', [], { timeout: 5_000 })
+    if (run.exitCode === 0) out = run.stdout.trim()
+  } catch {
+    out = ''
+  }
+  if (!out) {
+    // Windows 没有 pwd：cmd 内建 cd 单独执行时打印当前目录
+    try {
+      const run = await songloft.command.exec('cmd', ['/c', 'cd'], { timeout: 5_000 })
+      if (run.exitCode === 0) out = run.stdout.trim().split(/\r?\n/).pop() ?? ''
+    } catch {
+      out = ''
+    }
+  }
+  // 贪婪匹配取最后一个 data/jsplugins_data 段，宿主 cwd 自身含 data 目录也能剥对
+  const match = /^(.*)\/data\/jsplugins_data\/[^/]+\/?$/.exec(normalizePath(out))
+  if (!match || !match[1]) return null
+  cachedHostCwd = match[1]
+  return cachedHostCwd
+}
+
+/**
+ * 推导「外部命令可用」的音乐根（绝对路径）。
+ * 宿主把 music_path 配成相对目录名时，songloft.fs 的 music:// 仍由宿主正常
+ * 解析，但 ffmpeg 等外部命令在插件数据目录执行，相对根必然找不到文件。
+ * 推导：宿主 cwd（见 detectHostCwd）+ 相对根名，再用 test -d 校验目录存在；
+ * 校验命令缺失（Windows）时信任推导结果，由命令自身的报错兜底。
+ * rootAbs 已是绝对路径（localLibrary 桥接等）时原样返回；无法推导返回 null，
+ * 调用方沿用 commandPathError 提示改宿主设置。
+ */
+export async function resolveCommandRoot(rootAbs: string | null): Promise<string | null> {
+  if (!rootAbs) return null
+  const root = normalizePath(rootAbs).replace(/\/+$/, '')
+  if (isAbsolutePath(root)) return root
+  const cwd = await detectHostCwd()
+  if (!cwd) return null
+  const candidate = `${cwd}/${root}`
+  try {
+    const probe = await songloft.command.exec('test', ['-d', candidate], { timeout: 5_000 })
+    if (probe.exitCode !== 0) return null
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    if (!isCommandMissing(message)) return null
+  }
+  return candidate
 }
 
 /** 判断相对路径是否位于目录内（目录自身也算命中），避免 /music/A 误匹配 /music/AB */

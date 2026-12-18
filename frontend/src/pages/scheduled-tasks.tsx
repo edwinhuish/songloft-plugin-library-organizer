@@ -6,6 +6,7 @@ import {
   CalendarPlus,
   Clock3,
   FolderOpen,
+  Loader2,
   MoreVertical,
   Pencil,
   Play,
@@ -37,7 +38,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { subtaskLabel } from '@/data/mock-data'
-import type { ScheduleTask, SubtaskType } from '@/data/mock-data'
+import type { ScheduleTask } from '@/data/mock-data'
 import {
   createTask,
   deleteTask,
@@ -47,7 +48,6 @@ import {
   runTaskApi,
   updateTask,
 } from '@/lib/api'
-import type { CurrentRun } from '@/lib/api'
 import { onQueueComplete, pokeQueue, useQueue } from '@/lib/queue-store'
 import { computeNextRuns, describeSchedule, formatRunTime, scheduleToCron } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
@@ -76,6 +76,8 @@ export function ScheduledTasksPage() {
   const [savingTask, setSavingTask] = useState(false)
   /** 「新建任务默认开启演练模式」设置；读取失败时按关闭处理 */
   const [defaultDemo, setDefaultDemo] = useState(false)
+  /** 声纹阈值的任务级默认值（来自设置页 settings.voiceprint.threshold） */
+  const [voiceprintThreshold, setVoiceprintThreshold] = useState(0.9)
   const queue = useQueue()
   const currentRun = queue.current && !queue.current.actionKey ? queue.current : null
   const queuedTaskByRun = useMemo(() => {
@@ -105,7 +107,13 @@ export function ScheduledTasksPage() {
     pokeQueue()
     // 新建任务弹窗需要「默认演练」设置；读取失败不影响任务清单，按关闭处理
     fetchBootstrap()
-      .then((data) => setDefaultDemo(data.settings.demoByDefault === true))
+      .then((data) => {
+        setDefaultDemo(data.settings.demoByDefault === true)
+        // 声纹阈值默认值跟随设置页；读取失败保持本地默认 0.9
+        if (typeof data.settings.voiceprint?.threshold === 'number') {
+          setVoiceprintThreshold(data.settings.voiceprint.threshold)
+        }
+      })
       .catch(() => setDefaultDemo(false))
     return onQueueComplete(() => {
       invalidateFolderPaths()
@@ -273,13 +281,7 @@ export function ScheduledTasksPage() {
           </div>
         )}
 
-        {/* 运行进度：仅在执行器有任务在跑时出现 */}
-        {currentRun && (
-          <RunningTaskCard
-            run={currentRun}
-            task={displayTasks.find((task) => task.id === currentRun.taskId) ?? null}
-          />
-        )}
+        {/* 运行进度不在列表上方展示：统一走顶部队列面板，点击可看进度与实时日志 */}
 
         {/* 任务表 */}
         <div className="overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1">
@@ -415,13 +417,19 @@ export function ScheduledTasksPage() {
 
                 {/* 操作 */}
                 <div className="flex items-center justify-end gap-0.5">
-                  {(currentRun?.taskId === task.id || queuedTaskByRun.has(task.id)) && (
-                    <span className="mr-1 hidden rounded-full bg-primary/10 px-2 py-0.5 text-[10.5px] text-primary xl:inline">
-                      {currentRun?.taskId === task.id
-                        ? '执行中'
-                        : `排队 #${queuedTaskByRun.get(task.id)?.position}`}
+                  {currentRun?.taskId === task.id ? (
+                    <span
+                      role="status"
+                      aria-label="执行中"
+                      className="mr-1 hidden items-center xl:flex"
+                    >
+                      <Loader2 className="size-4 animate-spin text-primary" aria-hidden />
                     </span>
-                  )}
+                  ) : queuedTaskByRun.has(task.id) ? (
+                    <span className="mr-1 hidden rounded-full bg-primary/10 px-2 py-0.5 text-[10.5px] text-primary xl:inline">
+                      {`排队 #${queuedTaskByRun.get(task.id)?.position}`}
+                    </span>
+                  ) : null}
                   <IconAction
                     label={queuedTaskByRun.has(task.id) ? '已在队列中，点击重新提示' : '立即执行'}
                     onClick={() => runTask(task)}
@@ -487,6 +495,7 @@ export function ScheduledTasksPage() {
         task={editing}
         submitting={savingTask}
         defaultDemo={defaultDemo}
+        voiceprintThreshold={voiceprintThreshold}
         onSubmit={submitTask}
       />
 
@@ -540,73 +549,6 @@ function IconAction({
       </TooltipTrigger>
       <TooltipContent side="top">{label}</TooltipContent>
     </Tooltip>
-  )
-}
-
-/** 执行器当前运行的进度卡：展示任务名、当前子任务与已处理/总数 */
-function RunningTaskCard({ run, task }: { run: CurrentRun; task: ScheduleTask | null }) {
-  const subtasks = task?.subtasks ?? []
-  const [elapsed, setElapsed] = useState(() => Date.now() - new Date(run.startedAt).getTime())
-
-  // 每秒刷新已用时（本地计时，不依赖轮询）
-  useEffect(() => {
-    const startedAt = new Date(run.startedAt).getTime()
-    const timer = window.setInterval(() => setElapsed(Date.now() - startedAt), 1000)
-    return () => window.clearInterval(timer)
-  }, [run.startedAt])
-
-  const total = run.total
-  const done = Math.min(run.processed, total)
-  // total 未知（适配器尚未上报）时用不确定态进度条
-  const percent = total > 0 ? Math.round((done / total) * 100) : 0
-  const step = run.subtaskIndex >= 0 ? run.subtaskIndex + 1 : 0
-  const label = run.subtask ? subtaskLabel(run.subtask as SubtaskType) : '准备中'
-  const seconds = Math.max(Math.floor(elapsed / 1000), 0)
-  const elapsedText =
-    seconds < 60
-      ? `${seconds} 秒`
-      : `${Math.floor(seconds / 60)} 分 ${String(seconds % 60).padStart(2, '0')} 秒`
-
-  return (
-    <div className="rounded-2xl border border-primary/25 bg-primary/[0.04] px-4 py-3.5 elevation-1">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <RefreshCw className="size-4 shrink-0 animate-spin text-primary" strokeWidth={2} />
-          <span className="truncate text-[13px] font-medium">
-            {task?.name ?? '未知任务'}
-            {(run.subtaskDemo ?? run.demo) && (
-              <span className="ml-2 rounded-full bg-surface-container px-1.5 py-px text-[10px] font-normal text-muted-foreground">
-                演练
-              </span>
-            )}
-          </span>
-        </div>
-        <div className="flex items-center gap-3 text-[11.5px] text-muted-foreground tabular-nums">
-          {subtasks.length > 0 && step > 0 && (
-            <span>
-              第 {step}/{subtasks.length} 步
-            </span>
-          )}
-          <span>已用时 {elapsedText}</span>
-        </div>
-      </div>
-
-      <div className="mt-2.5 flex items-center gap-2">
-        <span className="shrink-0 text-[12px] text-muted-foreground">{label}</span>
-        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-container">
-          <div
-            className={cn(
-              'h-full rounded-full bg-primary transition-[width] duration-500',
-              total === 0 && 'w-1/3 animate-pulse',
-            )}
-            style={total > 0 ? { width: `${percent}%` } : undefined}
-          />
-        </div>
-        <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">
-          {total > 0 ? `${done}/${total} · ${percent}%` : '处理中…'}
-        </span>
-      </div>
-    </div>
   )
 }
 

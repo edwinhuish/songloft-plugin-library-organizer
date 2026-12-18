@@ -34,6 +34,7 @@ import {
   subtaskLabel,
 } from '@/data/mock-data'
 import type {
+  SettingField,
   ReplaceRule,
   ScheduleSpec,
   ScheduleTask,
@@ -43,6 +44,11 @@ import type {
   SubtaskSettings,
   SubtaskType,
 } from '@/data/mock-data'
+import {
+  normalizeOrganizeTemplateKeys,
+  synthesizeOrganizeTemplate,
+  validateOrganizeTemplate,
+} from '@/lib/organize-template'
 import { validateSchedule } from '@/lib/schedule'
 import { SUBTASK_ICONS } from '@/lib/subtask-icons'
 import { cn, isValidRegExp } from '@/lib/utils'
@@ -55,6 +61,8 @@ type TaskDialogProps = {
   submitting?: boolean
   /** 新建任务时子任务默认开启演练模式（来自设置 demoByDefault；只作用于新建） */
   defaultDemo?: boolean
+  /** 声纹阈值字段的默认值（来自设置页设置值，scheduled-tasks 从 bootstrap 传入） */
+  voiceprintThreshold?: number
   onSubmit: (value: Omit<ScheduleTask, 'id' | 'lastRun'>) => void
 }
 
@@ -89,13 +97,31 @@ function draftFor(task: ScheduleTask | null, open: boolean): Draft {
       error: null,
     }
   const subtasks = task ? normalizeSubtasks(task.subtasks) : []
+  // 旧版 organize 三字段（根目录/目录层级/文件名）在打开弹窗时迁移为单一整理路径模板，
+  // 保证展示与提交都用新字段；后端 normalizeTask 对旧数据有同样兜底。
+  // 历史中文占位符键在展示前归一为英文键，保存后固化
+  const subtaskSettings = task?.subtaskSettings ? { ...task.subtaskSettings } : {}
+  const organize = subtaskSettings.organize
+  if (organize) {
+    const pathTemplate = organize.pathTemplate
+    if (typeof pathTemplate === 'string') {
+      const normalized = normalizeOrganizeTemplateKeys(pathTemplate)
+      if (normalized !== pathTemplate)
+        subtaskSettings.organize = { ...organize, pathTemplate: normalized }
+    } else {
+      subtaskSettings.organize = {
+        ...organize,
+        pathTemplate: synthesizeOrganizeTemplate(organize as Record<string, unknown>),
+      }
+    }
+  }
   return {
     name: task?.name ?? '',
-    directory: task?.directory ?? '/volume1/媒体库/音乐/待整理',
+    directory: task?.directory ?? '',
     schedule: task?.schedule ?? DEFAULT_SCHEDULE,
     subtaskOrder: normalizeSubtaskOrder(task?.subtaskOrder ?? subtasks),
     subtasks,
-    subtaskSettings: task?.subtaskSettings ?? {},
+    subtaskSettings,
     subtaskFlags: task?.subtaskFlags ?? {},
     error: null,
   }
@@ -118,6 +144,13 @@ function validateSubtaskSettings(
           return `${label}：「${field.label}」不能小于 ${field.min}${field.suffix ?? ''}`
         if (field.max !== undefined && raw > field.max)
           return `${label}：「${field.label}」不能大于 ${field.max}${field.suffix ?? ''}`
+      }
+      if (field.kind === 'template') {
+        // 整理路径：只在有输入时校验；空值交由 TemplateInput 内嵌提示与保存前统一兜底
+        const raw = values[field.key]
+        if (typeof raw !== 'string' || raw.trim() === '') continue
+        const error = validateOrganizeTemplate(raw)
+        if (error) return `${label}：「${field.label}」${error}`
       }
       if (field.kind === 'rules') {
         // 替换方式：设置值优先，回落到 schema 默认，与表单渲染和执行端一致
@@ -170,8 +203,18 @@ export function TaskDialog({
   task,
   submitting,
   defaultDemo,
+  voiceprintThreshold,
   onSubmit,
 }: TaskDialogProps) {
+  /** 展开面板字段 schema：声纹阈值的默认值跟随设置页设置值，其余字段用静态默认 */
+  const resolveSubtaskFields = (type: SubtaskType): SettingField[] =>
+    type === 'voiceprint' && voiceprintThreshold !== undefined
+      ? SUBTASK_SETTINGS[type].map((field) =>
+          field.kind === 'number' && field.key === 'threshold'
+            ? { ...field, defaultValue: voiceprintThreshold }
+            : field,
+        )
+      : SUBTASK_SETTINGS[type]
   const [draft, setDraft] = useState<Draft>(draftFor(task, open))
   const [renderedOpen, setRenderedOpen] = useState(open)
   const [renderedTask, setRenderedTask] = useState(task)
@@ -467,7 +510,12 @@ export function TaskDialog({
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="task-directory">执行目录</Label>
-            <DirectoryInput id="task-directory" value={directory} onChange={setDirectory} />
+            <DirectoryInput
+              id="task-directory"
+              value={directory}
+              onChange={setDirectory}
+              placeholder="输入或选择执行的目录"
+            />
             <p className="text-[11px] text-muted-foreground">
               相对曲库根选择执行目录；刮削、声纹、整理、转换与修复仅处理此目录及其子目录，「同步曲库」仍维护整个音乐库。
             </p>
@@ -632,7 +680,7 @@ export function TaskDialog({
                       <div className="min-h-0">
                         <div className="flex flex-col gap-3 border-t border-outline-variant/40 px-3 pt-1 pb-3">
                           <SettingsFields
-                            fields={SUBTASK_SETTINGS[type]}
+                            fields={resolveSubtaskFields(type)}
                             value={settings ?? {}}
                             onChange={(key, value) => setSettingValue(type, key, value)}
                           />

@@ -225,8 +225,11 @@ export async function runScrapeSubtask(
   demo: boolean,
   enabledSourceNames: string[],
   credentials: CredentialsMap = {},
+  /** 逐首日志出口：任务运行时实时流入批次（executor 节流落盘）；缺省回落本地收集 */
+  onLog?: (e: RunLogEntry) => void,
 ): Promise<ScrapeOutcome> {
   const entries: RunLogEntry[] = []
+  const emit = onLog ?? ((e: RunLogEntry) => entries.push(e))
   const settings = parseSettings(rawSettings, enabledSourceNames)
   const unsupported = settings.sources
     .map((name) => findSourceDef(name))
@@ -295,7 +298,7 @@ export async function runScrapeSubtask(
     if (outcome.ok) matched++
     else if (outcome.message.includes('写入失败')) writeFailed++
     else missed++
-    entries.push(entry(outcome.ok ? 'success' : 'warn', outcome.message))
+    emit(entry(outcome.ok ? 'success' : 'warn', outcome.message))
     await new Promise<void>((resolve) => setTimeout(resolve, 0)) // 让出事件循环
   }
   const summary = demo
