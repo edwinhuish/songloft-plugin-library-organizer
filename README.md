@@ -1,42 +1,74 @@
-# songloft-plugin-library-organizer
+# Library Organizer（曲库整理）
 
-Songloft 音乐宿主的「曲库整理」插件：文件夹整理、元数据刮削与周期性批量任务。
+[Songloft](https://songloft.org) 音乐宿主的「曲库整理」插件：帮你把散落在各个文件夹里的音乐整理干净——修文件名乱码、补全标签与封面、按规则重命名归档、均衡音量，并支持定时自动执行。
 
-- 插件后端 `src/`：TypeScript，运行于宿主 QuickJS 沙箱（无 Node API，UTF-8 编解码手写）
-- 插件前端 `frontend/`：React 19 + Vite 7 + Tailwind 4，产物进入 `static/`，由宿主免认证 `/static/*` 路由加载
-- 包管理：pnpm workspace（`frontend` 子包），`packageManager` 锁定 `pnpm@12.4.1`
+## 功能一览
 
-## Development
+### 曲库工作台
+
+- **文件夹树多选**：勾选任意文件夹即圈定其下全部曲目（含子目录）；取消父文件夹内的某个子目录时，该子目录以「排除」标记呈现，不会被操作波及。
+- **曲目清单**：实时列出选中范围内的曲目，支持关键字过滤。
+- **批量操作**：选中文件夹或曲目后一键执行——
+
+  | 操作 | 说明 |
+  | --- | --- |
+  | 乱码修复 | 修正 GBK / Big5 错误编码 |
+  | 切割 CUE 音轨 | 按 CUE 索引拆分为独立曲目 |
+  | 简繁转换 | 标签与文件名简繁互转 |
+  | 声纹识别 | 提取声纹指纹，匹配歌词、封面并反查歌名歌手 |
+  | 联网检索 | 到在线音乐数据库检索并匹配标签、封面 |
+  | 整理文件 | 按「歌手 / 专辑 / 音轨」规则重命名 |
+  | 重复文件检查 | 多种方式比对重复曲目 |
+  | 格式转换 | 批量转为 FLAC / MP3 / ALAC |
+  | 替换文本 | 批量替换标签与文件名中的文本 |
+  | 同步曲库 | 将选中目录交给宿主扫描，未入库文件加入曲库 |
+  | 音量均衡 | 响度归一化到 -14 LUFS |
+  | 清理文件夹 | 清除选中范围内的空目录 |
+
+### 刮削任务（定时批量处理）
+
+- **9 个子任务自由编排**：乱码修复、简繁转换、切割 CUE 音轨、同步曲库、声纹识别、联网检索、复制文件、文件整理、音量均衡；每个任务可启用任意组合，拖拽卡片调整执行顺序。
+- **灵活的执行周期**：间隔 / 每天 / 每周 / 每月 / 仅一次，录入后自动按计划运行。
+- **独立参数**：每个子任务可单独配置参数、「出错停止」与「演练模式」（演练只走流程不落盘）。
+- **队列与进度**：手动执行与定时执行共用串行队列，顶部队列面板实时查看进度。
+
+### 活动日志
+
+- 人工操作与系统事件统一记录；每次任务运行独立成批次，支持按级别筛选、关键字搜索与导出。
+
+### 设置
+
+- 曲库统计（曲目数、文件夹数、待整理数）、网络检索源开关与凭据、通用参数（写回曲库、歌词 / 封面提供者、日志保留条数等）、版本检查与 FFmpeg 检测。
+
+## 安装与更新
+
+**环境要求**：Songloft 宿主 **1.3.0** 或更高；「音量均衡」「格式转换」依赖宿主机安装 ffmpeg。
+
+1. 打开本仓库的 [Releases](https://github.com/edwinhuish/songloft-plugin-library-organizer/releases) 页面，下载最新版本的 `library-organizer.jsplugin.zip`。
+2. 在 Songloft 宿主的插件管理中导入该 zip 包，重启宿主即可在导航中出现「曲库管理台」。
+3. **更新**：设置页「关于」分区可检查更新并跳转下载；也可以随时手动下载新版 zip 重新导入。
+
+## 数据与隐私
+
+- 所有整理结果直接写入宿主曲库与本地音乐文件；任务配置保存在宿主插件存储中。
+- 「声纹识别」「联网检索」会向你配置的音乐数据库（如 AcoustID、网络检索源）发起网络请求；断网或关闭对应检索源时其余功能不受影响。
+
+## 面向开发者
 
 ```bash
 pnpm install       # 根 + frontend 依赖；postinstall 自动修复 jsc 可执行位
 npm run dev        # watch 构建并上传到本地 Songloft
-npm run dev:frontend
 
 npm run verify     # 提交门禁：format:check + lint + typecheck
-npm run test       # 14 个 scripts/test-*.cjs 回归脚本（含故障注入），任一失败即失败
+npm run test       # 17 个 scripts/test-*.cjs 回归脚本（含故障注入）
 
-npm run build      # 清 dist → 前端构建+产物断言 → 插件构建（main.js → main.jsc）→ 产物断言 → validate
-npm run validate   # 在 dist/_build 内校验清单哈希（需先 build）
+npm run build      # 清 dist → 前端构建 + 产物断言 → 插件构建（main.js → main.jsc）→ validate
+pnpm release       # bumpp 同步三处版本、提交并推送 v* 标签 → CI 构建并发 GitHub Release
 ```
 
-构建产物在 `dist/_build/`（`plugin.json` + `main.jsc` 字节码 + `static/`），zip 在
-`dist/<entryPath>.jsplugin.zip`。JSC 启用状态由 `npm run build` 的
-`verify:plugin-dist` 步骤显式报告；Linux 上 pnpm/npm 安装的 `@songloft/jsc`
-二进制默认丢失执行位，`postinstall` 钩子（`scripts/fix-jsc-perms.cjs`）自动补齐。
-
-## Releasing
-
-`pnpm release`（[bumpp](https://github.com/antfu-collective/bumpp)）同步递增
-`package.json` / `plugin.json` / `frontend/package.json` 版本，提交
-`chore(release): v<version>` 并推送 `v*` 标签。标签触发
-`.github/workflows/release.yml`：
-
-1. 校验标签指向的提交位于 `main` 历史内（分支上打版会被拒绝）；`workflow_dispatch`
-   仅允许从 `main` 手动补发。
-2. 校验标签与 `plugin.json` 版本一致，写入 `updateUrl` / `download_url`。
-3. `verify` + `test` + `build`（含产物断言与 `validate`）+ 冒烟。
-4. 发布 GitHub Release 资产，并把更新地址回写 `plugin.json` 到 `main`。
+- 插件后端 `src/`：TypeScript，运行于宿主 QuickJS 沙箱（无 Node API，UTF-8 编解码手写）。
+- 插件前端 `frontend/`：React 19 + Vite 7 + Tailwind 4，产物进入 `static/`，由宿主免认证 `/static/*` 路由加载。
+- 发布流程细节见 [.github/workflows/release.yml](.github/workflows/release.yml)：标签只接受 `main` 历史内的提交，构建含 verify / test / build / 冒烟与产物校验。
 
 ## License
 
