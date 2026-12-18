@@ -126,6 +126,14 @@ export type LoggerDeps = {
 
 let deps: LoggerDeps | null = null
 
+/**
+ * 读日志内存缓存：/api/logs 是前端轮询高频路径，每次全量读 JSONL +
+ * 逐行 JSON.parse 在日志积累后是秒级开销。追加/轮转/清空各自维护缓存
+ * 一致性；VM 冷启动后首次请求仍付一次全量 parse（一次性，可接受）。
+ */
+let activityCache: ActivityLogEntry[] | null = null
+const taskRunsCache = new Map<string, TaskRunBatch[]>()
+
 export function initLogger(d: LoggerDeps): void {
   deps = d
 }
@@ -164,13 +172,19 @@ export async function logActivity(input: ActivityLogInput): Promise<void> {
     ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
     ...(input.entries !== undefined ? { entries: input.entries } : {}),
   }
-  await appendLine(ACTIVITY_FILE, capActivityRecord(entry))
+  const record = capActivityRecord(entry)
+  await appendLine(ACTIVITY_FILE, record)
+  // 原地追加缓存；未加载过（null）保持 null，由下次读取时全量加载
+  if (activityCache) activityCache.push(record as ActivityLogEntry)
 }
 
 export async function readActivityLogs(keep?: number): Promise<ActivityLogEntry[]> {
   const n = keep ?? (await retention())
+  if (activityCache) return activityCache.slice(-n)
   const records = await readAndRotate(ACTIVITY_FILE, n)
-  return records.filter((r): r is ActivityLogEntry => 'source' in r)
+  const list = records.filter((r): r is ActivityLogEntry => 'source' in r)
+  activityCache = list
+  return list
 }
 
 export async function clearActivityLogs(): Promise<void> {
@@ -179,6 +193,7 @@ export async function clearActivityLogs(): Promise<void> {
   } catch {
     // 文件不存在视为已清空
   }
+  activityCache = []
 }
 
 /** 清空单个任务的运行日志文件（文件不存在视为已清空） */
@@ -188,6 +203,7 @@ export async function clearTaskRunLogs(taskId: string): Promise<void> {
   } catch {
     // 文件不存在视为已清空
   }
+  taskRunsCache.delete(taskId)
 }
 
 /** 清空全部任务的运行日志文件 */
@@ -207,6 +223,7 @@ export async function clearAllTaskRunLogs(): Promise<void> {
   } catch {
     // 目录不存在视为已清空
   }
+  taskRunsCache.clear()
 }
 
 /** 任务运行日志：每任务一文件，JSONL 追加（每次运行追加 header + entries），按行数 + 字节双限量轮转 */
@@ -240,6 +257,9 @@ export async function appendTaskRunLog(
   ].join('\n')
   const file = taskLogFile(taskId)
   await songloft.fs.appendFile(file, `${payload}\n`, { encoding: 'utf8' })
+  // 追加即失效该任务缓存：下一次读取重新全量加载。每次运行一次失效的
+  // 成本与旧行为持平，省下的是空闲轮询的重复 IO + parse（本轮优化大头）。
+  taskRunsCache.delete(taskId)
   // 行数 + 字节双限量轮转：运行频率低，整读裁剪可接受；截断的孤儿条目由读取端跳过
   const raw = await songloft.fs.readFile(file, { encoding: 'utf8' })
   const lines = raw.split('\n').filter((line) => line.trim() !== '')
@@ -265,6 +285,8 @@ export type TaskRunBatch = { meta: TaskRunLogMeta; entries: RunLogEntry[] }
 
 /** 读单任务全部运行批次（文件内顺序，最新在末尾） */
 export async function readTaskRuns(taskId: string): Promise<TaskRunBatch[]> {
+  const cached = taskRunsCache.get(taskId)
+  if (cached) return cached
   try {
     const raw = await songloft.fs.readFile(taskLogFile(taskId), { encoding: 'utf8' })
     const batches: TaskRunBatch[] = []
@@ -286,6 +308,7 @@ export async function readTaskRuns(taskId: string): Promise<TaskRunBatch[]> {
         // 跳过损坏行
       }
     }
+    taskRunsCache.set(taskId, batches)
     return batches
   } catch {
     return []
