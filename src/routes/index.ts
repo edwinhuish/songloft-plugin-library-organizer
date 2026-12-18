@@ -61,6 +61,7 @@ import type {
   NeteaseCustomOptions,
   NeteaseLyricFormat,
   QQCustomOptions,
+  RunLogEntry,
   SpotifyCustomOptions,
   ScheduleSpec,
   ScheduleTask,
@@ -95,7 +96,7 @@ export function registerRoutes(d: RouteDeps): void {
     await executeTaskJob(job as QueueJob<Parameters<typeof executeTaskJob>[0]['payload']>)
   })
   void initLogger({
-    getRetention: async () => (await getGeneralSettings()).logRetention,
+    getRetentionDays: async () => (await getGeneralSettings()).logRetentionDays,
   })
   startScheduler()
 }
@@ -742,12 +743,12 @@ route('PUT', '/api/settings', async (req) => {
         : current.registerCoversProvider,
     demoByDefault:
       typeof body.demoByDefault === 'boolean' ? body.demoByDefault : current.demoByDefault,
-    logRetention:
-      typeof body.logRetention === 'number' &&
-      body.logRetention >= 100 &&
-      body.logRetention <= 100000
-        ? Math.round(body.logRetention)
-        : current.logRetention,
+    logRetentionDays:
+      typeof body.logRetentionDays === 'number' &&
+      body.logRetentionDays >= 0 &&
+      body.logRetentionDays <= 3650
+        ? Math.round(body.logRetentionDays)
+        : current.logRetentionDays,
     scrapeTimeout:
       typeof body.scrapeTimeout === 'number' && body.scrapeTimeout >= 3 && body.scrapeTimeout <= 30
         ? Math.round(body.scrapeTimeout)
@@ -1222,14 +1223,50 @@ route('POST', '/api/tasks/:id/run', async (req) => {
   })
 })
 
+/** 运行日志 API 载荷每次运行的 entries 上限：文件保留全量，响应截尾压缩传输 */
+const RUNS_API_ENTRY_LIMIT = 2000
+
 route('GET', '/api/tasks/:id/runs', async (req) => {
   const id = taskIdFromPath(req.path)
   if (!id) return jsonResponse({ error: 'bad id' }, 400)
   const history = await getRunHistory()
   const summaries = history[id] ?? []
+  // 逐条日志在「每运行一文件」的 JSONL 里，按批次 id 对齐后随摘要一起返回（弹窗详情依赖
+  // entries）。entryCount 返回真实值，entries 载荷截尾。
+  const batches = await readTaskRuns(id)
+  const entriesByRun = new Map(
+    batches.map((b) => [b.meta.id, b.entries.slice(-RUNS_API_ENTRY_LIMIT)]),
+  )
   // 倒序返回（最新在前，与前端弹窗列表一致）
-  return jsonResponse({ runs: [...summaries].reverse() })
+  const runs = [...summaries].reverse().map((summary) => ({
+    ...summary,
+    status: summary.status as 'success' | 'failed' | 'running',
+    entries: (entriesByRun.get(summary.id) ?? []).map(toRunLogPayload),
+  }))
+  // 执行中批次（status 'running'）摘要尚未落库：直接用 JSONL 批次头补进列表，
+  // 队列弹窗轮询才能在运行期间拿到实时日志。
+  const summarized = new Set(summaries.map((s) => s.id))
+  for (let i = batches.length - 1; i >= 0; i--) {
+    const batch = batches[i]
+    if (batch.meta.status !== 'running' || summarized.has(batch.meta.id)) continue
+    runs.unshift({
+      ...batch.meta,
+      entryCount: batch.entries.length,
+      entries: batch.entries.slice(-RUNS_API_ENTRY_LIMIT).map(toRunLogPayload),
+    })
+  }
+  return jsonResponse({ runs })
 })
+
+/** JSONL 里的 RunLogEntry → API 载荷：仅保留前端运行日志消费的字段 */
+function toRunLogPayload(e: RunLogEntry) {
+  return {
+    time: e.time,
+    level: e.level,
+    ...(e.subtask ? { subtask: e.subtask } : {}),
+    message: e.message,
+  }
+}
 
 /* ---------- 批量操作（曲库工作台选中曲目 → 独立于任务的执行通道） ---------- */
 
@@ -1280,7 +1317,10 @@ route('GET', '/api/logs', async (req) => {
     for (const task of tasks) {
       const summaries = history[task.id] ?? []
       const batches = await readTaskRuns(task.id)
-      const entriesByRun = new Map(batches.map((b) => [b.meta.id, b.entries]))
+      // 日志页摊平最近 10 个批次，每次运行的 entries 载荷同样截尾（最新 2000 条）
+      const entriesByRun = new Map(
+        batches.map((b) => [b.meta.id, b.entries.slice(-RUNS_API_ENTRY_LIMIT)]),
+      )
       for (const summary of summaries.slice(-10)) {
         runs.push({
           id: summary.id,

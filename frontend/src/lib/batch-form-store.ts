@@ -20,7 +20,6 @@ function matchesKind(field: SettingField, value: unknown): boolean {
       // 选项列表可能随版本收窄：不在当前 options 里的旧值按未配置处理
       return typeof value === 'string' && field.options.includes(value)
     case 'multiselect':
-    case 'levels':
       return (
         Array.isArray(value) &&
         value.every((item) => typeof item === 'string' && field.options.includes(item))
@@ -36,6 +35,8 @@ function matchesKind(field: SettingField, value: unknown): boolean {
             typeof (item as { to?: unknown }).to === 'string',
         )
       )
+    case 'tags':
+      return Array.isArray(value) && value.every((item) => typeof item === 'string')
     default:
       return typeof value === 'string'
   }

@@ -1,4 +1,6 @@
-import { ListOrdered, LoaderCircle, Play } from 'lucide-react'
+import { useState } from 'react'
+import { ChevronRight, ListOrdered, LoaderCircle, Play } from 'lucide-react'
+import { QueueRunDialog, runTitle } from '@/components/queue-run-dialog'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -11,20 +13,24 @@ import type { CurrentRun, QueuedRun } from '@/lib/api'
 import { useQueue } from '@/lib/queue-store'
 import { cn } from '@/lib/utils'
 
-function runTitle(run: CurrentRun): string {
-  if (run.label) return run.label
-  return run.taskId.startsWith('action-') ? '工作台操作' : '定时任务'
-}
-
 function runStep(run: CurrentRun): string {
   if (run.subtask) return subtaskLabel(run.subtask as Parameters<typeof subtaskLabel>[0])
   return '准备中'
 }
 
 function QueueProgress({ run }: { run: CurrentRun }) {
-  const total = run.total
-  const done = total > 0 ? Math.min(run.processed, total) : 0
-  const percent = total > 0 ? Math.round((done / total) * 100) : 0
+  const subDone = run.total > 0 ? Math.min(run.processed, run.total) : 0
+  const step = Math.max(run.subtaskIndex, 0)
+  // 整体进度 = 已完成子任务数 + 当前子任务完成分数，除以启用的子任务总数；
+  // 批量操作（无 stepCount）回退为当前子任务自身的进度
+  const stepCount = run.stepCount ?? 0
+  const percent =
+    stepCount > 0
+      ? Math.round(((step + (run.total > 0 ? subDone / run.total : 0)) / stepCount) * 100)
+      : run.total > 0
+        ? Math.round((subDone / run.total) * 100)
+        : 0
+  const unknown = stepCount === 0 && run.total === 0
   return (
     <div className="min-w-0 flex-1">
       <div className="flex items-center gap-2">
@@ -37,20 +43,21 @@ function QueueProgress({ run }: { run: CurrentRun }) {
         )}
       </div>
       <div className="mt-1.5 flex items-center gap-2">
-        <span className="max-w-[110px] truncate text-[10.5px] text-muted-foreground">
+        <span className="max-w-[150px] truncate text-[10.5px] text-muted-foreground">
           {runStep(run)}
+          {run.total > 0 && ` ${subDone}/${run.total}`}
         </span>
         <div className="h-1.5 min-w-10 flex-1 overflow-hidden rounded-full bg-surface-container">
           <div
             className={cn(
               'h-full rounded-full bg-primary transition-[width] duration-500',
-              total === 0 && 'w-1/3 animate-pulse',
+              unknown && 'w-1/3 animate-pulse',
             )}
-            style={total > 0 ? { width: `${percent}%` } : undefined}
+            style={!unknown ? { width: `${percent}%` } : undefined}
           />
         </div>
         <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
-          {total > 0 ? `${done}/${total}` : '处理中'}
+          {unknown ? '处理中' : `${percent}%`}
         </span>
       </div>
     </div>
@@ -81,51 +88,81 @@ function PendingItem({ job }: { job: QueuedRun }) {
 /** 顶部全局队列入口；任务页与工作台共享同一份后端队列快照。 */
 export function QueuePanel() {
   const queue = useQueue()
+  const [menuOpen, setMenuOpen] = useState(false)
+  /** 弹窗锁定的队列项快照；null 表示弹窗关闭 */
+  const [activeRun, setActiveRun] = useState<CurrentRun | null>(null)
   const count = queue.pending.length + (queue.current ? 1 : 0)
+  // 弹窗期间轮询到同一 runId 的新快照时持续跟进；队列里已无该项则停在最后一次快照
+  const shownRun =
+    activeRun && queue.current && queue.current.runId === activeRun.runId
+      ? queue.current
+      : activeRun
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className={cn('relative shrink-0 gap-1.5', count === 0 && 'text-muted-foreground')}
-          aria-label={count > 0 ? `任务队列，${count} 项` : '任务队列，当前空闲'}
-        >
-          <ListOrdered className="size-4" />
-          <span className="hidden text-[11.5px] sm:inline">队列</span>
-          {count > 0 && (
-            <span className="grid min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] text-on-primary tabular-nums">
-              {count}
+    <>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn('relative shrink-0 gap-1.5', count === 0 && 'text-muted-foreground')}
+            aria-label={count > 0 ? `任务队列，${count} 项` : '任务队列，当前空闲'}
+          >
+            <ListOrdered className="size-4" />
+            <span className="hidden text-[11.5px] sm:inline">队列</span>
+            {count > 0 && (
+              <span className="grid min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] text-on-primary tabular-nums">
+                {count}
+              </span>
+            )}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-[360px] max-w-[calc(100vw-16px)] p-0">
+          <div className="flex items-center justify-between px-3 py-2.5 text-[13px] font-medium">
+            <span>任务队列</span>
+            <span className="text-[10.5px] font-normal text-muted-foreground">
+              {count > 0 ? `${count} 项 · 串行执行` : '当前空闲'}
             </span>
-          )}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-[360px] max-w-[calc(100vw-16px)] p-0">
-        <div className="flex items-center justify-between px-3 py-2.5 text-[13px] font-medium">
-          <span>任务队列</span>
-          <span className="text-[10.5px] font-normal text-muted-foreground">
-            {count > 0 ? `${count} 项 · 串行执行` : '当前空闲'}
-          </span>
-        </div>
-        <DropdownMenuSeparator />
-        <div className="max-h-[60vh] overflow-y-auto py-1">
-          {queue.current && (
-            <div className="px-3 py-2.5">
-              <QueueProgress run={queue.current} />
-            </div>
-          )}
-          {queue.pending.map((job) => (
-            <PendingItem key={job.queueId} job={job} />
-          ))}
-          {count === 0 && (
-            <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center text-muted-foreground">
-              <Play className="size-4" />
-              <p className="text-[12px]">没有执行中或等待中的任务</p>
-              <p className="text-[10.5px]">手动操作优先于定时任务，同类按提交顺序执行</p>
-            </div>
-          )}
-        </div>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          </div>
+          <DropdownMenuSeparator />
+          <div className="max-h-[60vh] overflow-y-auto py-1">
+            {queue.current && (
+              <div className="px-3 py-2.5">
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    setActiveRun(queue.current)
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-1 rounded-xl px-1.5 py-1 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/40"
+                >
+                  <QueueProgress run={queue.current} />
+                  <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                </button>
+                <p className="px-1.5 pt-1 text-[10px] text-muted-foreground">
+                  点击查看进度与实时日志
+                </p>
+              </div>
+            )}
+            {queue.pending.map((job) => (
+              <PendingItem key={job.queueId} job={job} />
+            ))}
+            {count === 0 && (
+              <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center text-muted-foreground">
+                <Play className="size-4" />
+                <p className="text-[12px]">没有执行中或等待中的任务</p>
+                <p className="text-[10.5px]">手动操作优先于定时任务，同类按提交顺序执行</p>
+              </div>
+            )}
+          </div>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <QueueRunDialog
+        run={shownRun}
+        live={Boolean(queue.current && shownRun && queue.current.runId === shownRun.runId)}
+        onOpenChange={(open) => !open && setActiveRun(null)}
+      />
+    </>
   )
 }

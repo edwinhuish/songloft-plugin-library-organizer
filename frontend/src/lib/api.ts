@@ -135,7 +135,7 @@ export type BootstrapResponse = {
     registerLyricsProvider: boolean
     registerCoversProvider: boolean
     demoByDefault: boolean
-    logRetention: number
+    logRetentionDays: number
     scrapeTimeout: number
     /** 声纹识别的全局默认参数（任务级 subtaskSettings.voiceprint 缺省时回退） */
     voiceprint: { threshold: number }
@@ -369,9 +369,9 @@ async function mockBootstrap(): Promise<BootstrapResponse> {
       registerLyricsProvider: true,
       registerCoversProvider: true,
       demoByDefault: false,
-      logRetention: 2000,
+      logRetentionDays: 7,
       scrapeTimeout: 15,
-      voiceprint: { threshold: 0.8 },
+      voiceprint: { threshold: 0.9 },
     },
     sources: SCRAPE_SOURCES,
     credentials: {},
@@ -609,6 +609,8 @@ export type CurrentRun = {
   subtaskDemo?: boolean
   trigger: 'schedule' | 'manual'
   subtaskIndex: number
+  /** 本次运行启用的子任务总数（整体进度分母）；批量操作缺省 */
+  stepCount?: number
   subtask: string | null
   processed: number
   total: number

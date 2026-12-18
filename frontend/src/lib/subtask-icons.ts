@@ -2,6 +2,7 @@ import {
   AudioLines,
   Fingerprint,
   FolderCog,
+  FolderMinus,
   FileWarning,
   Languages,
   ListTree,
@@ -20,4 +21,5 @@ export const SUBTASK_ICONS: Record<SubtaskType, LucideIcon> = {
   organize: FolderCog,
   index: ListTree,
   loudness: AudioLines,
+  'clean-dirs': FolderMinus,
 }

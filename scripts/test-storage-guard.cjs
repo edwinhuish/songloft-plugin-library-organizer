@@ -80,9 +80,10 @@ async function main() {
   sandbox.globalThis = sandbox
   vm.createContext(sandbox)
 
-  // storage.ts 运行时依赖 scrape-sources 与 types；被测函数不触及其值，用最小桩
+  // storage.ts 运行时依赖 scrape-sources、organize-name 与 types；被测函数不触及其值，用最小桩
   const storage = loadModule('src/lib/storage.ts', sandbox, (id) => {
     if (id === './scrape-sources') return { findSourceDefById: () => null }
+    if (id === './organize-name') return { synthesizeOrganizeTemplate: () => '' }
     if (id === './types') {
       return {
         DEFAULT_GENERAL_SETTINGS: {},

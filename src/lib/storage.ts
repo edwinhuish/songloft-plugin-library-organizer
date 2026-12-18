@@ -2,6 +2,7 @@
    配置持久化封装：songloft.storage 之上的 schema 化读写
    ============================================================ */
 
+import { synthesizeOrganizeTemplate } from './organize-name'
 import { findSourceDefById } from './scrape-sources'
 import {
   DEFAULT_GENERAL_SETTINGS,
@@ -39,6 +40,18 @@ export function normalizeTask(raw: Partial<ScheduleTask> & { id?: string }): Sch
   if (!raw.id || typeof raw.name !== 'string') return null
   const order = Array.isArray(raw.subtaskOrder) ? raw.subtaskOrder : []
   const enabled = Array.isArray(raw.subtasks) ? raw.subtasks : order
+  // 旧版「根目录 / 目录层级 / 文件名」三字段迁移为单一 pathTemplate（读取兜底，写回后固化）
+  let subtaskSettings = raw.subtaskSettings
+  const organize = subtaskSettings?.organize
+  if (organize && typeof organize === 'object' && typeof organize.pathTemplate !== 'string') {
+    subtaskSettings = {
+      ...subtaskSettings,
+      organize: {
+        ...organize,
+        pathTemplate: synthesizeOrganizeTemplate(organize as Record<string, unknown>),
+      },
+    }
+  }
   return {
     id: raw.id,
     name: raw.name,
@@ -47,7 +60,7 @@ export function normalizeTask(raw: Partial<ScheduleTask> & { id?: string }): Sch
     demo: raw.demo === true,
     subtasks: enabled,
     subtaskOrder: order.length > 0 ? order : enabled,
-    ...(raw.subtaskSettings ? { subtaskSettings: raw.subtaskSettings } : {}),
+    ...(subtaskSettings ? { subtaskSettings } : {}),
     ...(raw.subtaskFlags ? { subtaskFlags: raw.subtaskFlags } : {}),
     schedule: raw.schedule ?? { kind: 'daily', time: '02:00' },
     lastRunAt: typeof raw.lastRunAt === 'string' ? raw.lastRunAt : null,
@@ -89,6 +102,8 @@ async function writeJson(key: string, value: unknown): Promise<void> {
 /** 读通用设置；缺失字段回退默认值（版本升级友好） */
 export async function getGeneralSettings(): Promise<GeneralSettings> {
   const stored = await readJson<Partial<GeneralSettings>>(STORAGE_KEYS.general, {})
+  // 旧版本存储的 logRetention（日志保留条数）已移除，读取时剔除避免残留键随响应回写
+  if ('logRetention' in stored) delete (stored as Record<string, unknown>).logRetention
   return {
     ...DEFAULT_GENERAL_SETTINGS,
     ...stored,

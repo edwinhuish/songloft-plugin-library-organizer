@@ -218,6 +218,24 @@
     color: var(--on-primary-container);
   }
 
+  /* 时间 / 日期输入的原生选择器图标贴输入框最右侧（schedule-editor 的执行周期
+     时间字段）：输入框比内容宽时图标默认紧跟时间文本，右侧留下一段空白。
+     旧解法是给内部容器 ::-webkit-date-and-time-container 撑宽后 margin-left:auto，
+     但 Chromium 已把该伪元素改名为 ::-internal-datetime-container 且不接受作者样式，
+     margin-left:auto 无处生效。改为绝对定位：输入框 relative、图标 absolute 贴到
+     右内边距处（14px 与 Input 基元 px-3.5 对齐）。仅 WebKit/Chromium 有该伪元素，
+     Firefox 无此图标，规则自然失效，无副作用。 */
+  input[type='time'],
+  input[type='datetime-local'] {
+    position: relative;
+  }
+  input[type='time']::-webkit-calendar-picker-indicator,
+  input[type='datetime-local']::-webkit-calendar-picker-indicator {
+    position: absolute;
+    right: 14px;
+    margin-left: 0;
+  }
+
   /* Material 滚动条 */
   ::-webkit-scrollbar {
     width: 10px;

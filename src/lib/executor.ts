@@ -4,7 +4,7 @@
    ============================================================ */
 
 import { invalidateHostSongsCache } from './host-songs'
-import { appendTaskRunLog } from './logger'
+import { appendTaskRunEntries, appendTaskRunLog, finalizeTaskRunBatch } from './logger'
 import { withRunLock } from './run-lock'
 import { enqueueJob, getCurrentRun as getQueueCurrentRun, setCurrentRun } from './run-queue'
 import type { QueueJob } from './run-queue'
@@ -65,25 +65,6 @@ function humanDuration(ms: number): string {
   return `${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, '0')} 秒`
 }
 
-/** 限制单批次日志量；错误/警告始终保留，并插入省略说明 */
-function capRunLogEntries(entries: RunLogEntry[], max: number): RunLogEntry[] {
-  if (entries.length <= max) return entries
-  const head = entries.slice(0, 100)
-  const tail = entries.slice(-200)
-  const allIssues = entries.filter(
-    (e, i) => (e.level === 'warn' || e.level === 'error') && i >= 100 && i < entries.length - 200,
-  )
-  // 警告/错误本身也可能成千上万（如逐曲失败）；保留最后 500 条，避免再次超限
-  const issues = allIssues.slice(-500)
-  const omitted = entries.length - head.length - tail.length - issues.length
-  const marker: RunLogEntry = {
-    time: new Date().toISOString().slice(11, 19),
-    level: 'warn',
-    message: `日志过多，省略 ${Math.max(omitted, 0)} 条信息（保留首尾及最后 500 条警告/错误）`,
-  }
-  return [...head, marker, ...issues, ...tail].slice(-max)
-}
-
 /** 出队后重新读取任务，避免排队期间的删除/暂停/编辑被旧快照覆盖。 */
 export async function executeTaskJob(job: QueueJob<TaskRunPayload>): Promise<void> {
   const { taskId, trigger, demo } = job.payload
@@ -102,12 +83,15 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
   const runId = genId('run')
   const startedAt = new Date()
   const entries: RunLogEntry[] = []
+  // 启用子任务全集（整体进度的分母）；全部未启用时回退全量位次
+  const subtasks = task.subtasks.length > 0 ? task.subtasks : task.subtaskOrder
   setCurrentRun({
     taskId: task.id,
     runId,
     demo,
     trigger,
     subtaskIndex: -1,
+    stepCount: subtasks.length,
     subtask: null,
     processed: 0,
     total: 0,
@@ -121,8 +105,44 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
     message: `${demo ? '演练运行' : '正式运行'}开始（触发：${trigger === 'schedule' ? '定时调度' : '手动'}）`,
   })
 
+  // 运行开始即落批次头（status 'running'）：队列弹窗轮询 /api/tasks/:id/runs
+  // 立即拿到执行中批次与首条日志，不再等运行结束一次性写入。
+  try {
+    await appendTaskRunLog(task.id, entries, {
+      id: runId,
+      taskId: task.id,
+      startedAt: startedAt.toISOString(),
+      duration: '—',
+      status: 'running',
+      trigger,
+      demo,
+    })
+  } catch {
+    // 日志写失败不影响任务执行
+  }
+
+  // 流式冲刷：1 秒节流 + 子任务边界/结束时强制；串行链保证追加顺序与 entries 一致。
+  // 运行明细按「每运行一文件」布局写入（logs/runs/<taskId>/<startedMs>-<runId>.jsonl），
+  // 单文件容量由 logger 的字节守卫兜底，这里不再限制条目数（全量逐首记录）。
+  let flushed = entries.length
+  let lastFlushAt = 0
+  let flushChain: Promise<void> = Promise.resolve()
+  const flush = (force = false): Promise<void> => {
+    if (flushed >= entries.length) return flushChain
+    if (!force && Date.now() - lastFlushAt < 1000) return flushChain
+    lastFlushAt = Date.now()
+    const delta = entries.slice(flushed)
+    flushed = entries.length
+    flushChain = flushChain.then(() => appendTaskRunEntries(task.id, runId, delta))
+    return flushChain
+  }
+  // 适配器逐条日志回调：实时收集并节流写入，适配器无需攒到子任务结束
+  const pushEntry = (logEntry: RunLogEntry) => {
+    entries.push(logEntry)
+    void flush()
+  }
+
   let failed = false
-  const subtasks = task.subtasks.length > 0 ? task.subtasks : task.subtaskOrder
   for (let i = 0; i < subtasks.length; i++) {
     const type = subtasks[i]
     if (!task.subtasks.includes(type)) continue // 未启用项跳过（占位）
@@ -148,7 +168,9 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
         reportProgress: (patch) => {
           const current = getCurrentRun()
           if (current && current.runId === runId) Object.assign(current, patch)
+          void flush()
         },
+        log: pushEntry,
       })
       entries.push(...result.entries)
       if (result.failed) {
@@ -177,6 +199,8 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
       failed = true
       if (stopOnError) break
     }
+    // 子任务边界强制冲刷：未接 log 回调的长适配器至少按子任务粒度出现在弹窗里
+    await flush(true)
   }
 
   const finishedAt = new Date()
@@ -192,21 +216,14 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
   // 任务可能改过磁盘/数据库：失效宿主歌曲缓存，保证紧随其后的前端刷新读到最新状态
   invalidateHostSongsCache()
 
-  // 写批次日志 + 摘要 + 更新 lastRunAt
+  // 冲刷剩余日志 + 回填批次头 + 摘要 + 更新 lastRunAt
   const duration = humanDuration(finishedAt.getTime() - startedAt.getTime())
-  // 单次运行条目过多会触发日志轮转并裁掉本批次 header，导致整批不可读。
-  // 保留首 100 行、全部 warn/error，再补尾 200 行（总量封顶 1200）。
-  const cappedEntries = capRunLogEntries(entries, 1200)
   try {
-    await appendTaskRunLog(task.id, cappedEntries, {
-      id: runId,
-      taskId: task.id,
-      startedAt: startedAt.toISOString(),
+    await flush(true)
+    await finalizeTaskRunBatch(task.id, runId, {
       finishedAt: finishedAt.toISOString(),
       duration,
       status,
-      trigger,
-      demo,
     })
     await appendRunSummary({
       id: runId,
