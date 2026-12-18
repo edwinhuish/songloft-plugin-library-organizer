@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/songloft-org/plugin-toolchain/main/schemas/plugin.schema.json",
   "name": "曲库整理",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "曲库整理，元数据刮削",
   "author": "edwinhuish",
   "homepage": "",
@@ -23,7 +23,7 @@
     "/api/download"
   ],
   "updateUrl": "https://raw.githubusercontent.com/edwinhuish/songloft-plugin-library-organizer/main/plugin.json",
-  "download_url": "https://github.com/edwinhuish/songloft-plugin-library-organizer/releases/download/v0.1.5/library-organizer.jsplugin.zip",
+  "download_url": "https://github.com/edwinhuish/songloft-plugin-library-organizer/releases/download/v0.2.0/library-organizer.jsplugin.zip",
   "entryHash": "",
   "zipHash": ""
 }
