@@ -116,8 +116,8 @@ jobs:
             gh release upload "${TAG}" "${ZIP}" --clobber
           else
             gh release create "${TAG}" "${ZIP}" \
-              --title "曲库整理 ${TAG}" \
-              --notes "曲库整理插件 ${TAG}"
+              --title "Library Organizer ${TAG}" \
+              --notes "Library Organizer plugin ${TAG}"
           fi
 
       # 宿主按 updateUrl 读取 main 上的清单比对版本，因此需要把地址提交回仓库。
