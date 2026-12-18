@@ -98,34 +98,42 @@ async function handleLyricSearch(req: HTTPRequest): Promise<HTTPResponse> {
   const artist = typeof body.artist === 'string' ? body.artist : ''
   if (!title) return jsonResponse({}, 400)
 
+  // 整体 deadline 预算：宿主回调链路有自身的超时上限，五源串行退化
+  // 最坏 150s 会让宿主侧早已超时、结果白算。给整条链 60s 预算，每源
+  // 开始前检查剩余时间，不足时跳过后续源（当前源的源内 timeoutSec 仍
+  // 生效，deadline 只做跨源的粗粒度闸门）。
+  const DEADLINE_MS = 60_000
+  const deadline = Date.now() + DEADLINE_MS
+  const budgetLeft = () => deadline - Date.now()
+
   const neteaseLyric = await searchNeteaseLyric(title, artist)
   if (neteaseLyric) return jsonResponse({ lyric: neteaseLyric })
 
   // 网易云未命中时依次退化到 QQ / 咪咕 / 酷我，每个源都可按自己的
   // custom.lyricEnabled 单独关闭（未设置视为开启）
   const qq = await getSourceOptions('qq')
-  if (((qq.custom ?? {}) as QQCustomOptions).lyricEnabled !== false) {
+  if (budgetLeft() > 0 && ((qq.custom ?? {}) as QQCustomOptions).lyricEnabled !== false) {
     const qqLyric = await searchQQLyric(title, artist)
     if (qqLyric) return jsonResponse({ lyric: qqLyric })
   }
 
   const migu = await getSourceOptions('migu')
-  if (((migu.custom ?? {}) as MiguCustomOptions).lyricEnabled !== false) {
+  if (budgetLeft() > 0 && ((migu.custom ?? {}) as MiguCustomOptions).lyricEnabled !== false) {
     const miguLyric = await searchMiguLyric(title, artist)
     if (miguLyric) return jsonResponse({ lyric: miguLyric })
   }
 
   const kuwo = await getSourceOptions('kuwo')
-  if (((kuwo.custom ?? {}) as KuwoCustomOptions).lyricEnabled !== false) {
+  if (budgetLeft() > 0 && ((kuwo.custom ?? {}) as KuwoCustomOptions).lyricEnabled !== false) {
     const kuwoLyric = await searchKuwoLyric(title, artist)
     if (kuwoLyric) return jsonResponse({ lyric: kuwoLyric })
   }
 
   const kugou = await getSourceOptions('kugou')
-  if (((kugou.custom ?? {}) as KugouCustomOptions).lyricEnabled !== false) {
+  if (budgetLeft() > 0 && ((kugou.custom ?? {}) as KugouCustomOptions).lyricEnabled !== false) {
     const kugouLyric = await fetchKugouLyric(
       [artist, title].filter(Boolean).join(' '),
-      Math.round(kugou.timeoutSec * 1000),
+      Math.min(Math.round(kugou.timeoutSec * 1000), Math.max(budgetLeft(), 0) || 1),
     )
     if (kugouLyric) return jsonResponse({ lyric: kugouLyric })
   }
