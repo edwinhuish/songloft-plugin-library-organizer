@@ -306,7 +306,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 `activityLogs: ActivityLogEntry[]` 是**日志页操作日志分区**的数据（曲库工作台 / 刮削任务 / 系统的人工操作与系统事件），字段为 `id` / `time`（展示用文案，非 ISO 时间戳）/ `level`（复用 `RunLogLevel`）/ `source`（`OperationSource`）/ `message` / `detail?`，按新到旧排列。日志页把两个分区统一成内部 `LogRow` 渲染；定时任务日志分区直接摊平 `taskRunLogs`（批次时间 + 条目时间拼接展示）。`clear` 是演示态内存标记（`cleared` state），刷新即恢复，**不要**真的去改 mock 常量。
 
-`GENERAL_SETTINGS: SettingField[]` 复用子任务设置的字段 schema 机制（`SettingsFields` 渲染器），当前为「写回曲库 / 注册歌词提供者 / 注册封面提供者 / 演练模式默认值 / 日志保留天数 / 单源检索超时」——写回曲库对应宿主 `songs.write` 权限，两个提供者开关对应宿主 `songloft.lyrics/covers.registerProvider()` 机制，单源检索超时上限 30 秒是宿主 fetch `X-Fetch-Timeout-Ms` 的硬上限，日志保留天数（0–3650，0=不按天清理，默认 7）是日志保留的唯一用户设置，约束运行明细与操作日志的按天清扫；操作日志另有内部固定 5000 条护栏（非设置项），运行日志无条数护栏、完全按天清理。`PLUGIN_VERSION` 应与 `plugin.json` 的 `version` 一致，改版本号时两处同步。`FFMPEG_VERSION` 是宿主机上经 `songloft.command` 探测的 ffmpeg 版本（纯展示 + 「检测 FFmpeg」按钮）。
+`GENERAL_SETTINGS: SettingField[]` 复用子任务设置的字段 schema 机制（`SettingsFields` 渲染器），当前为「写回曲库 / 注册歌词提供者 / 注册封面提供者 / 演练模式默认值（默认开启，防误操作写盘）/ 日志保留天数 / 单源检索超时」——写回曲库对应宿主 `songs.write` 权限，两个提供者开关对应宿主 `songloft.lyrics/covers.registerProvider()` 机制，单源检索超时上限 30 秒是宿主 fetch `X-Fetch-Timeout-Ms` 的硬上限，日志保留天数（0–3650，0=不按天清理，默认 7）是日志保留的唯一用户设置，约束运行明细与操作日志的按天清扫；操作日志另有内部固定 5000 条护栏（非设置项），运行日志无条数护栏、完全按天清理。`PLUGIN_VERSION` 应与 `plugin.json` 的 `version` 一致，改版本号时两处同步。`FFMPEG_VERSION` 是宿主机上经 `songloft.command` 探测的 ffmpeg 版本（纯展示 + 「检测 FFmpeg」按钮）。
 
 ### 4.7 `lib/library.ts`
 

@@ -222,7 +222,7 @@ function loadGeneral(): GeneralSettings {
 const GENERAL_FALLBACK: GeneralSettings = {
   registerLyricsProvider: true,
   registerCoversProvider: true,
-  demoByDefault: false,
+  demoByDefault: true,
   logRetentionDays: 7,
   scrapeTimeout: 15,
   voiceprint: { threshold: 0.9 },

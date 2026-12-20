@@ -161,7 +161,7 @@ export type GeneralSettings = {
 export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   registerLyricsProvider: true,
   registerCoversProvider: true,
-  demoByDefault: false,
+  demoByDefault: true,
   logRetentionDays: 7,
   scrapeTimeout: 15,
   voiceprint: DEFAULT_VOICEPRINT_SETTINGS,

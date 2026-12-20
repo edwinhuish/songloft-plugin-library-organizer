@@ -1815,7 +1815,7 @@ export const GENERAL_SETTINGS: SettingField[] = [
     key: 'demoByDefault',
     label: '新建任务默认开启演练模式',
     hint: '新建任务时，启用的子任务自动开启演练：只预览结果，不写入磁盘',
-    defaultValue: false,
+    defaultValue: true,
   },
   {
     kind: 'number',

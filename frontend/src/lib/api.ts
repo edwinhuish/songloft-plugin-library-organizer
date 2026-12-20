@@ -368,7 +368,7 @@ async function mockBootstrap(): Promise<BootstrapResponse> {
     settings: {
       registerLyricsProvider: true,
       registerCoversProvider: true,
-      demoByDefault: false,
+      demoByDefault: true,
       logRetentionDays: 7,
       scrapeTimeout: 15,
       voiceprint: { threshold: 0.9 },
