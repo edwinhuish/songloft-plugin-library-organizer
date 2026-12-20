@@ -1064,7 +1064,16 @@ function sanitizeTaskBody(body: Record<string, unknown>): Partial<ScheduleTask> 
     out.subtaskSettings = body.subtaskSettings as ScheduleTask['subtaskSettings']
   }
   if (body.subtaskFlags && typeof body.subtaskFlags === 'object') {
-    out.subtaskFlags = body.subtaskFlags as ScheduleTask['subtaskFlags']
+    // 子任务运行开关只保留出错停止：演练模式已提升为任务级 demo，旧数据遗留的 flags.demo 在此剥离
+    const flags: ScheduleTask['subtaskFlags'] = {}
+    for (const [type, flag] of Object.entries(
+      body.subtaskFlags as Record<string, { stopOnError?: unknown; demo?: unknown }>,
+    )) {
+      flags[type as ScheduleTask['subtasks'][number]] = {
+        stopOnError: flag?.stopOnError === true,
+      }
+    }
+    out.subtaskFlags = flags
   }
   if (body.schedule && typeof body.schedule === 'object') {
     const spec = body.schedule as Partial<ScheduleSpec> & { kind?: string }

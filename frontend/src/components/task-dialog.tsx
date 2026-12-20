@@ -40,7 +40,6 @@ import type {
   ScheduleTask,
   SettingValue,
   SubtaskFlags,
-  SubtaskRunFlags,
   SubtaskSettings,
   SubtaskType,
 } from '@/data/mock-data'
@@ -79,12 +78,14 @@ type Draft = {
   /** 已启用的子任务集合；执行顺序由 subtaskOrder 过滤得出 */
   subtasks: SubtaskType[]
   subtaskSettings: SubtaskSettings
-  /** 各子任务的运行开关 */
+  /** 各子任务的运行开关（出错停止） */
   subtaskFlags: SubtaskFlags
+  /** 任务级演练模式：整任务（含全部子任务）只预览不写入 */
+  demo: boolean
   error: string | null
 }
 
-function draftFor(task: ScheduleTask | null, open: boolean): Draft {
+function draftFor(task: ScheduleTask | null, open: boolean, defaultDemo = false): Draft {
   if (!open)
     return {
       name: '',
@@ -94,6 +95,7 @@ function draftFor(task: ScheduleTask | null, open: boolean): Draft {
       subtasks: [],
       subtaskSettings: {},
       subtaskFlags: {},
+      demo: defaultDemo,
       error: null,
     }
   const subtasks = task ? normalizeSubtasks(task.subtasks) : []
@@ -123,6 +125,7 @@ function draftFor(task: ScheduleTask | null, open: boolean): Draft {
     subtasks,
     subtaskSettings,
     subtaskFlags: task?.subtaskFlags ?? {},
+    demo: task?.demo === true,
     error: null,
   }
 }
@@ -215,7 +218,7 @@ export function TaskDialog({
             : field,
         )
       : SUBTASK_SETTINGS[type]
-  const [draft, setDraft] = useState<Draft>(draftFor(task, open))
+  const [draft, setDraft] = useState<Draft>(draftFor(task, open, defaultDemo))
   const [renderedOpen, setRenderedOpen] = useState(open)
   const [renderedTask, setRenderedTask] = useState(task)
   /** 当前展开的子任务；同一时刻只展开一个 */
@@ -243,7 +246,7 @@ export function TaskDialog({
     setRenderedOpen(open)
     setRenderedTask(task)
     if (open) {
-      setDraft(draftFor(task, true))
+      setDraft(draftFor(task, true, defaultDemo))
       setExpandedType(null)
       setDragPhase(null)
       setDragType(null)
@@ -303,11 +306,6 @@ export function TaskDialog({
       return {
         ...prev,
         subtasks: [...prev.subtasks, type],
-        // 新建任务且设置开启「默认演练」时，启用的子任务自动带上演练开关
-        subtaskFlags:
-          !task && defaultDemo
-            ? { ...prev.subtaskFlags, [type]: { demo: true } }
-            : prev.subtaskFlags,
         error: null,
       }
     })
@@ -434,19 +432,13 @@ export function TaskDialog({
     })
   }
 
-  /** 出错停止 / 演练模式：独立开关，与设置值分开存放 */
-  const setSubtaskFlag = (type: SubtaskType, key: keyof SubtaskRunFlags, value: boolean) => {
+  /** 出错停止开关：独立于设置值存放 */
+  const setSubtaskFlag = (type: SubtaskType, value: boolean) => {
     setDraft((prev) => ({
       ...prev,
       subtaskFlags: {
         ...prev.subtaskFlags,
-        [type]: {
-          stopOnError: false,
-          // 新建任务遵循「新建任务默认开启演练模式」设置；编辑已有任务保持全 false 基线
-          demo: !task && defaultDemo ? true : false,
-          ...prev.subtaskFlags[type],
-          [key]: value,
-        },
+        [type]: { ...prev.subtaskFlags[type], stopOnError: value },
       },
     }))
   }
@@ -483,6 +475,7 @@ export function TaskDialog({
       subtaskOrder,
       subtaskSettings,
       subtaskFlags,
+      demo: draft.demo,
     })
   }
 
@@ -697,55 +690,33 @@ export function TaskDialog({
                             </Button>
 
                             <div className="flex items-center gap-1 rounded-full bg-surface-low p-1">
-                              {(
-                                [
-                                  {
-                                    key: 'stopOnError',
-                                    text: '出错停止',
-                                    Icon: OctagonAlert,
-                                    // 危险语义：开启即实心红，关闭后回落为中性文字
-                                    on: 'bg-destructive text-destructive-foreground elevation-1',
-                                  },
-                                  {
-                                    key: 'demo',
-                                    text: '演练模式',
-                                    Icon: FlaskConical,
-                                    // 主色语义：开启即实心主色，与红形成区分
-                                    on: 'bg-primary text-primary-foreground elevation-1',
-                                  },
-                                ] as const
-                              ).map(({ key, text, Icon, on }) => {
-                                const active = flags?.[key] ?? false
-                                return (
-                                  <button
-                                    key={key}
-                                    type="button"
-                                    role="switch"
-                                    aria-checked={active}
-                                    aria-label={`${label}${text}`}
-                                    onClick={() => setSubtaskFlag(type, key, !active)}
-                                    className={cn(
-                                      'flex h-6 items-center gap-1 rounded-full px-2.5 text-[11.5px] outline-none',
-                                      'transition-[background-color,color,box-shadow,transform] duration-200',
-                                      'focus-visible:ring-[3px] focus-visible:ring-ring/30 active:scale-[0.97]',
-                                      active
-                                        ? cn('font-medium', on)
-                                        : 'text-muted-foreground hover:bg-surface-container hover:text-foreground',
-                                    )}
-                                  >
-                                    <Icon className="size-3.5 shrink-0" strokeWidth={2.25} />
-                                    {text}
-                                    {/* 开启时补一个对勾，色觉障碍下同样能区分状态；常驻占位避免切换时宽度跳动 */}
-                                    <Check
-                                      className={cn(
-                                        'size-3 shrink-0 transition-opacity duration-200',
-                                        active ? 'opacity-100' : 'opacity-0',
-                                      )}
-                                      strokeWidth={3}
-                                    />
-                                  </button>
-                                )
-                              })}
+                              {/* 危险语义：开启即实心红，关闭后回落为中性文字 */}
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={flags?.stopOnError ?? false}
+                                aria-label={`${label}出错停止`}
+                                onClick={() => setSubtaskFlag(type, !(flags?.stopOnError ?? false))}
+                                className={cn(
+                                  'flex h-6 items-center gap-1 rounded-full px-2.5 text-[11.5px] outline-none',
+                                  'transition-[background-color,color,box-shadow,transform] duration-200',
+                                  'focus-visible:ring-[3px] focus-visible:ring-ring/30 active:scale-[0.97]',
+                                  flags?.stopOnError
+                                    ? 'bg-destructive font-medium text-destructive-foreground elevation-1'
+                                    : 'text-muted-foreground hover:bg-surface-container hover:text-foreground',
+                                )}
+                              >
+                                <OctagonAlert className="size-3.5 shrink-0" strokeWidth={2.25} />
+                                出错停止
+                                {/* 开启时补一个对勾，色觉障碍下同样能区分状态；常驻占位避免切换时宽度跳动 */}
+                                <Check
+                                  className={cn(
+                                    'size-3 shrink-0 transition-opacity duration-200',
+                                    flags?.stopOnError ? 'opacity-100' : 'opacity-0',
+                                  )}
+                                  strokeWidth={3}
+                                />
+                              </button>
                             </div>
                           </div>
                         </div>
@@ -764,13 +735,33 @@ export function TaskDialog({
           {error && <p className="text-[12px] text-destructive">{error}</p>}
         </div>
 
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
-            取消
-          </Button>
-          <Button onClick={handleSubmit} disabled={submitting}>
-            {submitting ? '保存中…' : task ? '保存修改' : '创建任务'}
-          </Button>
+        <DialogFooter className="sm:justify-between sm:gap-4">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={draft.demo}
+            aria-label="演练模式"
+            onClick={() => setDraft((prev) => ({ ...prev, demo: !prev.demo }))}
+            className={cn(
+              'flex h-9 items-center gap-1.5 rounded-full px-3 text-[12px] outline-none',
+              'transition-[background-color,color,box-shadow,transform] duration-200',
+              'focus-visible:ring-[3px] focus-visible:ring-ring/30 active:scale-[0.97]',
+              draft.demo
+                ? 'bg-primary font-medium text-primary-foreground elevation-1'
+                : 'text-muted-foreground hover:bg-surface-container hover:text-foreground',
+            )}
+          >
+            <FlaskConical className="size-3.5" />
+            演练模式
+          </button>
+          <div className="flex gap-2">
+            <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
+              取消
+            </Button>
+            <Button onClick={handleSubmit} disabled={submitting}>
+              {submitting ? '保存中…' : task ? '保存修改' : '创建任务'}
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

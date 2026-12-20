@@ -670,10 +670,13 @@ function remoteTaskToLocal(remote: RemoteTask): ScheduleTask {
   return { ...remote, lastRun }
 }
 
-/** 前端任务体 → 后端（lastRun 文案不上传；任务级 demo 由已启用子任务的演练开关派生） */
+/** 前端任务体 → 后端（lastRun 文案不上传；演练模式是任务级 demo；子任务运行开关只保留出错停止） */
 function localTaskToRemote(value: Omit<ScheduleTask, 'id' | 'lastRun'>): Record<string, unknown> {
-  const demo = value.subtasks.some((type) => value.subtaskFlags?.[type]?.demo === true)
-  return { ...value, demo }
+  const flags: Record<string, { stopOnError: boolean }> = {}
+  for (const [type, flag] of Object.entries(value.subtaskFlags ?? {})) {
+    if (flag) flags[type] = { stopOnError: flag.stopOnError === true }
+  }
+  return { ...value, subtaskFlags: flags, demo: value.demo === true }
 }
 
 /** 后端运行批次 → 前端 TaskRunLog（trigger/demo 并入批次时间文案） */

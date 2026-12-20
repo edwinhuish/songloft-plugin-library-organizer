@@ -1125,8 +1125,6 @@ export const BATCH_ACTION_SETTINGS: Record<BatchActionKey, SettingField[]> = {
 export type SubtaskRunFlags = {
   /** 出错即停止后续子任务 */
   stopOnError: boolean
-  /** 演练模式：只预览结果，不写入磁盘 */
-  demo: boolean
 }
 
 /** 各子任务的运行开关；未配置的子任务按全 false 处理 */
@@ -1156,8 +1154,10 @@ export type ScheduleTask = {
   subtaskOrder: SubtaskType[]
   /** 各子任务的设置值，键为子任务 type；未配置的字段在 UI 中回退默认值 */
   subtaskSettings?: SubtaskSettings
-  /** 各子任务的运行开关（出错停止 / 演练模式） */
+  /** 各子任务的运行开关（出错停止）；演练模式已提升为任务级 demo */
   subtaskFlags?: SubtaskFlags
+  /** 任务级演练模式：整任务（含全部子任务）只预览不写入，缺省 false */
+  demo?: boolean
   lastRun: string
 }
 
