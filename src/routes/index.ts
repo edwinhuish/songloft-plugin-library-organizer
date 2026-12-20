@@ -8,6 +8,7 @@ import { verifyAcoustIdKey } from '../lib/acoustid'
 import { executeActionJob, getActionCurrentRun, runBatchAction } from '../lib/actions'
 import type { ActionRunPayload, BatchActionKey, RunActionRequest } from '../lib/actions'
 import { enqueueRun, executeTaskJob, getCurrentRun } from '../lib/executor'
+import { fsReadFile, fsWriteFile, FsTimeoutError } from '../lib/fs-guard'
 import { utf8BytesToString } from '../lib/garbled'
 import { invalidateHostSongsCache, listAllHostSongs } from '../lib/host-songs'
 import { retryLibrarySync } from '../lib/library-sync'
@@ -383,8 +384,10 @@ route('GET', '/api/songs/:id/lyric', async (req) => {
     if (!uri) return jsonResponse({ error: 'no sidecar path' }, 404)
     let content = ''
     try {
-      content = await songloft.fs.readFile(uri, { encoding: 'utf8' })
-    } catch {
+      content = await fsReadFile(uri, { encoding: 'utf8' })
+    } catch (err) {
+      // 超时必须向上抛成 500 的可行动错误，而不是静默回「无歌词」
+      if (err instanceof FsTimeoutError) throw err
       return jsonResponse({ lyric: '', exists: false })
     }
     return jsonResponse({ lyric: content, exists: true })
@@ -413,7 +416,7 @@ route('PUT', '/api/songs/:id/lyric', async (req) => {
     if (!song?.file_path) return jsonResponse({ error: 'not a local song' }, 404)
     const uri = sidecarLyricUri(song.file_path)
     if (!uri) return jsonResponse({ error: 'no sidecar path' }, 404)
-    await songloft.fs.writeFile(uri, body.lyric, { encoding: 'utf8' })
+    await fsWriteFile(uri, body.lyric, { encoding: 'utf8' })
   } else {
     try {
       const status = await putHostLyric(id, body.lyric)

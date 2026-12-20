@@ -11,6 +11,7 @@ import {
   normalizeFolderScope,
   topLevelIncludedRels,
 } from './folder-scope'
+import { fsReadDir, FsTimeoutError } from './fs-guard'
 import { recordLibraryChanges } from './library-sync'
 import {
   commandPathError,
@@ -141,8 +142,10 @@ export async function runCleanDirs(options: CleanDirsOptions): Promise<CleanDirs
     }
     let items: { name: string; isDir: boolean }[] = []
     try {
-      items = await songloft.fs.readdir(`music://${rel}`)
+      items = await fsReadDir(`music://${rel}`)
     } catch (err) {
+      // 超时直接中止任务并带上可行动文案；其它错误按目录跳过
+      if (err instanceof FsTimeoutError) throw err
       log('warn', `无法读取目录：${rel}（${err instanceof Error ? err.message : String(err)}）`)
       return null
     }

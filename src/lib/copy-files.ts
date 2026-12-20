@@ -4,6 +4,7 @@
    目录树上的批量操作需要把目录展开为文件清单。
    ============================================================ */
 
+import { fsReadDir } from './fs-guard'
 import { joinPath } from './music-root'
 
 export type CopyFileItem = {
@@ -21,7 +22,7 @@ export async function listMusicFilesRecursively(rootRel: string): Promise<CopyFi
     if (depth > MAX_DEPTH) throw new Error(`目录层级超过 ${MAX_DEPTH} 层：${rel || '/'}`)
     let items: { name: string; isDir: boolean }[]
     try {
-      items = await songloft.fs.readdir(`music://${rel}`)
+      items = await fsReadDir(`music://${rel}`)
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err)
       throw new Error(`无法读取源目录 ${rel || '/'}：${detail}`)

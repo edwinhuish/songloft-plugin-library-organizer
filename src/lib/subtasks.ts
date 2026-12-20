@@ -8,6 +8,7 @@ import { hasAcoustIdKey, lookupAcoustId } from './acoustid'
 import type { AcoustIdMatch } from './acoustid'
 import { runCleanDirs } from './clean-dirs'
 import { splitCueFile } from './cue'
+import { fsReadDir } from './fs-guard'
 import { repairGarbledText } from './garbled'
 import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
 import { recordLibraryChanges, requestDirectoryScan } from './library-sync'
@@ -512,7 +513,7 @@ const splitCueAdapter: SubtaskAdapter = async (ctx) => {
     }
     let files: { name: string; isDir: boolean }[] = []
     try {
-      files = await songloft.fs.readdir(`music://${base}`)
+      files = await fsReadDir(`music://${base}`)
     } catch {
       return {
         entries: [entry('info', 'split-cue', `目录不存在或不可读：${base || '/'}，跳过`)],

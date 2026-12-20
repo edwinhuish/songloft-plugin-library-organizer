@@ -10,6 +10,7 @@ import {
   topLevelIncludedRels,
 } from './folder-scope'
 import type { FolderScope } from './folder-scope'
+import { fsReadDir, FsTimeoutError } from './fs-guard'
 import { getHostScanExcludes, isExcludedByHost } from './host-scan-config'
 import { buildTrackPathVariants, normalizePath, resolveMusicRoot } from './music-root'
 import type { FolderNode, LibraryTrack } from './types'
@@ -233,11 +234,14 @@ type ScanEntry = {
 
 type RawEntry = { name: string; isDir: boolean }
 
-/** 读取单层目录；目录被删/无权限时按空处理 */
+/** 读取单层目录；目录被删/无权限时按空处理（超时向上传播，见 fs-guard） */
 async function readDirOnce(dirRel: string): Promise<RawEntry[] | null> {
   try {
-    return await songloft.fs.readdir(dirRel ? `music://${dirRel}` : 'music://')
-  } catch {
+    return await fsReadDir(dirRel ? `music://${dirRel}` : 'music://')
+  } catch (err) {
+    // 目录树/目录补全等启动关键路径必须让超时变成可行动的错误，
+    // 而不是静默回一棵空树让用户以为曲库是空的
+    if (err instanceof FsTimeoutError) throw err
     return null
   }
 }
@@ -328,7 +332,18 @@ async function walk(
         slice.map(async (dirRel) => {
           if (visited.has(dirRel) || visited.size > MAX_DIRS) return []
           visited.add(dirRel)
-          const children = await listMusicDir(dirRel)
+          // 超时按空目录处理并告警，让后台扫描跳过挂死的子树继续推进；
+          // 其它错误保持向上抛，由 runner 记录整次扫描失败
+          let children: ScanEntry[]
+          try {
+            children = await listMusicDir(dirRel)
+          } catch (err) {
+            if (err instanceof FsTimeoutError) {
+              songloft.log.warn(`目录读取超时，跳过：${dirRel || '/'}（${err.message}）`)
+              return []
+            }
+            throw err
+          }
           const collected: ScanEntry[] = []
           for (const e of children) {
             const relPath = dirRel === '' ? e.name : `${dirRel}/${e.relPath}`

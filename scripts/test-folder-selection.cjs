@@ -23,6 +23,37 @@ function transpile(file) {
   }).outputText
 }
 
+/** 装载真实 fs-guard：scanner 的 readDirOnce/walk 依赖其超时语义 */
+function loadFsGuard(songloftRef) {
+  const module = { exports: {} }
+  const sandbox = {
+    module,
+    exports: module.exports,
+    require: () => {
+      throw new Error('fs-guard has no deps')
+    },
+    console,
+    setTimeout,
+    clearTimeout,
+    Promise,
+    Math,
+    Map,
+    Set,
+    Array,
+    String,
+    Number,
+    Object,
+    Boolean,
+    RegExp,
+    Error,
+    songloft: songloftRef,
+  }
+  sandbox.globalThis = sandbox
+  vm.createContext(sandbox)
+  vm.runInContext(transpile('src/lib/fs-guard.ts'), sandbox, { filename: 'src/lib/fs-guard.ts' })
+  return module.exports
+}
+
 function loadPure(file, requireImpl = () => ({})) {
   const module = { exports: {} }
   const sandbox = {
@@ -73,8 +104,11 @@ function makeMemoryFs() {
 async function loadScanner() {
   const scopeFile = 'src/lib/folder-scope.ts'
   const scope = loadPure(scopeFile)
-  const modules = new Map([['./folder-scope', scope]])
   const songloft = { fs: makeMemoryFs() }
+  const modules = new Map([
+    ['./folder-scope', scope],
+    ['./fs-guard', loadFsGuard(songloft)],
+  ])
   const module = { exports: {} }
   const sandbox = {
     module,
@@ -88,7 +122,8 @@ async function loadScanner() {
         return {
           normalizePath: (value) => String(value).replace(/\\/g, '/'),
           resolveMusicRoot: async () => null,
-          buildTrackPathVariants: (paths) => new Set(paths.map((p) => String(p).replace(/\\/g, '/'))),
+          buildTrackPathVariants: (paths) =>
+            new Set(paths.map((p) => String(p).replace(/\\/g, '/'))),
         }
       }
       if (request === './types') {
@@ -157,22 +192,29 @@ async function main() {
   const allChildrenOff = selection.toggleFolderSelection(withExclusion, 'Album/Disc1')
   check(
     '展示：排除子目录不显示为半选（按未勾选）',
-    selection.displayStateForNode(withExclusion, 'Album/Disc2', ['Album/Disc2/Other', 'Album/Disc2/Bonus']) ===
-      'excluded',
+    selection.displayStateForNode(withExclusion, 'Album/Disc2', [
+      'Album/Disc2/Other',
+      'Album/Disc2/Bonus',
+    ]) === 'excluded',
   )
   check(
     '展示：已加载子级全部未勾选时父目录显示未勾选',
-    selection.displayStateForNode(allChildrenOff, 'Album', ['Album/Disc1', 'Album/Disc2']) === 'excluded',
+    selection.displayStateForNode(allChildrenOff, 'Album', ['Album/Disc1', 'Album/Disc2']) ===
+      'excluded',
   )
   check(
     '展示：存在选中子级时父目录保持半选',
-    selection.displayStateForNode(withExclusion, 'Album', ['Album/Disc1', 'Album/Disc2']) === 'indeterminate',
+    selection.displayStateForNode(withExclusion, 'Album', ['Album/Disc1', 'Album/Disc2']) ===
+      'indeterminate',
   )
   check(
     '展示：规则状态仍标记排除（规则层不变）',
     selection.selectionStateForRel(withExclusion, 'Album/Disc2') === 'excluded',
   )
-  check('展示：包含目录显示选中', selection.displayStateForNode(base, 'Album/Disc1', []) === 'selected')
+  check(
+    '展示：包含目录显示选中',
+    selection.displayStateForNode(base, 'Album/Disc1', []) === 'selected',
+  )
 
   const { scanner, scope } = await loadScanner()
   const scan = async (included, excluded) => {

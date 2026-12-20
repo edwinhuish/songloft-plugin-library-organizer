@@ -25,6 +25,37 @@ function transpile(file) {
   }).outputText
 }
 
+/** 装载真实 fs-guard：scanner 的 readDirOnce/walk 依赖其超时语义 */
+function loadFsGuard(songloftRef) {
+  const module = { exports: {} }
+  const sandbox = {
+    module,
+    exports: module.exports,
+    require: () => {
+      throw new Error('fs-guard has no deps')
+    },
+    console,
+    setTimeout,
+    clearTimeout,
+    Promise,
+    Math,
+    Map,
+    Set,
+    Array,
+    String,
+    Number,
+    Object,
+    Boolean,
+    RegExp,
+    Error,
+    songloft: songloftRef,
+  }
+  sandbox.globalThis = sandbox
+  vm.createContext(sandbox)
+  vm.runInContext(transpile('src/lib/fs-guard.ts'), sandbox, { filename: 'src/lib/fs-guard.ts' })
+  return module.exports
+}
+
 /* 内存目录树 */
 const dirs = {
   '': ['music', 'Other'],
@@ -54,7 +85,7 @@ function loadScanner() {
     const sandbox = {
       module,
       exports: module.exports,
-      require: () => ({ }),
+      require: () => ({}),
       console,
       Map,
       Set,
@@ -69,8 +100,11 @@ function loadScanner() {
     vm.runInContext(transpile(file), sandbox, { filename: file })
     return module.exports
   })('src/lib/folder-scope.ts')
-  const modules = new Map([['./folder-scope', scope]])
   const songloft = { fs: memoryFs, log: { info() {}, warn() {}, error() {} } }
+  const modules = new Map([
+    ['./folder-scope', scope],
+    ['./fs-guard', loadFsGuard(songloft)],
+  ])
   const module = { exports: {} }
   const sandbox = {
     module,
@@ -84,7 +118,8 @@ function loadScanner() {
         return {
           normalizePath: (value) => String(value).replace(/\\/g, '/'),
           resolveMusicRoot: async () => null,
-          buildTrackPathVariants: (paths) => new Set(paths.map((p) => String(p).replace(/\\/g, '/'))),
+          buildTrackPathVariants: (paths) =>
+            new Set(paths.map((p) => String(p).replace(/\\/g, '/'))),
         }
       }
       if (request === './types') {

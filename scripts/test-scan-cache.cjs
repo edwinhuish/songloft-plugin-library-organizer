@@ -25,6 +25,37 @@ function transpile(file) {
   }).outputText
 }
 
+/** 装载真实 fs-guard：scanner 的 readDirOnce/walk 依赖其超时语义 */
+function loadFsGuard(songloftRef) {
+  const module = { exports: {} }
+  const sandbox = {
+    module,
+    exports: module.exports,
+    require: () => {
+      throw new Error('fs-guard has no deps')
+    },
+    console,
+    setTimeout,
+    clearTimeout,
+    Promise,
+    Math,
+    Map,
+    Set,
+    Array,
+    String,
+    Number,
+    Object,
+    Boolean,
+    RegExp,
+    Error,
+    songloft: songloftRef,
+  }
+  sandbox.globalThis = sandbox
+  vm.createContext(sandbox)
+  vm.runInContext(transpile('src/lib/fs-guard.ts'), sandbox, { filename: 'src/lib/fs-guard.ts' })
+  return module.exports
+}
+
 function loadPure(file) {
   const module = { exports: {} }
   const sandbox = {
@@ -72,8 +103,11 @@ const clock = { now: 1_000_000 }
 
 function loadScanner() {
   const scope = loadPure('src/lib/folder-scope.ts')
-  const modules = new Map([['./folder-scope', scope]])
   const songloft = { fs: memoryFs, log: { info() {}, warn() {}, error() {} } }
+  const modules = new Map([
+    ['./folder-scope', scope],
+    ['./fs-guard', loadFsGuard(songloft)],
+  ])
   const module = { exports: {} }
   const sandbox = {
     module,
@@ -87,7 +121,8 @@ function loadScanner() {
         return {
           normalizePath: (value) => String(value).replace(/\\/g, '/'),
           resolveMusicRoot: async () => null,
-          buildTrackPathVariants: (paths) => new Set(paths.map((p) => String(p).replace(/\\/g, '/'))),
+          buildTrackPathVariants: (paths) =>
+            new Set(paths.map((p) => String(p).replace(/\\/g, '/'))),
         }
       }
       if (request === './types') {
@@ -146,9 +181,17 @@ async function main() {
   )
   const first = await waitForFresh(scanner, fetchSongs, '首次扫描落地')
   check('后台扫描落地后返回 fresh', first.kind === 'fresh')
-  check('目录数正确（排除名含 .. 的目录）', countDirs(first.result.tree) === 3, countDirs(first.result.tree))
+  check(
+    '目录数正确（排除名含 .. 的目录）',
+    countDirs(first.result.tree) === 3,
+    countDirs(first.result.tree),
+  )
   check('曲目数正确', first.result.tracks.length === 3, first.result.tracks.length)
-  check('名含 .. 的目录从未被 readdir', !readdirUris.some((u) => u.includes('..')), readdirUris.join(','))
+  check(
+    '名含 .. 的目录从未被 readdir',
+    !readdirUris.some((u) => u.includes('..')),
+    readdirUris.join(','),
+  )
 
   // 2. TTL 内重复请求直接命中缓存，不重新扫描
   const again = scanner.getLibraryDiskScan(fetchSongs)

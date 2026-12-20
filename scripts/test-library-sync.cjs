@@ -24,11 +24,11 @@ function loadModule(file, sandbox, requireFn = () => ({})) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText
   const module = { exports: {} }
-  vm.runInContext(
-    `(function (module, exports, require) {\n${js}\n})`,
-    sandbox,
-    { filename: file },
-  )(module, module.exports, requireFn)
+  vm.runInContext(`(function (module, exports, require) {\n${js}\n})`, sandbox, { filename: file })(
+    module,
+    module.exports,
+    requireFn,
+  )
   return module.exports
 }
 
@@ -75,13 +75,18 @@ async function main() {
           const offset = options.offset ?? 0
           const limit = options.limit ?? 1000
           const result = hostSongs.slice(offset, offset + limit)
-          songListCalls.push({ options, resultLength: result.length, isArray: Array.isArray(result) })
+          songListCalls.push({
+            options,
+            resultLength: result.length,
+            isArray: Array.isArray(result),
+          })
           return result
         },
       },
       fs: {
         unlink: async (uri) => {
-          if (unlinkErrorFor && uri.includes(unlinkErrorFor)) throw new Error('simulated unlink failure')
+          if (unlinkErrorFor && uri.includes(unlinkErrorFor))
+            throw new Error('simulated unlink failure')
           unlinked.push(uri)
         },
       },
@@ -91,16 +96,20 @@ async function main() {
   sandbox.globalThis = sandbox
   vm.createContext(sandbox)
 
-  const musicRoot = loadModule('src/lib/music-root.ts', sandbox)
+  const fsGuard = loadModule('src/lib/fs-guard.ts', sandbox)
+  const musicRoot = loadModule('src/lib/music-root.ts', sandbox, (id) => {
+    if (id === './fs-guard') return fsGuard
+    return {}
+  })
   const hostSongsModule = loadModule('src/lib/host-songs.ts', sandbox, (id) => {
-      if (id === './scanner') return { invalidateScanCache: () => {} }
+    if (id === './scanner') return { invalidateScanCache: () => {} }
     throw new Error(`unexpected require ${id}`)
   })
   const librarySync = loadModule('src/lib/library-sync.ts', sandbox, (id) => {
-      if (id === './music-root') return musicRoot
-      if (id === './host-songs') return hostSongsModule
-      if (id === './run-lock') return { isRunLocked: () => false }
-      if (id === './storage') return storageStub
+    if (id === './music-root') return musicRoot
+    if (id === './host-songs') return hostSongsModule
+    if (id === './run-lock') return { isRunLocked: () => false }
+    if (id === './storage') return storageStub
     throw new Error(`unexpected require ${id}`)
   })
 
@@ -121,7 +130,11 @@ async function main() {
     musicRoot: '/music',
     deferredDeletes: deferred,
   })
-  check('扫描接口失败进入 error 且不删源', failedScan.status === 'error' && unlinked.length === 0, failedScan)
+  check(
+    '扫描接口失败进入 error 且不删源',
+    failedScan.status === 'error' && unlinked.length === 0,
+    failedScan,
+  )
   check('失败原因持久化', /500/.test(failedScan.lastError ?? ''), failedScan.lastError)
 
   scanStatus = 200
@@ -148,7 +161,11 @@ async function main() {
     allConfirmed,
     unlinked,
   })
-  check('删除使用 music:// URI 并限制在音乐根', unlinked.every((uri) => uri.startsWith('music://Album/')), unlinked)
+  check(
+    '删除使用 music:// URI 并限制在音乐根',
+    unlinked.every((uri) => uri.startsWith('music://Album/')),
+    unlinked,
+  )
   check('删除旧文件后再次请求扫描清理旧记录', scanBodies.length >= 3, scanBodies.length)
   const lastScan = scanBodies[scanBodies.length - 1]
   check(
@@ -172,8 +189,16 @@ async function main() {
     ],
   })
   const afterDeleteFailure = await librarySync.verifyBatch(deleteFailure.id, true)
-  check('单个旧文件删除失败会保留该项并报错', afterDeleteFailure.status === 'error', afterDeleteFailure)
-  check('失败项仍待删除且成功项已移除', afterDeleteFailure.deferredDeletes.length === 1, afterDeleteFailure.deferredDeletes)
+  check(
+    '单个旧文件删除失败会保留该项并报错',
+    afterDeleteFailure.status === 'error',
+    afterDeleteFailure,
+  )
+  check(
+    '失败项仍待删除且成功项已移除',
+    afterDeleteFailure.deferredDeletes.length === 1,
+    afterDeleteFailure.deferredDeletes,
+  )
 
   // organize 结果核对。
   const organize = loadModule('src/lib/organize-result.ts', sandbox, (id) =>
@@ -188,7 +213,12 @@ async function main() {
     '/music',
   )
   check('organize 返回路径不一致不计成功', mismatch.ok === 0 && mismatch.failed === 1, mismatch)
-  check('异常移动同时登记源目录和目标目录', mismatch.verifyDirectories.includes('/music/Old') && mismatch.verifyDirectories.includes('/music/New'), mismatch.verifyDirectories)
+  check(
+    '异常移动同时登记源目录和目标目录',
+    mismatch.verifyDirectories.includes('/music/Old') &&
+      mismatch.verifyDirectories.includes('/music/New'),
+    mismatch.verifyDirectories,
+  )
   const missing = organize.validateOrganizeResults(requested, songs, [], '/music')
   check('宿主漏回一项按失败处理', missing.failed === 1 && missing.errors.length === 1, missing)
 

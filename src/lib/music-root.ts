@@ -13,6 +13,7 @@
    ============================================================ */
 
 import type { Song } from '@songloft/plugin-sdk'
+import { fsExists, fsReadFile, fsRename, fsUnlink, FsTimeoutError } from './fs-guard'
 import { getHostMusicPath, invalidateHostScanExcludes } from './host-scan-config'
 
 let cachedRoot: string | null = null
@@ -405,7 +406,7 @@ function toMusicUri(absPath: string, rootAbs: string | null): string | null {
 export async function readMusicTextFile(absPath: string, rootAbs: string | null): Promise<string> {
   const uri = toMusicUri(absPath, rootAbs)
   if (!uri) throw new Error('文件不在音乐根目录内，无法读取')
-  return songloft.fs.readFile(uri, { encoding: 'utf8' })
+  return fsReadFile(uri, { encoding: 'utf8' })
 }
 
 /** 删除音乐目录内的文件；文件不存在视为成功（幂等清理） */
@@ -413,7 +414,7 @@ export async function removeMusicFile(absPath: string, rootAbs: string | null): 
   const uri = toMusicUri(absPath, rootAbs)
   if (!uri) throw new Error('文件不在音乐根目录内，无法删除')
   try {
-    await songloft.fs.unlink(uri)
+    await fsUnlink(uri)
   } catch (err) {
     // 宿主对不存在的文件会返回错误；清理临时文件时忽略这类情况
     if (err instanceof Error && /no such file|not exist|不存在/i.test(err.message)) return
@@ -430,7 +431,7 @@ export async function renameMusicFile(
   const from = toMusicUri(absFrom, rootAbs)
   const to = toMusicUri(absTo, rootAbs)
   if (!from || !to) throw new Error('源路径或目标路径不在音乐根目录内，无法移动')
-  await songloft.fs.rename(from, to)
+  await fsRename(from, to)
 }
 
 /** 判断音乐目录内文件是否存在；无法映射到音乐根时返回 false */
@@ -438,8 +439,11 @@ export async function musicFileExists(absPath: string, rootAbs: string | null): 
   const uri = toMusicUri(absPath, rootAbs)
   if (!uri) return false
   try {
-    return await songloft.fs.exists(uri)
-  } catch {
+    return await fsExists(uri)
+  } catch (err) {
+    // 超时不能当作「文件不存在」：部分调用方用 exists 结果决定是否
+    // 覆盖/跳过，把挂起误判成缺失会做出错误决策；向上抛可行动错误
+    if (err instanceof FsTimeoutError) throw err
     return false
   }
 }
