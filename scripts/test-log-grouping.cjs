@@ -217,8 +217,8 @@ check(
   timelineMessages[0] === '定时触发任务「夜间整理」' &&
     timelineMessages[1] === '完成 C' &&
     timelineMessages[2] === '重命名失败：B' &&
-    timelineMessages[3] === '开始处理' &&
-    timelineMessages[4] === '已重命名 A' &&
+    timelineMessages[3] === '已重命名 A' &&
+    timelineMessages[4] === '开始处理' &&
     timelineMessages[5] === '更新任务「夜间整理」' &&
     timelineMessages[6] === '创建任务「夜间整理」',
   timelineMessages,
@@ -256,7 +256,10 @@ const taskRuns = [
     status: 'success',
     trigger: 'manual',
     demo: false,
-    entries: [{ time: '03:00:01', level: 'info', message: '开始' }],
+    entries: [
+      { time: '03:00:01', level: 'info', message: '开始' },
+      { time: '03:00:03', level: 'success', message: '完成' },
+    ],
   },
 ]
 const taskGroups = buildTaskGroups(taskRuns)
@@ -283,6 +286,15 @@ check(
   '搜索任务名保留该任务全部运行',
   taskSearch.groups.length === 1 && taskSearch.groups[0].runs.length === 2,
   taskSearch,
+)
+const r3Rows = taskGroups.find((group) => group.taskId === 't2')?.runs[0].rows
+check(
+  '运行内日志行序新到旧（最新在最上面）',
+  r3Rows?.length === 2 &&
+    r3Rows[0].message === '完成' &&
+    r3Rows[1].message === '开始' &&
+    r3Rows[0].id.endsWith('03:00:03'),
+  r3Rows?.map((row) => row.message),
 )
 
 // 列表页主从布局：flattenRuns 跨分组摊平执行，全局新到旧，并携带分组上下文

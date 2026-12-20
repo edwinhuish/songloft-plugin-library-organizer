@@ -26,9 +26,12 @@ const STATUS_META: Record<TaskRunLog['status'], { label: string; className: stri
   running: { label: '执行中', className: 'text-foreground' },
 }
 
+const POLL_MS = 2000
+
 /**
- * 运行日志弹窗：左侧按批次列出每次运行，右侧展示选中批次的日志，
- * 支持按级别筛选与关键字搜索（匹配日志内容、子任务名与时间戳）。
+ * 运行日志弹窗：左侧按批次列出每次运行（新到旧），右侧展示选中批次的日志
+ * （时间线最新在最上面）。弹窗打开期间每 2s 轮询运行历史整批刷新——执行中的
+ * 批次会实时追加条目、状态与耗时随之更新。支持按级别筛选与关键字搜索。
  */
 export function TaskRunLogDialog({ task, onOpenChange }: TaskRunLogDialogProps) {
   const taskId = task?.id ?? null
@@ -49,22 +52,27 @@ export function TaskRunLogDialog({ task, onOpenChange }: TaskRunLogDialogProps) 
     setBatches([])
   }
 
-  // 任务变化时拉取该任务的运行批次（await 之后的 setState）
+  // 任务变化时拉取该任务的运行批次；弹窗打开期间持续轮询保持实时
+  // （首拉失败提示一次，轮询失败静默重试，与队列进度弹窗一致）
   useEffect(() => {
     if (!taskId) return
     let cancelled = false
-    fetchTaskRuns(taskId)
-      .then((runs) => {
-        if (!cancelled) {
+    const load = (initial: boolean) => {
+      fetchTaskRuns(taskId)
+        .then((runs) => {
+          if (cancelled) return
           setBatches(runs)
           setSelectedRunId((prev) => prev ?? runs[0]?.id ?? null)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) toast.error('无法加载运行日志，请检查后端连接')
-      })
+        })
+        .catch(() => {
+          if (initial && !cancelled) toast.error('无法加载运行日志，请检查后端连接')
+        })
+    }
+    load(true)
+    const timer = window.setInterval(() => load(false), POLL_MS)
     return () => {
       cancelled = true
+      window.clearInterval(timer)
     }
   }, [taskId])
 
@@ -84,6 +92,8 @@ export function TaskRunLogDialog({ task, onOpenChange }: TaskRunLogDialogProps) 
   })
 
   const filtering = levels.length > 0 || keyword.length > 0
+  // 时间线倒序渲染：最新条目在最上面（换批次/筛选后回到顶部即看到最新）
+  const ordered = [...visible].reverse()
   const resetFilters = () => {
     setQuery('')
     setLevels([])
@@ -256,7 +266,7 @@ export function TaskRunLogDialog({ task, onOpenChange }: TaskRunLogDialogProps) 
                   </div>
                 ) : (
                   <ol className="flex flex-col">
-                    {visible.map((entry, index) => {
+                    {ordered.map((entry, index) => {
                       const { Icon, className, label } = LEVEL_META[entry.level]
                       return (
                         <li
@@ -264,7 +274,7 @@ export function TaskRunLogDialog({ task, onOpenChange }: TaskRunLogDialogProps) 
                           className="relative pb-3.5 pl-6 last:pb-0"
                         >
                           {/* 时间线竖线：独立成一列，避免被图标底色截断；最后一条不画 */}
-                          {index < visible.length - 1 && (
+                          {index < ordered.length - 1 && (
                             <span
                               aria-hidden
                               className="absolute top-4 bottom-0 left-[6.5px] w-px bg-outline-variant/60"

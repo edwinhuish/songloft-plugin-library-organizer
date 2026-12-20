@@ -179,7 +179,9 @@ export function buildOperationGroups(entries: ActivityLogEntry[]): LogGroup[] {
       const summaryRows = summaries.map(activitySummaryRow)
       const entryCount = summaries.reduce((sum, item) => sum + (item.entries?.length ?? 0), 0)
       // 有结构化明细时，运行标题已展示摘要；正文和异常计数不再重复计入摘要行。
-      const displayRows = entryCount > 0 ? rawRun.rows.filter((row) => !row.isSummary) : summaryRows
+      // 行序新到旧：正文与摘要都按「最新在最上面」展示（全站日志统一约定）。
+      const collected = entryCount > 0 ? rawRun.rows.filter((row) => !row.isSummary) : summaryRows
+      const displayRows = collected.slice().reverse()
       const counts = countLevels(displayRows)
       runs.push({
         key: runKey,
@@ -224,19 +226,22 @@ export function buildTaskGroups(runs: TaskLogRun[]): LogGroup[] {
   const groups: LogGroup[] = []
   for (const [taskId, task] of taskMap) {
     const runGroups = task.runs.map((run): LogRunGroup => {
-      const rows = run.entries.map((entry, index): LogRow => ({
-        id: `${run.id}-${index}-${entry.time}`,
-        time: `${run.startedAt} ${entry.time}`,
-        displayTime: entry.time,
-        level: entry.level,
-        origin: run.taskName,
-        ...(entry.subtask ? { subtask: entry.subtask } : {}),
-        message: entry.message,
-        runId: run.id,
-        groupId: `task:${run.taskId}`,
-        groupLabel: run.taskName,
-        taskId: run.taskId,
-      }))
+      // 行序新到旧：entries 原始顺序是旧→新，反转后最新一行排在最上面。
+      const rows = run.entries
+        .map((entry, index): LogRow => ({
+          id: `${run.id}-${index}-${entry.time}`,
+          time: `${run.startedAt} ${entry.time}`,
+          displayTime: entry.time,
+          level: entry.level,
+          origin: run.taskName,
+          ...(entry.subtask ? { subtask: entry.subtask } : {}),
+          message: entry.message,
+          runId: run.id,
+          groupId: `task:${run.taskId}`,
+          groupLabel: run.taskName,
+          taskId: run.taskId,
+        }))
+        .reverse()
       const counts = countLevels(rows)
       return {
         key: run.id,
@@ -330,7 +335,7 @@ export function filterLogGroups(
     })
   }
 
-  // 平铺按执行批次全局新到旧排列；批次内部保留原始日志顺序，避免逐行时间倒置。
+  // 平铺按执行批次全局新到旧排列；批次内行序也已反转（最新在最上面）。
   const rows = sortNewestFirst(matchedRuns, (run) => run.time).flatMap((run) => run.rows)
   return { groups: filtered, rows, runCount: matchedRuns.length }
 }
