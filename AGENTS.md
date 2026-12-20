@@ -279,7 +279,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
   - **子任务区是一列可折叠卡片，没有环节标题与描述**：按 `subtaskOrder` 渲染，每张卡头部一行（拖拽手柄 → 勾选框 → 序号 → 图标 → 名称 → 已自定义圆点 → 折叠/展开图标），展开后在下方追加参数面板与页脚。三段标题区（环节名 + 说明 + `已启用 n/m`）已按产品要求删除，**不要**恢复任何分组标题、小节说明或空占位容器。
   - **9 张卡按全量位次排列，序号始终显示且连续**：渲染与顺序都来自 `subtaskOrder`（`SUBTASK_CATALOG` 只提供图标的查表依据），序号 = 位次下标 + 1，**未启用项也显示序号**（灰色 `text-muted-foreground/50`），保证「索引分配不跳过未启用项」。
   - **排序统一走拖拽**：上移/下移按钮已从任务弹窗移除（列表页设置弹窗仍保留）。未启用项同样可被拖动——拖动改的是位次，与启用状态无关，这也是「激活项永远排在未激活项之前」这一旧问题的根治方式。
-  - **启停切换不重排、不留空**：勾选只增删 `subtasks`（启用集合），`subtaskOrder` 保持原样，因此停用某子任务后它仍在原位次，勾选回来也回到原位次。
+  - **启停切换不重排、不留空**：勾选只增删 `subtasks`（启用集合），`subtaskOrder` 保持原样，因此停用某子任务后它仍在原位次，勾选回来也回到原位次。**勾选框不触碰面板展开状态**：`toggleSubtask` 不得收起已展开的卡（曾有过「勾选当前展开卡时 `setExpandedType(null)`」的逻辑，因勾选时面板塌缩打断参数编辑已按用户要求移除）——展开/收起唯一入口是卡头中间按钮与右下角图标。
   - **每个子任务都是一张卡片**，背景统一 `bg-surface-lowest`，用边框区分状态：启用 = `border-outline-variant`；未启用 = `border-dashed border-outline-variant/60`。**不要**靠改背景色区分（会破坏与上方表单的视觉统一），也不要恢复「未启用不显示卡片」的版本——那样看不出子任务是一个个可操作的单元。
   - **子任务卡片用 `rounded-xl`（12px），不要用 `rounded-2xl`（16px）**：卡片头部行高约 37px，16px 圆角会让两端接近半圆、整体看起来像胶囊药丸，与「Material 圆角矩形」的意图不符。12px 与同表单的 `Input` / `Select` 圆角一致。
   - **弹窗内部的卡片一律不加 `elevation-*`，只用描边分层**：弹窗本身已是 `elevation-3`，再给内部区块加阴影会出现「阴影叠阴影」的脏边，且白卡阴影落在白底上几乎看不出层次。内部卡片的写法统一为 `rounded-2xl border border-outline-variant/60 bg-surface-lowest`（行卡 `rounded-xl`），靠边框深浅（`outline-variant` vs `outline-variant/60`）与虚线/实线区分状态。`elevation-*` 只用于浮在页面之上的元素：弹窗本体（`elevation-3`）、下拉浮层（`elevation-3`）、分段控件的激活块（`elevation-1`）。

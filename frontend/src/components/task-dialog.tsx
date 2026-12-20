@@ -311,7 +311,6 @@ export function TaskDialog({
         error: null,
       }
     })
-    if (expandedType === type) setExpandedType(null)
   }
 
   /** 切换卡片的折叠/展开；再次点击同一张卡即收起 */
