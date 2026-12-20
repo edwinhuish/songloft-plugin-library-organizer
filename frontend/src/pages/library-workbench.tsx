@@ -799,7 +799,7 @@ export function LibraryWorkbenchPage() {
   return (
     <div
       className={cn(
-        'flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4 transition-[padding] duration-300 md:overflow-hidden md:p-6',
+        'flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-3 transition-[padding] duration-300 sm:p-4 md:overflow-hidden md:p-6',
       )}
     >
       {/* 页面标题 */}

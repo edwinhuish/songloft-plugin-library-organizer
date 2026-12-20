@@ -240,7 +240,7 @@ export function ScheduledTasksPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto flex max-w-[1280px] flex-col gap-4 p-4 pb-16 md:p-6">
+      <div className="mx-auto flex max-w-[1280px] flex-col gap-4 p-3 pb-10 sm:p-4 sm:pb-16 md:p-6">
         {/* 标题 */}
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>

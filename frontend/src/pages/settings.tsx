@@ -476,7 +476,7 @@ export function SettingsPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto flex max-w-[1600px] flex-col gap-5 p-4 pb-16 md:p-6">
+      <div className="mx-auto flex max-w-[1600px] flex-col gap-5 p-3 pb-10 sm:p-4 sm:pb-16 md:p-6">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h1 className="text-[22px] leading-7 font-medium tracking-tight">设置</h1>

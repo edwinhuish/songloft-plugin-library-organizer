@@ -196,7 +196,7 @@ export function ActivityLogPage() {
   const exportDisabled = items.length === 0 && totalRows.length > 0
 
   return (
-    <div className="flex h-full min-h-0 flex-col p-4 md:p-6 lg:gap-3">
+    <div className="flex h-full min-h-0 flex-col p-3 sm:p-4 md:p-6 lg:gap-3">
       {/* 标题 */}
       <div className="flex shrink-0 flex-wrap items-end justify-between gap-3 pb-4">
         <div>

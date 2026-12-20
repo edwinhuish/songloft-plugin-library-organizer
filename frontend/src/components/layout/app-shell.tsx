@@ -53,8 +53,9 @@ export function AppShell({
   const { theme, toggleTheme } = useTheme()
   const barRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLElement>(null)
-  const navFitsRef = useRef(true)
   const [navFits, setNavFits] = useState(() => window.innerWidth >= 1024)
+  // ref 必须与 state 初始一致，否则「初始折叠但实际放得下」的路径会卡死在折叠态
+  const navFitsRef = useRef(navFits)
 
   // 折叠时机按 header 实际空间动态判定，不再绑定 lg: 断点：
   // 展开态内容溢出即折叠；折叠态去掉 nav/竖线后仍留有 NAV_FIT_MARGIN 余量才展开。
@@ -69,7 +70,21 @@ export function AppShell({
           navFitsRef.current = false
           setNavFits(false)
         }
-      } else if (bar.clientWidth - bar.scrollWidth - NAV_FIT_MARGIN >= navWidth) {
+        return
+      }
+      // 折叠态 scrollWidth 被钳制为 clientWidth，测不出剩余空隙；改用子元素自然宽求和
+      // （弹性 flex 子项的自然需求宽计 0，测量副本与隐藏子项排除）估算真实占用。
+      const GAP = 8
+      const kids = (Array.from(bar.children) as HTMLElement[]).filter(
+        (el) => el !== measureRef.current && el.offsetWidth > 0,
+      )
+      const natural =
+        kids.reduce(
+          (s, el) => (getComputedStyle(el).flexGrow === '0' ? s + el.offsetWidth : s),
+          0,
+        ) +
+        Math.max(0, kids.length - 1) * GAP
+      if (natural + navWidth + NAV_FIT_MARGIN <= bar.clientWidth) {
         navFitsRef.current = true
         setNavFits(true)
       }
