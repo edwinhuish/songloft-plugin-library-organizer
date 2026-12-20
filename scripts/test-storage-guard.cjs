@@ -53,6 +53,9 @@ async function main() {
   const data = new Map()
   let getShouldThrow = false
   let setCalls = 0
+  // persistentStorage 独立命名空间（凭据类数据落点），与普通 storage 分开计数
+  const persistentData = new Map()
+  const deleteCalls = []
   const sandbox = {
     console,
     setTimeout,
@@ -73,6 +76,18 @@ async function main() {
         async set(key, value) {
           setCalls++
           data.set(key, value)
+        },
+        async delete(key) {
+          deleteCalls.push(key)
+          data.delete(key)
+        },
+      },
+      persistentStorage: {
+        async get(key) {
+          return persistentData.has(key) ? persistentData.get(key) : null
+        },
+        async set(key, value) {
+          persistentData.set(key, value)
         },
       },
     },
@@ -273,6 +288,51 @@ async function main() {
     '故障期间批次数据原样保留',
     finalBatches.length === 3 && finalBatches.every((b) => b.status === 'waiting'),
     finalBatches.map((b) => `${b.id}:${b.status}`),
+  )
+
+  /* ---------- 凭据类数据持久化（persistentStorage 跨插件重装保留） ---------- */
+
+  // 写入必须落到 persistentStorage，且普通 storage 的旧键被清理
+  await storage.setAcoustIdKey('key-after-save')
+  check(
+    'AcoustID key 写入 persistentStorage',
+    persistentData.get('settings__acoustid_key') === 'key-after-save',
+  )
+  check(
+    '写入后普通 storage 不再保留 AcoustID 旧键',
+    !data.has('settings__acoustid_key') && deleteCalls.includes('settings__acoustid_key'),
+    [...deleteCalls],
+  )
+
+  // 旧数据迁移：普通 storage 有旧键、persistent 为空 → 读时迁入并删旧键
+  // 先清掉上一段写入留下的 persistent 值，模拟「重装后持久存储为空」的场景
+  persistentData.clear()
+  data.set('settings__acoustid_key', 'legacy-key')
+  const migratedKey = await storage.getAcoustIdKey()
+  check(
+    '旧普通键值读出并迁入 persistent',
+    migratedKey === 'legacy-key' &&
+      persistentData.get('settings__acoustid_key') === 'legacy-key',
+  )
+  check('迁移后删除普通旧键', !data.has('settings__acoustid_key'), [...deleteCalls])
+
+  // persistent 已有值时不再回读普通键（避免被残留旧数据覆盖）
+  data.set('settings__acoustid_key', 'stale')
+  check('persistent 优先于残留旧键', (await storage.getAcoustIdKey()) === 'legacy-key')
+
+  // 检索源凭据同构验证
+  await storage.setSourceCredentials({ qq: { cookie: 'qm_keyst=x' } })
+  check(
+    '检索源凭据写入 persistentStorage',
+    JSON.stringify(persistentData.get('settings__credentials')) ===
+      JSON.stringify({ qq: { cookie: 'qm_keyst=x' } }),
+  )
+  data.set('settings__credentials', { kugou: { appid: 'old' } })
+  const creds = await storage.getSourceCredentials()
+  check(
+    '凭据读取以 persistent 为准，不回读普通键',
+    creds.qq?.cookie === 'qm_keyst=x' && creds.kugou === undefined,
+    JSON.stringify(creds),
   )
 
   if (fail > 0) process.exitCode = 1

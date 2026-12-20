@@ -35,6 +35,17 @@ export const STORAGE_KEYS = {
   librarySync: 'library__sync_batches',
 } as const
 
+/**
+ * 宿主 persistentStorage 键（凭据类数据专用）。
+ * 普通 songloft.storage 随插件重装被清空，凭据丢了只能手工重填；
+ * persistentStorage 跨重装保留，只放这类高价值、需要长期复用的数据。
+ * 键名沿用旧普通键名：两座存储是不同命名空间，同名不冲突且迁移心智最简单。
+ */
+export const PERSISTENT_KEYS = {
+  credentials: 'settings__credentials',
+  acoustid: 'settings__acoustid_key',
+} as const
+
 /** 任务定义的形状校验（storage 里的旧数据可能不完整） */
 export function normalizeTask(raw: Partial<ScheduleTask> & { id?: string }): ScheduleTask | null {
   if (!raw.id || typeof raw.name !== 'string') return null
@@ -97,6 +108,50 @@ async function writeJson(key: string, value: unknown): Promise<void> {
     const message = err instanceof Error ? err.message : String(err)
     throw new Error(`配置写入失败（${key}）：${message}`)
   }
+}
+
+/** 读 persistentStorage（凭据类）；失败同 readJson 宽松回退，绝不让凭据读取拖垮整页 */
+async function readPersistentJson<T>(key: string, fallback: T): Promise<T> {
+  try {
+    const value = (await songloft.persistentStorage.get(key)) as T | null
+    return value === null || value === undefined ? fallback : value
+  } catch {
+    return fallback
+  }
+}
+
+/** 写 persistentStorage；失败转可读错误（同 writeJson），让路由以 500 告知「凭据保存失败」 */
+async function writePersistentJson(key: string, value: unknown): Promise<void> {
+  try {
+    await songloft.persistentStorage.set(key, value)
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    throw new Error(`凭据写入失败（${key}）：${message}`)
+  }
+}
+
+/** 尽力删除普通 storage 里的旧键（迁移收尾；失败只是留有冗余副本，读取以 persistent 为准） */
+async function deleteLegacyJson(key: string): Promise<void> {
+  try {
+    await songloft.storage.delete(key)
+  } catch {
+    // 删除失败不影响主流程：迁移语义不依赖旧键被清理
+  }
+}
+
+/**
+ * 凭据迁移读取：persistentStorage 优先；无值时回读普通 storage 旧键并迁入
+ * persistent（一次性、幂等），迁移成功后删除旧键避免双副本漂移。
+ * 插件重装已把普通 storage 清空的场景无旧值可迁，只能重新填写。
+ */
+async function migrateCredential<T>(persistentKey: string, legacyKey: string): Promise<T | null> {
+  const migrated = await readPersistentJson<T | null>(persistentKey, null)
+  if (migrated !== null) return migrated
+  const legacy = await readJson<T | null>(legacyKey, null)
+  if (legacy === null) return null
+  await writePersistentJson(persistentKey, legacy)
+  await deleteLegacyJson(legacyKey)
+  return legacy
 }
 
 /** 读通用设置；缺失字段回退默认值（版本升级友好） */
@@ -168,24 +223,29 @@ export async function setSources(value: ScrapeSource[]): Promise<void> {
   await writeJson(STORAGE_KEYS.sources, value)
 }
 
-/** 读检索源凭据（key=源 id；空 map 表示全部未配置） */
+/** 读检索源凭据（key=源 id；空 map 表示全部未配置）。存 persistentStorage，跨插件重装保留 */
 export async function getSourceCredentials(): Promise<SourceCredentialsMap> {
-  const stored = await readJson<SourceCredentialsMap | null>(STORAGE_KEYS.credentials, null)
+  const stored = await migrateCredential<SourceCredentialsMap | null>(
+    PERSISTENT_KEYS.credentials,
+    STORAGE_KEYS.credentials,
+  )
   if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {}
   return stored
 }
 
 export async function setSourceCredentials(value: SourceCredentialsMap): Promise<void> {
-  await writeJson(STORAGE_KEYS.credentials, value)
+  await writePersistentJson(PERSISTENT_KEYS.credentials, value)
+  await deleteLegacyJson(STORAGE_KEYS.credentials)
 }
 
 /** AcoustID client key（声纹反查用；与检索源凭据分开存，key 不属于任何检索源） */
 export async function getAcoustIdKey(): Promise<string | null> {
-  return readJson<string | null>(STORAGE_KEYS.acoustid, null)
+  return migrateCredential<string | null>(PERSISTENT_KEYS.acoustid, STORAGE_KEYS.acoustid)
 }
 
 export async function setAcoustIdKey(value: string): Promise<void> {
-  await writeJson(STORAGE_KEYS.acoustid, value)
+  await writePersistentJson(PERSISTENT_KEYS.acoustid, value)
+  await deleteLegacyJson(STORAGE_KEYS.acoustid)
 }
 
 /** 读每源基础配置（key=源 id，声纹用 'voiceprint'）；缺项由 getSourceOptions 补默认 */
