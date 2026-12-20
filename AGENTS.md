@@ -179,8 +179,8 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 
 ### 3.6 响应式断点
 
-- 桌面断点统一用 `lg:`（1024px）：顶部导航 `hidden lg:flex`、汉堡菜单 `lg:hidden`。
-- 顶部导航栏固定 56px（`h-14`），全宽度常驻；移动端折叠为汉堡下拉菜单。
+- 桌面断点统一用 `lg:`（1024px）：内容区双列布局等。**例外：顶部导航不再绑定 `lg:` 断点**，改为按 header 实际空间动态折叠（机制见 §4.2），避免「还有空位却全折叠进汉堡」。
+- 顶部导航栏固定 56px（`h-14`），全宽度常驻；放不下时折叠为汉堡下拉菜单。
 - 双列布局用 `md:flex-row`，面板高度限制用 `max-h-[46vh]` / `min-h-[58vh]`。
 
 ---
@@ -206,6 +206,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - **顶部导航栏布局**：`header` 为 `fixed inset-x-0 top-0 z-40 h-14`（56px），半透明表面 + `backdrop-blur-xl`，底边 1px 分隔线。根容器 `flex h-dvh flex-col pt-14` 抵消固定栏高度。
 - header 内从左到右：品牌（Disc3 + 曲库管理台）→ 竖线 → 桌面导航 `nav`（`hidden lg:flex`）→ `flex-1` → 容量 chip（`md:flex`）→ 主题分段控件（`lg:block`）→ 移动端汉堡（`lg:hidden`）。
 - 导航由 `NAV_ITEMS` 驱动，激活态为 `bg-primary-container text-on-primary-container` + `aria-current="page"`，桌面端附带 `Tooltip` 显示 `hint`。
+- **桌面导航按实际空间动态折叠，不绑定 `lg:` 断点**：`navFits` 状态由 `ResizeObserver` 驱动——展开态只要 `bar.scrollWidth > bar.clientWidth`（内容溢出）即折叠；折叠态去掉 nav/竖线后仍留 `NAV_FIT_MARGIN(24)` 余量（补偿 nav 与竖线展开后多出的两个 flex gap）且能容纳 nav 自然宽才展开。nav 必须 `shrink-0`，否则 flex 压缩会吃掉溢出、RO 测不出真实需求宽。**nav 自然宽由常驻隐形测量副本读取**（`aria-hidden` + `inert` + `invisible absolute` 的第二个 `<nav>`，只渲染按钮无 Tooltip；真 nav 折叠后 `display:none` 无法测量）。汉堡按钮、竖线、主题分段控件三者的显隐都跟 `navFits` 走（主题控件不能用 `lg:block`——900px 窗口 nav 显示而 `lg:` 不满足时，主题切换的唯一入口会同时消失）。首帧用 `window.innerWidth >= 1024` 作初始值，RO 初始回调即纠正。**不要**改回纯 `lg:` 断点切换。
 - **移动端**：汉堡按钮打开 Radix `DropdownMenu`（`w-64`，`align="end"`，向栏体下方展开），复用外层 `mobileOpen` 状态受控；菜单内含导航项（激活项右侧 `Check`）、分隔线、容量条、明亮/暗黑切换。
 - `main` 为 `relative min-h-0 flex-1 overflow-hidden`，子页面自行滚动；**无侧边栏、无抽屉**。
 - 主题切换入口在两处：桌面端 header 分段控件、移动端下拉菜单 —— 均为 `useTheme()`。
