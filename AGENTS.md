@@ -219,6 +219,7 @@ import type { HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk'
 - 曲目选择绑定在产生它的文件夹集合上（`trackSelection = { owner, ids }`），文件夹变化时在**渲染期**失效，不写 `useEffect` 清空。
 - **控制栏的显隐由「有无选中」决定，而不是「有无选中曲目」**：`hasSelection = selectedFolderIds.length > 0 || selectedTrackIds.length > 0`。只勾文件夹也会出现（页面默认勾选「华语流行」，所以首屏即显示），此时按文件夹口径工作、覆盖该文件夹下全部曲目；显式勾了曲目则以曲目为准（`tracksSelected` 区分两种口径，`scopedTracks` 是本次操作的实际目标）。
 - 控制栏的 × **只收起控制栏，不清空任何选中**（`toolbarDismissed`）；选择指纹（文件夹 id + 曲目 id 拼接）变化时在渲染期把 `toolbarDismissed` 复位，所以再勾一项就又会出现。**不要**改回「× 等于清空选择」。
+- **桌面端矮视口也允许整页滚动**：两栏区保住 `md:min-h-[400px]` 最小高度、根容器 `md:overflow-y-auto`，播放器客户端等矮视口下列表区表头/表脚放不下时出页面滚动条而不是被静默截断；搜索栏弹性占位（`sm:min-w-0 sm:max-w-[480px] sm:flex-1`），窄视口下与标题对半分宽，避免定宽搜索栏把左侧标题挤成只剩省略号。**不要**改回 `md:overflow-hidden` + 定宽搜索栏。
 
 ### 4.4 `components/selection-toolbar.tsx`（批量操作栏）
 

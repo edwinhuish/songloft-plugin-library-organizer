@@ -799,7 +799,7 @@ export function LibraryWorkbenchPage() {
   return (
     <div
       className={cn(
-        'flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-3 transition-[padding] duration-300 sm:p-4 md:overflow-hidden md:p-6',
+        'flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-3 transition-[padding] duration-300 sm:p-4 md:overflow-y-auto md:p-6',
       )}
     >
       {/* 页面标题 */}
@@ -850,7 +850,9 @@ export function LibraryWorkbenchPage() {
         </div>
       </div>
 
-      <div className="flex flex-col gap-4 md:min-h-0 md:flex-1 md:flex-row">
+      {/* 桌面端也允许整页滚动：播放器客户端等矮视口下，两栏区保住 400px 最小高度，
+          列表区表头/表脚不会被裁掉，放不下时页面出滚动条而不是静默截断 */}
+      <div className="flex flex-col gap-4 md:min-h-[400px] md:flex-1 md:flex-row">
         {/* 文件夹面板 */}
         <aside className="flex max-h-[46vh] shrink-0 flex-col overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1 md:max-h-none md:w-[280px] lg:w-[320px]">
           <FolderTree
@@ -894,8 +896,9 @@ export function LibraryWorkbenchPage() {
               </button>
             </div>
 
-            {/* sm 起标题与刷新按钮分列两侧，搜索栏定宽居中；手机端搜索栏整行换行 */}
-            <div className="relative order-3 w-full sm:order-2 sm:w-[480px] sm:shrink-0">
+            {/* sm 起标题与刷新按钮分列两侧，搜索栏弹性占位（上限 480px）：窄视口下
+                与标题对半分宽，避免定宽搜索栏把左侧标题挤成只剩省略号 */}
+            <div className="relative order-3 w-full sm:order-2 sm:min-w-0 sm:max-w-[480px] sm:flex-1">
               <div
                 onMouseDown={(event) => {
                   // 点栏空白处聚焦输入框；点 input 本身则保留原生光标定位
