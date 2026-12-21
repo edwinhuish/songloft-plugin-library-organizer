@@ -6,7 +6,7 @@
      按天清理 = 按文件名前缀 startedMs 判断后删文件，无需读回内容
    ============================================================ */
 
-import type { ActivityLogEntry, LogLevel, RunLogEntry } from './types'
+import type { ActivityLogEntry, LogLevel, RunLogEntry, TaskRunStatus } from './types'
 
 /** 宿主 fs 单文件 10MB 上限 → 日志走 JSONL 追加 + 条数轮转 */
 const LOG_DIR = 'logs'
@@ -370,7 +370,7 @@ export type TaskRunLogMeta = {
   startedAt: string
   finishedAt?: string
   duration: string
-  status: 'success' | 'failed' | 'running'
+  status: TaskRunStatus
   trigger: 'schedule' | 'manual'
   demo: boolean
 }
@@ -455,7 +455,7 @@ async function findRunFile(taskId: string, runId: string): Promise<string | null
 export async function finalizeTaskRunBatch(
   taskId: string,
   runId: string,
-  patch: { finishedAt: string; duration: string; status: 'success' | 'failed' },
+  patch: { finishedAt: string; duration: string; status: TaskRunStatus },
 ): Promise<void> {
   // 落点优先取进行中登记的文件；VM 重启后兜底按 runId 扫描，最后回退旧布局单文件
   const file =

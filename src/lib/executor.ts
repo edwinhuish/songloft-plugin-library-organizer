@@ -6,12 +6,18 @@
 import { invalidateHostSongsCache } from './host-songs'
 import { appendTaskRunEntries, appendTaskRunLog, finalizeTaskRunBatch } from './logger'
 import { withRunLock } from './run-lock'
-import { enqueueJob, getCurrentRun as getQueueCurrentRun, setCurrentRun } from './run-queue'
+import {
+  RunCancelledError,
+  enqueueJob,
+  getCurrentRun as getQueueCurrentRun,
+  isRunCancelled,
+  setCurrentRun,
+} from './run-queue'
 import type { QueueJob } from './run-queue'
 import { shouldAutoDisable } from './schedule-due'
 import { appendRunSummary, genId, getTasks, updateTaskById } from './storage'
 import { SUBTASK_ADAPTERS } from './subtasks'
-import type { RunLogEntry, RunTrigger, ScheduleTask } from './types'
+import type { RunLogEntry, RunTrigger, ScheduleTask, TaskRunStatus } from './types'
 
 /** 心跳窗口（scheduler 与 executor 共享）：timed 周期的触发判定窗口 */
 export const HEARTBEAT_MS = 30_000
@@ -74,12 +80,17 @@ export async function executeTaskJob(job: QueueJob<TaskRunPayload>): Promise<voi
   // 定时任务在排队期间被暂停则不再执行；手动「立即执行」仍允许运行暂停任务。
   if (trigger === 'schedule' && !task.enabled) return
   // 与批量操作共用互斥锁；队列本身串行，但锁可保护延迟删源核对等并发心跳路径。
-  const result = await withRunLock('task', () => executeTask(task, trigger, demo))
+  const result = await withRunLock('task', () => executeTask(task, trigger, demo, job.queueId))
   if (result === null) return
 }
 
 /** 执行单个任务：逐子任务推进 → 收集日志 → 写批次 → 更新 lastRunAt */
-async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolean): Promise<void> {
+async function executeTask(
+  task: ScheduleTask,
+  trigger: RunTrigger,
+  demo: boolean,
+  queueId?: string,
+): Promise<void> {
   const runId = genId('run')
   const startedAt = new Date()
   const entries: RunLogEntry[] = []
@@ -97,6 +108,7 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
     total: 0,
     startedAt: startedAt.toISOString(),
     queuedAt: undefined,
+    queueId,
   })
 
   entries.push({
@@ -143,11 +155,22 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
   }
 
   let failed = false
+  let cancelled = false
   for (let i = 0; i < subtasks.length; i++) {
     const type = subtasks[i]
     if (!task.subtasks.includes(type)) continue // 未启用项跳过（占位）
     const run = getCurrentRun()
     if (!run || run.runId !== runId) break
+    // 子任务边界检查点：用户已取消则不再开始后续子任务
+    if (isRunCancelled(runId)) {
+      cancelled = true
+      entries.push({
+        time: new Date().toISOString().slice(11, 19),
+        level: 'warn',
+        message: '已取消：停止执行后续子任务',
+      })
+      break
+    }
     run.subtaskIndex = i
     run.subtask = type
     run.subtaskDemo = task.subtaskFlags?.[type]?.demo ?? demo
@@ -167,7 +190,11 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
         settings,
         reportProgress: (patch) => {
           const current = getCurrentRun()
-          if (current && current.runId === runId) Object.assign(current, patch)
+          if (current && current.runId === runId) {
+            // 进度上报即检查点：适配器逐文件上报时在文件边界响应取消
+            if (current.cancelRequested === true) throw new RunCancelledError()
+            Object.assign(current, patch)
+          }
           void flush()
         },
         log: pushEntry,
@@ -190,6 +217,16 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
         })
       }
     } catch (err) {
+      if (err instanceof RunCancelledError) {
+        cancelled = true
+        entries.push({
+          time: new Date().toISOString().slice(11, 19),
+          level: 'warn',
+          subtask: type,
+          message: '已取消：当前子任务中断，停止执行后续子任务',
+        })
+        break
+      }
       entries.push({
         time: new Date().toISOString().slice(11, 19),
         level: 'error',
@@ -204,11 +241,11 @@ async function executeTask(task: ScheduleTask, trigger: RunTrigger, demo: boolea
   }
 
   const finishedAt = new Date()
-  const status: 'success' | 'failed' = failed ? 'failed' : 'success'
+  const status: TaskRunStatus = cancelled ? 'cancelled' : failed ? 'failed' : 'success'
   entries.push({
     time: finishedAt.toISOString().slice(11, 19),
-    level: failed ? 'error' : 'success',
-    message: failed ? '运行结束（有失败）' : '运行结束（成功）',
+    level: cancelled ? 'warn' : failed ? 'error' : 'success',
+    message: cancelled ? '运行结束（已取消）' : failed ? '运行结束（有失败）' : '运行结束（成功）',
   })
 
   setCurrentRun(null)

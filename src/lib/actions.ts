@@ -30,7 +30,7 @@ import {
 } from './music-root'
 import { validateOrganizeResults } from './organize-result'
 import { withRunLock } from './run-lock'
-import { enqueueJob, getCurrentRun, setCurrentRun } from './run-queue'
+import { enqueueJob, getCurrentRun, RunCancelledError, setCurrentRun } from './run-queue'
 import type { QueueJob } from './run-queue'
 import './scanner'
 import { genId } from './storage'
@@ -205,7 +205,7 @@ export async function executeActionJob(job: QueueJob<ActionRunPayload>): Promise
     // 否则复用子任务的适配器会收到空 Set，把目录操作误判为「选中 0 首」。
     trackPaths = buildTrackPathVariants(paths, rootAbs)
   }
-  await withRunLock('action', () => executeAction(req, paths, trackPaths, job.demo))
+  await withRunLock('action', () => executeAction(req, paths, trackPaths, job.demo, job.queueId))
 }
 
 /** 逐曲目执行；结束时写操作日志。结构对齐 executor.executeTask 的日志形态 */
@@ -214,6 +214,7 @@ async function executeAction(
   selectedPaths: string[],
   trackPaths: Set<string>,
   demo: boolean,
+  queueId?: string,
 ): Promise<void> {
   const runId = genId('act')
   const startedAt = new Date()
@@ -232,6 +233,7 @@ async function executeAction(
     startedAt: startedAt.toISOString(),
     label: actionLabel,
     actionKey: req.action,
+    queueId,
   })
   const entries: RunLogEntry[] = []
   entries.push({
@@ -241,6 +243,7 @@ async function executeAction(
   })
 
   let failed = false
+  let cancelled = false
   try {
     const subtask = ACTION_TO_SUBTASK[req.action]
     if (subtask) {
@@ -265,7 +268,11 @@ async function executeAction(
         trackPaths,
         reportProgress: (patch) => {
           const current = getCurrentRun()
-          if (current && current.runId === runId) Object.assign(current, patch)
+          if (current && current.runId === runId) {
+            // 进度上报即检查点：适配器逐文件上报时在文件边界响应取消
+            if (current.cancelRequested === true) throw new RunCancelledError()
+            Object.assign(current, patch)
+          }
         },
       })
       entries.push(...result.entries)
@@ -284,21 +291,32 @@ async function executeAction(
       if (result.some((entry) => entry.level === 'error')) failed = true
     }
   } catch (err) {
-    entries.push({
-      time: new Date().toISOString().slice(11, 19),
-      level: 'error',
-      message: `操作异常：${err instanceof Error ? err.message : String(err)}`,
-    })
-    failed = true
+    if (err instanceof RunCancelledError) {
+      cancelled = true
+      entries.push({
+        time: new Date().toISOString().slice(11, 19),
+        level: 'warn',
+        message: '已取消：批量操作中断',
+      })
+    } else {
+      entries.push({
+        time: new Date().toISOString().slice(11, 19),
+        level: 'error',
+        message: `操作异常：${err instanceof Error ? err.message : String(err)}`,
+      })
+      failed = true
+    }
   }
 
   const finishedAt = new Date()
   entries.push({
     time: finishedAt.toISOString().slice(11, 19),
-    level: failed ? 'error' : 'success',
-    message: failed
-      ? `批量操作「${ACTION_LABELS[req.action]}」结束（有失败）`
-      : `批量操作「${ACTION_LABELS[req.action]}」完成`,
+    level: cancelled ? 'warn' : failed ? 'error' : 'success',
+    message: cancelled
+      ? `批量操作「${ACTION_LABELS[req.action]}」结束（已取消）`
+      : failed
+        ? `批量操作「${ACTION_LABELS[req.action]}」结束（有失败）`
+        : `批量操作「${ACTION_LABELS[req.action]}」完成`,
   })
 
   setCurrentRun(null)
@@ -416,6 +434,8 @@ async function runStandaloneAction(
   const progress = (processed: number) => {
     const current = getCurrentRun()
     if (current && current.runId === runId) {
+      // 取消检查点：独立操作的逐曲循环经此响应取消请求
+      if (current.cancelRequested === true) throw new RunCancelledError()
       current.processed = processed
       current.total = total
     }

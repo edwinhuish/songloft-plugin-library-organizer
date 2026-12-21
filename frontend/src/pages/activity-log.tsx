@@ -50,6 +50,11 @@ const RUN_STATUS_META: Record<
   success: { label: '成功', className: 'text-primary', dot: 'bg-primary' },
   failed: { label: '失败', className: 'text-error', dot: 'bg-error' },
   running: { label: '执行中', className: 'text-foreground', dot: 'bg-muted-foreground' },
+  cancelled: {
+    label: '已取消',
+    className: 'text-amber-600 dark:text-amber-400',
+    dot: 'bg-amber-500',
+  },
 }
 
 export function ActivityLogPage() {

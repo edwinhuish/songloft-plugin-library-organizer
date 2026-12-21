@@ -9,6 +9,14 @@
 import { genId } from './storage'
 import type { CurrentRun, QueueSnapshot, QueuedRun, RunTrigger } from './types'
 
+/** 取消信号：由进度上报检查点抛出，执行器捕获后按「已取消」收尾 */
+export class RunCancelledError extends Error {
+  constructor() {
+    super('运行已取消')
+    this.name = 'RunCancelledError'
+  }
+}
+
 export type QueueJobKind = 'task' | 'action'
 
 export type QueueJob<T = unknown> = {
@@ -49,6 +57,27 @@ export function registerQueueHandler(fn: (job: QueueJob<unknown>) => Promise<voi
 
 export function getCurrentRun(): CurrentRun | null {
   return current
+}
+
+/** 用户请求取消当前执行中的运行：只打标记，实际停止由执行器在检查点响应 */
+export function requestCancelCurrentRun(): boolean {
+  if (!current) return false
+  current.cancelRequested = true
+  return true
+}
+
+/** 执行器检查点：当前运行是否已被请求取消 */
+export function isRunCancelled(runId: string): boolean {
+  return current?.runId === runId && current.cancelRequested === true
+}
+
+/** 取消一个仍在排队的作业：直接出队，尚未开始执行因此无需协作停止 */
+export function cancelQueuedJob(queueId: string): boolean {
+  const index = pending.findIndex((job) => job.queueId === queueId)
+  if (index < 0) return false
+  const [job] = pending.splice(index, 1)
+  queuedKeys.delete(job.dedupeKey)
+  return true
 }
 
 export function setCurrentRun(run: CurrentRun | null): void {

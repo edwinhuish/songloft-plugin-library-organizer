@@ -417,7 +417,7 @@ export type RunLogEntry = {
 }
 
 /** 一次运行的完整日志（含元数据头，与前端 TaskRunLog 同构） */
-export type TaskRunStatus = 'success' | 'failed' | 'running'
+export type TaskRunStatus = 'success' | 'failed' | 'running' | 'cancelled'
 
 export type RunTrigger = 'schedule' | 'manual'
 
@@ -459,6 +459,10 @@ export type CurrentRun = {
   queuePosition?: number
   /** 入队时间（等待项也有值） */
   queuedAt?: string
+  /** 关联的队列作业 id；执行中保留，供取消接口按作业寻址 */
+  queueId?: string
+  /** 用户已请求取消；执行器在各检查点（进度上报 / 子任务边界）响应并停止 */
+  cancelRequested?: boolean
 }
 
 /** 统一队列中的等待项；尚未创建 runId / 进度 */

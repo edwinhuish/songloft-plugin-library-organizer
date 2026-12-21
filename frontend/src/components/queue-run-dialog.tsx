@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, CircleAlert, LoaderCircle, Radio, ScrollText } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Ban, CheckCircle2, CircleAlert, LoaderCircle, Radio, ScrollText } from 'lucide-react'
+import { toast } from 'sonner'
 import { LEVEL_META } from '@/components/log-meta'
+import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
@@ -11,7 +13,8 @@ import {
 import { subtaskLabel } from '@/data/mock-data'
 import type { RunLogEntry, ScheduleTask, SubtaskType, TaskRunLog } from '@/data/mock-data'
 import type { CurrentRun } from '@/lib/api'
-import { fetchTaskRuns, fetchTasks } from '@/lib/api'
+import { cancelQueueRun, fetchTaskRuns, fetchTasks } from '@/lib/api'
+import { pokeQueue } from '@/lib/queue-store'
 import { cn } from '@/lib/utils'
 
 const POLL_MS = 2000
@@ -21,6 +24,7 @@ const STATUS_META: Record<TaskRunLog['status'], { label: string; className: stri
   success: { label: '成功', className: 'text-primary' },
   failed: { label: '失败', className: 'text-destructive' },
   running: { label: '执行中', className: 'text-foreground' },
+  cancelled: { label: '已取消', className: 'text-amber-600 dark:text-amber-400' },
 }
 
 /** 队列项的展示名：批量操作用后端给的 label，任务运行按来源回退 */
@@ -42,7 +46,7 @@ type BatchInfo = Pick<TaskRunLog, 'status' | 'duration' | 'startedAt' | 'finishe
 /**
  * 队列进度弹窗：点顶部队列里执行中的项弹出。
  * 上半是队列进度（整体进度：已完成子任务数 + 当前子任务分数），下半是当前批次的实时日志
- * （每 2s 轮询任务运行历史，按 runId 定位批次，自动贴底滚动）。
+ * （每 2s 轮询任务运行历史，按 runId 定位批次，最新条目在最上面）。
  */
 export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps) {
   const [entries, setEntries] = useState<RunLogEntry[]>([])
@@ -51,9 +55,22 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
   const [task, setTask] = useState<ScheduleTask | null>(null)
   /** 秒级滴答，驱动「已用时」在渲染期计算 */
   const [now, setNow] = useState(() => Date.now())
-  const listRef = useRef<HTMLDivElement>(null)
-  /** 用户滚离底部时暂停自动贴底，滚回底部附近恢复 */
-  const pinnedRef = useRef(true)
+  /** 取消请求发出中；成功与否都以队列快照回显为准 */
+  const [cancelling, setCancelling] = useState(false)
+
+  const requestCancel = async () => {
+    if (!run || cancelling) return
+    setCancelling(true)
+    try {
+      await cancelQueueRun({ queueId: run.queueId, runId: run.runId })
+      toast.success('已请求取消，将在当前文件处理后停止')
+      pokeQueue()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '取消失败')
+    } finally {
+      setCancelling(false)
+    }
+  }
 
   const runTaskId = run?.taskId ?? null
   const runRunId = run?.runId ?? null
@@ -130,17 +147,6 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
     }
   }, [runTaskId, isAction])
 
-  // 新日志到达且用户停留在底部附近时自动贴底；换目标时恢复贴底
-  useEffect(() => {
-    pinnedRef.current = true
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight })
-  }, [runRunId])
-
-  useEffect(() => {
-    if (!pinnedRef.current) return
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight })
-  }, [entries.length])
-
   const title = run ? (runLabel ?? task?.name ?? runTitle(run)) : ''
   const startedMs = runStartedAt ? new Date(runStartedAt).getTime() : 0
   const elapsedMs = live && run ? Math.max(now - startedMs, 0) : null
@@ -178,6 +184,8 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
           ? '等待日志输出…'
           : '该批次没有日志条目'
       : null
+  /** 时间线最新在最上面（全站日志约定）：轮询返回的是旧→新，渲染前整体倒序 */
+  const ordered = entries.slice().reverse()
 
   return (
     <Dialog open={Boolean(run)} onOpenChange={onOpenChange}>
@@ -185,12 +193,31 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
         aria-describedby={undefined}
         className="flex h-[min(72vh,600px)] w-[calc(100%-2rem)] max-w-[560px] flex-col gap-0 overflow-hidden p-0"
       >
-        <DialogHeader className="shrink-0 border-b border-outline-variant/50 px-6 py-4">
-          <DialogTitle className="text-[17px] leading-6">队列进度</DialogTitle>
-          <DialogDescription className="truncate text-[12px]">
-            {title}
-            {demo && ' · 演练'}
-          </DialogDescription>
+        <DialogHeader className="flex-row items-start justify-between gap-3 space-y-0 border-b border-outline-variant/50 px-6 py-4">
+          <div className="min-w-0">
+            <DialogTitle className="text-[17px] leading-6">队列进度</DialogTitle>
+            <DialogDescription className="truncate text-[12px]">
+              {title}
+              {demo && ' · 演练'}
+            </DialogDescription>
+          </div>
+          {live && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 shrink-0 gap-1.5 px-2.5 text-[12px] text-destructive hover:text-destructive"
+              disabled={cancelling || run?.cancelRequested === true}
+              onClick={() => void requestCancel()}
+            >
+              {cancelling || run?.cancelRequested === true ? (
+                <LoaderCircle className="size-3 animate-spin" strokeWidth={2.2} />
+              ) : (
+                <Ban className="size-3" strokeWidth={2.2} />
+              )}
+              {run?.cancelRequested === true ? '取消中…' : '取消任务'}
+            </Button>
+          )}
         </DialogHeader>
 
         {run && (
@@ -208,15 +235,19 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
                     <CheckCircle2 className="size-4 shrink-0 text-primary" strokeWidth={2} />
                   ) : batch?.status === 'failed' ? (
                     <CircleAlert className="size-4 shrink-0 text-destructive" strokeWidth={2} />
+                  ) : batch?.status === 'cancelled' ? (
+                    <Ban className="size-4 shrink-0 text-amber-600 dark:text-amber-400" strokeWidth={2} />
                   ) : (
                     <ScrollText className="size-4 shrink-0 text-muted-foreground" strokeWidth={2} />
                   )}
                   <span className="truncate text-[13px] font-medium">
                     {live
                       ? '正在执行'
-                      : batch
-                        ? `执行${STATUS_META[batch.status].label}`
-                        : '已结束'}
+                      : batch?.status === 'cancelled'
+                        ? '已取消'
+                        : batch
+                          ? `执行${STATUS_META[batch.status].label}`
+                          : '已结束'}
                   </span>
                 </div>
                 <div className="flex items-center gap-3 text-[11.5px] text-muted-foreground tabular-nums">
@@ -275,12 +306,6 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
               </div>
 
               <div
-                ref={listRef}
-                onScroll={() => {
-                  const el = listRef.current
-                  if (!el) return
-                  pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
-                }}
                 className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
               >
                 {logHeader ? (
@@ -292,7 +317,7 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
                   </div>
                 ) : (
                   <ol className="flex flex-col">
-                    {entries.map((entry, index) => {
+                    {ordered.map((entry, index) => {
                       const { Icon, className, label } = LEVEL_META[entry.level]
                       return (
                         <li
@@ -300,7 +325,7 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
                           className="relative pb-3.5 pl-6 last:pb-0"
                         >
                           {/* 时间线竖线独立成一列，避免被图标底色截断；最后一条不画 */}
-                          {index < entries.length - 1 && (
+                          {index < ordered.length - 1 && (
                             <span
                               aria-hidden
                               className="absolute top-4 bottom-0 left-[6.5px] w-px bg-outline-variant/60"

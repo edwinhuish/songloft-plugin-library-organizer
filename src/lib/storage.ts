@@ -361,7 +361,7 @@ export type ScheduleTaskRunSummary = {
   startedAt: string
   finishedAt?: string
   duration: string
-  status: 'success' | 'failed' | 'running'
+  status: 'success' | 'failed' | 'running' | 'cancelled'
   trigger: 'schedule' | 'manual'
   demo: boolean
   entryCount: number

@@ -222,6 +222,75 @@ async function main() {
   gates[8].resolve()
   await flush()
 
+  /* ---------- 取消：等待项出队 + 执行中标记 ---------- */
+  const holdRun = queue.enqueueJob({
+    dedupeKey: 'task:hold',
+    kind: 'task',
+    taskId: 'hold',
+    label: '取消占位任务',
+    demo: false,
+    trigger: 'manual',
+    payload: {},
+  })
+  await flush()
+  const cancelPending1 = queue.enqueueJob({
+    dedupeKey: 'act:cancel1',
+    kind: 'action',
+    taskId: 'action-cancel',
+    label: '等待中操作',
+    demo: false,
+    trigger: 'manual',
+    payload: {},
+  })
+  const cancelPending2 = queue.enqueueJob({
+    dedupeKey: 'act:cancel2',
+    kind: 'action',
+    taskId: 'action-cancel2',
+    label: '等待中操作 2',
+    demo: false,
+    trigger: 'manual',
+    payload: {},
+  })
+  await flush()
+  check(
+    '取消用例：等待项就位',
+    queue.getQueueSnapshot().pending.length === 2 && queue.getQueueSnapshot().running,
+    queue.getQueueSnapshot().pending,
+  )
+  check('取消等待项：命中并出队', queue.cancelQueuedJob(cancelPending1.queueId) === true)
+  check('重复取消同一等待项：找不到返回 false', queue.cancelQueuedJob(cancelPending1.queueId) === false)
+  snap = queue.getQueueSnapshot()
+  check(
+    '取消后等待项只剩一个',
+    snap.pending.length === 1 && snap.pending[0]?.queueId === cancelPending2.queueId,
+    snap.pending,
+  )
+  // 出队即释放 dedupeKey：同一任务可以再次入队
+  const requeued = queue.enqueueJob({ ...cancelPending1, dedupeKey: 'act:cancel1' })
+  check('取消等待项后允许重新入队', requeued.queued && !requeued.duplicate, requeued)
+  queue.cancelQueuedJob(requeued.queueId)
+
+  // 执行中的运行：requestCancelCurrentRun 只打标记，由 handler 自行响应
+  queue.setCurrentRun({ runId: holdRun.queueId })
+  check(
+    '取消执行中运行：设置标记',
+    queue.requestCancelCurrentRun() === true && queue.isRunCancelled(holdRun.queueId) === true,
+  )
+  check(
+    '取消标记可由 handler 清除后失效',
+    (() => {
+      const run = queue.getCurrentRun()
+      if (!run) return false
+      run.cancelRequested = false
+      return queue.isRunCancelled(holdRun.queueId) === false
+    })(),
+  )
+  check('非当前 runId 不视为已取消', queue.isRunCancelled('other-run') === false)
+  queue.setCurrentRun(null)
+  check('无当前运行时请求取消返回 false', queue.requestCancelCurrentRun() === false)
+  gates[9].resolve()
+  await flush()
+
   console.log(`\n${pass} passed, ${fail} failed`)
   if (fail > 0) process.exitCode = 1
 }

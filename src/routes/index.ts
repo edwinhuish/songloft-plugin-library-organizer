@@ -23,7 +23,12 @@ import {
 } from '../lib/logger'
 import { resolveMusicRoot, isSafeLibraryRelative, pathBasename } from '../lib/music-root'
 import type { QueueJob } from '../lib/run-queue'
-import { getQueueSnapshot, registerQueueHandler } from '../lib/run-queue'
+import {
+  cancelQueuedJob,
+  getQueueSnapshot,
+  registerQueueHandler,
+  requestCancelCurrentRun,
+} from '../lib/run-queue'
 import { folderId, getLibraryDiskScan, getScopedTracks, listMusicDir } from '../lib/scanner'
 import { startScheduler } from '../lib/scheduler'
 import { SCRAPE_SOURCE_DEFS, findSourceDefById } from '../lib/scrape-sources'
@@ -1150,6 +1155,36 @@ route('GET', '/api/queue', async () => {
   return jsonResponse(getQueueSnapshot())
 })
 
+// 取消运行：body.queueId 命中等待项 → 直接出队；否则若指定/当前运行执行中 → 打取消标记
+route('POST', '/api/queue/cancel', async (req) => {
+  let body: Record<string, unknown> = {}
+  try {
+    body = parseBody(req)
+  } catch {
+    body = {}
+  }
+  const queueId = typeof body.queueId === 'string' ? body.queueId : null
+  const runId = typeof body.runId === 'string' ? body.runId : null
+  if (!queueId && !runId) return jsonResponse({ error: 'queueId or runId required' }, 400)
+  const current = getCurrentRun()
+  if (runId && (!current || current.runId !== runId)) {
+    return jsonResponse({ error: 'run not active' }, 404)
+  }
+  if (queueId && cancelQueuedJob(queueId)) {
+    return jsonResponse({ cancelled: 'queued' })
+  }
+  if (!current) return jsonResponse({ error: 'run not active' }, 404)
+  if (queueId && queueId !== current.queueId) {
+    return jsonResponse({ error: 'queue item not found' }, 404)
+  }
+  if (runId && runId !== current.runId) return jsonResponse({ error: 'run not active' }, 404)
+  if (queueId && !runId && current.queueId !== queueId) {
+    return jsonResponse({ error: 'queue item not found' }, 404)
+  }
+  if (requestCancelCurrentRun()) return jsonResponse({ cancelled: 'current' })
+  return jsonResponse({ error: 'run not active' }, 404)
+})
+
 route('GET', '/api/tasks/current', async () => {
   const current = getCurrentRun()
   return jsonResponse({ current: current && !current.actionKey ? current : null })
@@ -1252,7 +1287,7 @@ route('GET', '/api/tasks/:id/runs', async (req) => {
   // 倒序返回（最新在前，与前端弹窗列表一致）
   const runs = [...summaries].reverse().map((summary) => ({
     ...summary,
-    status: summary.status as 'success' | 'failed' | 'running',
+    status: summary.status,
     entries: (entriesByRun.get(summary.id) ?? []).map(toRunLogPayload),
   }))
   // 执行中批次（status 'running'）摘要尚未落库：直接用 JSONL 批次头补进列表，
@@ -1321,7 +1356,7 @@ route('GET', '/api/logs', async (req) => {
       startedAt: string
       finishedAt?: string
       duration: string
-      status: 'success' | 'failed' | 'running'
+      status: 'success' | 'failed' | 'running' | 'cancelled'
       trigger: 'schedule' | 'manual'
       demo: boolean
       entries: { time: string; level: string; subtask?: string; message: string }[]

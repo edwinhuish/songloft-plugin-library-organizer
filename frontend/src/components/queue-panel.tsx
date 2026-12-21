@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ChevronRight, ListOrdered, LoaderCircle, Play } from 'lucide-react'
+import { Ban, ChevronRight, ListOrdered, LoaderCircle, Play, X } from 'lucide-react'
+import { toast } from 'sonner'
 import { QueueRunDialog, runTitle } from '@/components/queue-run-dialog'
 import { Button } from '@/components/ui/button'
 import {
@@ -10,7 +11,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { subtaskLabel } from '@/data/mock-data'
 import type { CurrentRun, QueuedRun } from '@/lib/api'
-import { useQueue } from '@/lib/queue-store'
+import { cancelQueueRun } from '@/lib/api'
+import { pokeQueue, useQueue } from '@/lib/queue-store'
 import { cn } from '@/lib/utils'
 
 function runStep(run: CurrentRun): string {
@@ -64,7 +66,15 @@ function QueueProgress({ run }: { run: CurrentRun }) {
   )
 }
 
-function PendingItem({ job }: { job: QueuedRun }) {
+function PendingItem({
+  job,
+  cancelling,
+  onCancel,
+}: {
+  job: QueuedRun
+  cancelling: boolean
+  onCancel: (job: QueuedRun) => void
+}) {
   return (
     <div className="flex items-center gap-2 px-3 py-2">
       <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-container text-[10px] tabular-nums text-muted-foreground">
@@ -81,6 +91,20 @@ function PendingItem({ job }: { job: QueuedRun }) {
           {job.demo ? ' · 演练' : ''}
         </p>
       </div>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
+        aria-label={`取消排队中的「${job.label}」`}
+        disabled={cancelling}
+        onClick={() => onCancel(job)}
+      >
+        {cancelling ? (
+          <LoaderCircle className="size-3 animate-spin" strokeWidth={2.2} />
+        ) : (
+          <X className="size-3.5" strokeWidth={2.2} />
+        )}
+      </Button>
     </div>
   )
 }
@@ -91,6 +115,35 @@ export function QueuePanel() {
   const [menuOpen, setMenuOpen] = useState(false)
   /** 弹窗锁定的队列项快照；null 表示弹窗关闭 */
   const [activeRun, setActiveRun] = useState<CurrentRun | null>(null)
+  /** 正在请求取消的目标：'current' = 执行中的运行，否则是排队作业的 queueId */
+  const [cancellingKey, setCancellingKey] = useState<string | null>(null)
+
+  const cancelCurrent = async (run: CurrentRun) => {
+    setCancellingKey('current')
+    try {
+      await cancelQueueRun({ queueId: run.queueId, runId: run.runId })
+      toast.success('已请求取消，将在当前文件处理后停止')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '取消失败')
+    } finally {
+      setCancellingKey(null)
+      pokeQueue()
+    }
+  }
+
+  const cancelPending = async (job: QueuedRun) => {
+    setCancellingKey(job.queueId)
+    try {
+      await cancelQueueRun({ queueId: job.queueId })
+      toast.success(`已取消排队任务「${job.label}」`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '取消失败')
+    } finally {
+      setCancellingKey(null)
+      pokeQueue()
+    }
+  }
+
   const count = queue.pending.length + (queue.current ? 1 : 0)
   // 弹窗期间轮询到同一 runId 的新快照时持续跟进；队列里已无该项则停在最后一次快照
   const shownRun =
@@ -142,10 +195,33 @@ export function QueuePanel() {
                 <p className="px-1.5 pt-1 text-[10px] text-muted-foreground">
                   点击查看进度与实时日志
                 </p>
+                <div className="flex items-center justify-between px-1.5 pt-1">
+                  <p className="text-[10px] text-muted-foreground">不需要时可取消该任务</p>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 shrink-0 gap-1 px-2 text-[11px] text-destructive hover:text-destructive"
+                    disabled={cancellingKey === 'current' || queue.current.cancelRequested === true}
+                    onClick={() => {
+                      if (queue.current) void cancelCurrent(queue.current)
+                    }}
+                  >
+                    {cancellingKey === 'current' || queue.current.cancelRequested === true ? (
+                      <LoaderCircle className="size-3 animate-spin" strokeWidth={2.2} />
+                    ) : (
+                      <Ban className="size-3" strokeWidth={2.2} />
+                    )}
+                    {queue.current.cancelRequested === true ? '取消中…' : '取消任务'}
+                  </Button>
+                </div>
               </div>
-            )}
-            {queue.pending.map((job) => (
-              <PendingItem key={job.queueId} job={job} />
+            )}            {queue.pending.map((job) => (
+              <PendingItem
+                key={job.queueId}
+                job={job}
+                cancelling={cancellingKey === job.queueId}
+                onCancel={(item) => void cancelPending(item)}
+              />
             ))}
             {count === 0 && (
               <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center text-muted-foreground">

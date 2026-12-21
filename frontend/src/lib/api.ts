@@ -621,6 +621,10 @@ export type CurrentRun = {
   actionKey?: string
   queuePosition?: number
   queuedAt?: string
+  /** 关联的队列作业 id；供取消接口按作业寻址 */
+  queueId?: string
+  /** 用户已请求取消；运行器在检查点响应后以「已取消」收尾 */
+  cancelRequested?: boolean
 }
 
 export type QueuedRun = {
@@ -750,6 +754,20 @@ export async function fetchQueue(): Promise<QueueSnapshot> {
     return { current: mockActionRun ?? mockCurrentRun, pending: [], running: false }
   }
   return request<QueueSnapshot>('GET', '/api/queue')
+}
+
+/**
+ * 取消队列运行：queueId 命中等待项 → 直接出队；否则对执行中的运行请求协作取消
+ * （运行器在进度上报 / 子任务边界响应，结束后批次状态为「已取消」）。
+ */
+export async function cancelQueueRun(target: { queueId?: string; runId?: string }): Promise<void> {
+  if (MOCK_ENABLED) {
+    // 开发预览：直接清空演示运行态，队列回到空闲
+    mockActionRun = null
+    mockCurrentRun = null
+    return
+  }
+  await request<{ cancelled: 'queued' | 'current' }>('POST', '/api/queue/cancel', target)
 }
 
 export async function createTask(

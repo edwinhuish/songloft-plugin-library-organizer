@@ -24,6 +24,7 @@ const STATUS_META: Record<TaskRunLog['status'], { label: string; className: stri
   success: { label: '成功', className: 'text-primary' },
   failed: { label: '失败', className: 'text-destructive' },
   running: { label: '执行中', className: 'text-foreground' },
+  cancelled: { label: '已取消', className: 'text-amber-600 dark:text-amber-400' },
 }
 
 const POLL_MS = 2000
@@ -163,6 +164,7 @@ export function TaskRunLogDialog({ task, onOpenChange }: TaskRunLogDialogProps) 
                           batch.status === 'success' && 'bg-primary',
                           batch.status === 'failed' && 'bg-destructive',
                           batch.status === 'running' && 'bg-muted-foreground',
+                          batch.status === 'cancelled' && 'bg-amber-500',
                         )}
                       />
                       <span className="truncate text-[12px] font-medium tabular-nums">

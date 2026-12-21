@@ -1269,7 +1269,7 @@ export type TaskRunLog = {
   /** 结束时间；仍在运行时为空 */
   finishedAt?: string
   duration: string
-  status: 'success' | 'failed' | 'running'
+  status: 'success' | 'failed' | 'running' | 'cancelled'
   entries: RunLogEntry[]
 }
 
