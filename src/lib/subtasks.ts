@@ -213,7 +213,24 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
     entries.push(entry('info', 'organize', `整理路径模板：${rawTemplate}`))
   }
 
-  const items = locals
+  // 音乐洗版先于整理执行：同曲多版本在整理前按规则择优处置，避免批内目标撞名
+  // 导致整理冲突；演练模式同样按预测劣版过滤，保证预览与实际执行口径一致。
+  let scopedLocals = locals
+  if (ctx.settings.songWash === true) {
+    const wash = await washScopedSongs(ctx, locals, rootAbs)
+    entries.push(...wash.entries)
+    if (wash.disposedIds.size > 0) {
+      scopedLocals = locals.filter((song) => !wash.disposedIds.has(song.id))
+    }
+  }
+  if (scopedLocals.length === 0) {
+    return {
+      entries: [...entries, entry('info', 'organize', '所有待整理歌曲均由音乐洗版处置，跳过整理')],
+    }
+  }
+  ctx.reportProgress({ subtask: 'organize', processed: 0, total: scopedLocals.length })
+
+  const items = scopedLocals
     .map((song) => {
       const originalName = pathBasename(song.file_path)
       const filename = resolveOrganizeFileName(
@@ -278,7 +295,7 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
     const results = await songloft.songs.organize(items)
     // organize 已变更路径：失效宿主歌曲缓存，后续子任务读到最新路径
     invalidateHostSongsCache()
-    const songsById = new Map(locals.map((song) => [song.id, song]))
+    const songsById = new Map(scopedLocals.map((song) => [song.id, song]))
     const summary = validateOrganizeResults(items, songsById, results, rootAbs)
     entries.push(
       entry(
@@ -314,12 +331,6 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
     }
     ctx.reportProgress({ processed: results.length })
 
-    // 音乐洗版：整理完成后对同曲多版本按规则择优，处置劣版
-    if (ctx.settings.songWash === true) {
-      const wash = await washScopedSongs(ctx, locals, rootAbs)
-      entries.push(...wash)
-    }
-
     return { entries, failed: summary.failed > 0 && summary.ok === 0 }
   } catch (err) {
     return {
@@ -341,16 +352,17 @@ async function washScopedSongs(
   ctx: SubtaskContext,
   locals: Song[],
   rootAbs: string | null,
-): Promise<RunLogEntry[]> {
+): Promise<{ entries: RunLogEntry[]; disposedIds: Set<number> }> {
   const entries: RunLogEntry[] = []
+  const disposedIds = new Set<number>()
   if (!rootAbs) {
     entries.push(entry('warn', 'organize', '音乐洗版：无法确认音乐根目录，跳过'))
-    return entries
+    return { entries, disposedIds }
   }
   const groups = groupWashCandidates(locals)
   if (groups.length === 0) {
     entries.push(entry('info', 'organize', '音乐洗版：范围内没有同曲多版本，无需处理'))
-    return entries
+    return { entries, disposedIds }
   }
 
   const settings = ctx.settings as SongWashSettings
@@ -380,6 +392,9 @@ async function washScopedSongs(
       await new Promise<void>((resolve) => setTimeout(resolve, 0))
       continue
     }
+    // 判定为劣版的歌曲不再参与整理（演练按预测、实际即使处置失败也排除，
+    // 避免再次触发批内目标撞名；失败项留在原位等待下次重试）
+    for (const loser of losers) disposedIds.add(loser.id)
     if (ctx.demo) {
       entries.push(
         entry(
@@ -479,7 +494,7 @@ async function washScopedSongs(
     }
   }
 
-  return entries
+  return { entries, disposedIds }
 }
 
 /* ---------- 切割 CUE 音轨（ffmpeg 按 INDEX 01 逐轨拆分） ---------- */
