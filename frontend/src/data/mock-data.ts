@@ -1784,7 +1784,7 @@ export const activityLogs: ActivityLogEntry[] = [
    ============================================================ */
 
 /** 关于页展示的版本号：插件版本与 plugin.json 一致，服务端版本对齐最低宿主要求 */
-export const PLUGIN_VERSION = '0.3.0'
+export const PLUGIN_VERSION = '0.5.0'
 export const SERVER_VERSION = '1.3.0'
 /** 宿主机上用于格式转换 / CUE 切割的 ffmpeg 版本 */
 export const FFMPEG_VERSION = '6.1.2'
