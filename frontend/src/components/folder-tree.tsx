@@ -313,7 +313,7 @@ function TreeNode({
                 <span className="leading-tight">
                   <span className="block text-[12.5px] font-medium">清理空文件夹</span>
                   <span className="block text-[10.5px] text-muted-foreground">
-                    删除该目录范围内的空目录
+                    按清理范围处理该目录范围内的空文件夹
                   </span>
                 </span>
               </DropdownMenuItem>

@@ -971,6 +971,20 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
   ],
   'clean-dirs': [
     {
+      kind: 'radio',
+      key: 'target',
+      label: '清理范围',
+      hint: '选择要清理的目录范围',
+      options: ['全空文件夹', '没有音乐文件的文件夹', '仅输出日志'],
+      optionHints: {
+        全空文件夹: '仅删除完全不含任何文件的空目录',
+        没有音乐文件的文件夹:
+          '删除不含音频文件的目录，其中的封面、歌词、日志等非音频文件也会一并移除',
+        仅输出日志: '只扫描并输出候选目录日志，不删除任何文件或目录',
+      },
+      defaultValue: '全空文件夹',
+    },
+    {
       kind: 'tags',
       key: 'excludedDirs',
       label: '排除目录',

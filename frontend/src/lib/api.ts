@@ -985,7 +985,7 @@ export async function runBatchActionApi(input: {
       scrape: '联网检索',
       organize: '整理文件',
       duplicate: '重复文件检查',
-      clean: '清理文件夹',
+      clean: '清理空文件夹',
       convert: '格式转换',
       replace: '替换文本',
       index: '同步曲库',

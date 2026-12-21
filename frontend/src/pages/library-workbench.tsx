@@ -647,7 +647,7 @@ export function LibraryWorkbenchPage() {
     const params = buildBatchActionParams(BATCH_ACTION_SETTINGS[action] ?? [], values)
     // 未显式勾选曲目时，控制栏按所选文件夹提交；不能只依赖当前可见曲目，
     // 否则搜索过滤、分页或目录未完全加载会缩小实际处理范围。
-    // 只有「清理文件夹」「同步曲库」按目录而非按曲目执行，其它操作传目录会被忽略。
+    // 只有「清理空文件夹」「同步曲库」按目录而非按曲目执行，其它操作传目录会被忽略。
     if (!tracksSelected && (action === 'clean' || action === 'index')) {
       params.folderPaths = selectedFolders.map((folder) => folder.path)
       params.folderExcludedDirs = excludedDirs.map((rel) => `music://${rel}`)
@@ -750,7 +750,11 @@ export function LibraryWorkbenchPage() {
       toast.success(result.queued === false ? '操作已在队列中' : '操作已加入队列', {
         description:
           result.message ??
-          `${demo ? '演练：' : ''}对目录「${folderName}」执行${ACTIONS.find((item) => item.key === action)?.label ?? action}`,
+          `${demo ? '演练：' : ''}对目录「${folderName}」执行${
+            action === 'clean'
+              ? '清理空文件夹'
+              : (ACTIONS.find((item) => item.key === action)?.label ?? action)
+          }`,
       })
       pokeQueue()
     } catch (err) {
@@ -1083,8 +1087,8 @@ export function LibraryWorkbenchPage() {
             Record<BatchActionKey, { label: string; hint: string; icon: LucideIcon }>
           > = {
             clean: {
-              label: '清理文件夹',
-              hint: '递归删除该目录范围内所有空文件夹，不删除任何音乐文件；删除后无法撤销',
+              label: '清理空文件夹',
+              hint: '按「清理范围」处理该目录范围内的空文件夹，不删除音乐文件',
               icon: FolderMinus,
             },
             index: {
@@ -1108,7 +1112,16 @@ export function LibraryWorkbenchPage() {
               confirm={(values) => {
                 const details = [`影响范围：目录「${folderFileAction.name}」`]
                 if (folderFileAction.action === 'clean') {
-                  details.push('将递归删除该目录范围内所有空文件夹，删除后无法撤销')
+                  const target = typeof values.target === 'string' ? values.target : '全空文件夹'
+                  if (target === '仅输出日志') return null
+                  if (target === '没有音乐文件的文件夹') {
+                    details.push(
+                      '清理范围：没有音乐文件的文件夹（其中的封面、歌词、日志等非音频文件会一并移除）',
+                    )
+                  } else {
+                    details.push('清理范围：全空文件夹（仅删除完全不含任何文件的空目录）')
+                  }
+                  details.push('删除后无法撤销')
                   const excluded = values.excludedDirs
                   const excludedList =
                     Array.isArray(excluded) && excluded.every((item) => typeof item === 'string')
@@ -1136,7 +1149,10 @@ export function LibraryWorkbenchPage() {
                   title: `确认对目录「${folderFileAction.name}」执行「${folderMeta.label}」？`,
                   description:
                     folderFileAction.action === 'clean'
-                      ? '空目录将被删除且无法撤销，请确认后再继续。'
+                      ? typeof values.target === 'string' &&
+                        values.target === '没有音乐文件的文件夹'
+                        ? '不含音频文件的目录及其中非音频文件将被删除且无法撤销，请确认后再继续。'
+                        : '空目录将被删除且无法撤销，请确认后再继续。'
                       : '请确认范围后再继续。',
                   details,
                   confirmLabel: '确认执行',

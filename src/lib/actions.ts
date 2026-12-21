@@ -74,7 +74,7 @@ const ACTION_LABELS: Record<BatchActionKey, string> = {
   scrape: '联网检索',
   organize: '整理文件',
   duplicate: '重复检查',
-  clean: '清理文件夹',
+  clean: '清理空文件夹',
   convert: '格式转换',
   replace: '替换文本',
   index: '同步曲库',
@@ -122,7 +122,7 @@ export async function runBatchAction(req: RunActionRequest): Promise<RunActionRe
   if (!(req.action in ACTION_LABELS)) {
     return { ok: true, started: false, message: `未知操作类型：${req.action}` }
   }
-  // 「清理文件夹」与目录树/控制栏的「同步曲库」可以只选目录、不选曲目
+  // 「清理空文件夹」与目录树/控制栏的「同步曲库」可以只选目录、不选曲目
   const folderPaths =
     (req.action === 'clean' || req.action === 'index') && Array.isArray(req.params?.folderPaths)
       ? (req.params!.folderPaths as unknown[]).filter((p): p is string => typeof p === 'string')

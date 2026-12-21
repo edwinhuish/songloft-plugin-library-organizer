@@ -1647,7 +1647,7 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
   return { entries }
 }
 
-/* ---------- 清理空文件夹（与批量操作「清理文件夹」共用 ./clean-dirs） ---------- */
+/* ---------- 清理空文件夹（与批量操作「清理空文件夹」共用 ./clean-dirs） ---------- */
 
 const cleanDirsAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
@@ -1684,7 +1684,10 @@ const cleanDirsAdapter: SubtaskAdapter = async (ctx) => {
         (p): p is string => typeof p === 'string',
       )
     : []
-  const removeNonMusic = ctx.settings.target === '无音乐文件的文件夹'
+  const target = typeof ctx.settings.target === 'string' ? ctx.settings.target : '全空文件夹'
+  // 兼容历史值「无音乐文件的文件夹」；未配置时默认「全空文件夹」
+  const removeNonMusic = target === '没有音乐文件的文件夹' || target === '无音乐文件的文件夹'
+  const logOnly = target === '仅输出日志'
   const log = (level: 'info' | 'success' | 'warn' | 'error', message: string) => {
     const item = entry(level, 'clean-dirs', message)
     entries.push(item)
@@ -1696,6 +1699,7 @@ const cleanDirsAdapter: SubtaskAdapter = async (ctx) => {
     excludedDirs,
     folderExcludedDirs,
     removeNonMusic,
+    logOnly,
     rootAbs,
     demo: ctx.demo,
     log,
