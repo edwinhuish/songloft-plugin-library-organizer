@@ -40,8 +40,18 @@ type AppShellProps = {
   children: ReactNode
 }
 
-/** 折叠→展开所需的呼吸余量：补上 nav 与竖线展开后多出的两个 flex gap（16px）+ 缓冲 */
-const NAV_FIT_MARGIN = 24
+/** bar 内相邻 flex 子项的 gap（对应 gap-2） */
+const BAR_GAP = 8
+
+/** 展开态下的固定子项：品牌 + 竖线 + 导航 + 队列 + 主题切换（共 5 项，间隔 5 个 gap） */
+const EXPANDED_FIXED_ITEMS = 5
+
+function outerWidth(el: HTMLElement): number {
+  const style = getComputedStyle(el)
+  const marginLeft = Number.parseFloat(style.marginLeft) || 0
+  const marginRight = Number.parseFloat(style.marginRight) || 0
+  return el.getBoundingClientRect().width + marginLeft + marginRight
+}
 
 export function AppShell({
   page,
@@ -52,46 +62,59 @@ export function AppShell({
 }: AppShellProps) {
   const { theme, toggleTheme } = useTheme()
   const barRef = useRef<HTMLDivElement>(null)
-  const measureRef = useRef<HTMLElement>(null)
+  const brandRef = useRef<HTMLDivElement>(null)
+  const dividerRef = useRef<HTMLSpanElement>(null)
+  const navRef = useRef<HTMLElement>(null)
+  const queueRef = useRef<HTMLDivElement>(null)
+  const themeRef = useRef<HTMLDivElement>(null)
   const [navFits, setNavFits] = useState(() => window.innerWidth >= 1024)
   // ref 必须与 state 初始一致，否则「初始折叠但实际放得下」的路径会卡死在折叠态
   const navFitsRef = useRef(navFits)
 
-  // 折叠时机按 header 实际空间动态判定，不再绑定 lg: 断点：
-  // 展开态内容溢出即折叠；折叠态去掉 nav/竖线后仍留有 NAV_FIT_MARGIN 余量才展开。
+  // 折叠时机按 header 实际空间动态判定，不再绑定 lg: 断点。
+  // 展开态与折叠态共用同一套「展开所需总宽」计算，避免两套判据在临界宽度来回翻面导致闪烁。
   useEffect(() => {
     const bar = barRef.current
     if (!bar) return
     const recalc = () => {
-      const navWidth = measureRef.current?.offsetWidth ?? 0
-      if (!navWidth) return
-      if (navFitsRef.current) {
-        if (bar.scrollWidth > bar.clientWidth) {
-          navFitsRef.current = false
-          setNavFits(false)
-        }
-        return
-      }
-      // 折叠态 scrollWidth 被钳制为 clientWidth，测不出剩余空隙；改用子元素自然宽求和
-      // （弹性 flex 子项的自然需求宽计 0，测量副本与隐藏子项排除）估算真实占用。
-      const GAP = 8
-      const kids = (Array.from(bar.children) as HTMLElement[]).filter(
-        (el) => el !== measureRef.current && el.offsetWidth > 0,
-      )
-      const natural =
-        kids.reduce(
-          (s, el) => (getComputedStyle(el).flexGrow === '0' ? s + el.offsetWidth : s),
-          0,
-        ) +
-        Math.max(0, kids.length - 1) * GAP
-      if (natural + navWidth + NAV_FIT_MARGIN <= bar.clientWidth) {
-        navFitsRef.current = true
-        setNavFits(true)
+      const brand = brandRef.current
+      const divider = dividerRef.current
+      const nav = navRef.current
+      const queue = queueRef.current
+      const themeControl = themeRef.current
+      if (!brand || !divider || !nav || !queue || !themeControl) return
+
+      // 折叠态下竖线 / 导航 / 主题控件仍以 absolute + invisible 留在 DOM 中，宽度可测，
+      // 因此两种状态都能按同一份「展开所需宽度」判定，不再用 scrollWidth 溢出另算一套。
+      const required =
+        outerWidth(brand) +
+        outerWidth(divider) +
+        outerWidth(nav) +
+        outerWidth(queue) +
+        outerWidth(themeControl) +
+        EXPANDED_FIXED_ITEMS * BAR_GAP
+      const barStyle = getComputedStyle(bar)
+      const padding =
+        (Number.parseFloat(barStyle.paddingLeft) || 0) +
+        (Number.parseFloat(barStyle.paddingRight) || 0)
+      const fits = required + padding <= bar.clientWidth
+      if (fits !== navFitsRef.current) {
+        navFitsRef.current = fits
+        setNavFits(fits)
       }
     }
     const ro = new ResizeObserver(recalc)
     ro.observe(bar)
-    for (const child of Array.from(bar.children)) ro.observe(child)
+    for (const el of [
+      brandRef.current,
+      dividerRef.current,
+      navRef.current,
+      queueRef.current,
+      themeRef.current,
+    ]) {
+      if (el) ro.observe(el)
+    }
+    recalc()
     return () => ro.disconnect()
   }, [])
 
@@ -101,7 +124,7 @@ export function AppShell({
       <header className="fixed inset-x-0 top-0 z-40 h-14 border-b border-outline-variant/40 bg-surface-low/95 backdrop-blur-xl">
         <div ref={barRef} className="flex h-full items-center gap-2 px-3 sm:px-4">
           {/* 品牌 */}
-          <div className="flex shrink-0 items-center gap-2.5">
+          <div ref={brandRef} className="flex shrink-0 items-center gap-2.5">
             <span className="grid size-9 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground elevation-1">
               <Disc3 className="size-[18px]" strokeWidth={1.9} />
             </span>
@@ -114,14 +137,23 @@ export function AppShell({
           </div>
 
           <span
+            ref={dividerRef}
             className={cn(
               'mx-1 h-6 w-px shrink-0 bg-outline-variant/60',
-              navFits ? 'block' : 'hidden',
+              navFits ? 'block' : 'pointer-events-none invisible absolute left-0 top-0 block',
             )}
           />
 
           {/* 桌面端导航：宽度足够时显示，放不下整体折叠进汉堡 */}
-          <nav className={cn('shrink-0 items-center gap-1', navFits ? 'flex' : 'hidden')}>
+          <nav
+            ref={navRef}
+            aria-hidden={!navFits}
+            inert={!navFits}
+            className={cn(
+              'flex w-max shrink-0 items-center gap-1',
+              !navFits && 'pointer-events-none invisible absolute left-0 top-0',
+            )}
+          >
             {NAV_ITEMS.map((item) => {
               const active = page === item.key
               return (
@@ -156,30 +188,20 @@ export function AppShell({
             })}
           </nav>
 
-          {/* 导航宽度测量副本：常驻 DOM 但不布局不显示，仅供 recalc 读取 offsetWidth */}
-          <nav
-            ref={measureRef}
-            aria-hidden
-            inert
-            className="pointer-events-none absolute left-0 top-0 invisible flex items-center gap-1"
-          >
-            {NAV_ITEMS.map((item) => (
-              <span key={item.key} className="flex items-center gap-2 rounded-full px-3.5 py-2">
-                <item.icon className="size-[17px] shrink-0" strokeWidth={1.8} />
-                <span className="text-[13px] font-medium whitespace-nowrap">{item.label}</span>
-              </span>
-            ))}
-          </nav>
-
           <div className="flex-1" />
 
-          <QueuePanel />
+          <div ref={queueRef} className="flex shrink-0">
+            <QueuePanel />
+          </div>
 
           {/* 桌面端主题切换：跟随导航同开合，避免窄窗口下唯一入口落入汉堡 */}
           <div
+            ref={themeRef}
+            aria-hidden={!navFits}
+            inert={!navFits}
             className={cn(
-              'shrink-0 rounded-full bg-surface-container p-1',
-              navFits ? 'block' : 'hidden',
+              'block w-max shrink-0 rounded-full bg-surface-container p-1',
+              !navFits && 'pointer-events-none invisible absolute left-0 top-0',
             )}
           >
             <div className="grid grid-cols-2 gap-1">
