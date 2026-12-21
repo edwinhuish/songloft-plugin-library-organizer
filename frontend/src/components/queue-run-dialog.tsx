@@ -236,7 +236,10 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
                   ) : batch?.status === 'failed' ? (
                     <CircleAlert className="size-4 shrink-0 text-destructive" strokeWidth={2} />
                   ) : batch?.status === 'cancelled' ? (
-                    <Ban className="size-4 shrink-0 text-amber-600 dark:text-amber-400" strokeWidth={2} />
+                    <Ban
+                      className="size-4 shrink-0 text-amber-600 dark:text-amber-400"
+                      strokeWidth={2}
+                    />
                   ) : (
                     <ScrollText className="size-4 shrink-0 text-muted-foreground" strokeWidth={2} />
                   )}
@@ -305,9 +308,7 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
                 </p>
               </div>
 
-              <div
-                className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
-              >
+              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
                 {logHeader ? (
                   <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
                     <span className="grid size-10 place-items-center rounded-full bg-surface-container text-muted-foreground">

@@ -215,7 +215,8 @@ export function QueuePanel() {
                   </Button>
                 </div>
               </div>
-            )}            {queue.pending.map((job) => (
+            )}{' '}
+            {queue.pending.map((job) => (
               <PendingItem
                 key={job.queueId}
                 job={job}
