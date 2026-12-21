@@ -55,7 +55,7 @@ import { invalidateFolderPaths } from '@/lib/use-folder-paths'
 import { cn } from '@/lib/utils'
 
 const ROW_GRID =
-  'grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.45fr)_64px_minmax(0,1.15fr)_136px_minmax(0,1.5fr)_112px] lg:items-center lg:gap-2'
+  'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-2 lg:grid-cols-[minmax(0,1.45fr)_64px_minmax(0,1.15fr)_136px_minmax(0,1.5fr)_112px] lg:gap-2'
 
 /** 清单未返回时的稳定空数组，避免每次渲染都产生新引用 */
 const NO_TASKS: ScheduleTask[] = []
@@ -241,32 +241,24 @@ export function ScheduledTasksPage() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-[1280px] flex-col gap-4 p-3 pb-10 sm:p-4 sm:pb-16 md:p-6">
-        {/* 标题 */}
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-[22px] leading-7 font-medium tracking-tight">刮削任务</h1>
-            <p className="mt-1 text-[12.5px] text-muted-foreground">
-              按周期自动扫描执行目录，按子任务设定的顺序依次运行
-            </p>
+        {/* 概览：汇总行右侧放「新建任务」 */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-2">
+            <SummaryChip icon={CalendarClock} label={`${displayTasks.length} 个任务`} />
+            <SummaryChip
+              icon={Power}
+              label={`${enabledCount} 个已启用`}
+              tone={enabledCount > 0 ? 'active' : 'muted'}
+            />
+            <SummaryChip
+              icon={Clock3}
+              label={nextRun ? `下一次触发 · ${formatRunTime(nextRun)}` : '暂无即将触发的任务'}
+            />
           </div>
           <Button onClick={openCreate} className="gap-1.5">
             <Plus className="size-4" />
             新建任务
           </Button>
-        </div>
-
-        {/* 概览 */}
-        <div className="flex flex-wrap gap-2">
-          <SummaryChip icon={CalendarClock} label={`${displayTasks.length} 个任务`} />
-          <SummaryChip
-            icon={Power}
-            label={`${enabledCount} 个已启用`}
-            tone={enabledCount > 0 ? 'active' : 'muted'}
-          />
-          <SummaryChip
-            icon={Clock3}
-            label={nextRun ? `下一次触发 · ${formatRunTime(nextRun)}` : '暂无即将触发的任务'}
-          />
         </div>
 
         {/* 最近一次刷新失败时提示，已有数据仍照常展示（避免清空列表） */}
@@ -347,7 +339,7 @@ export function ScheduledTasksPage() {
                 )}
               >
                 {/* 任务名称 */}
-                <div className="min-w-0">
+                <div className="order-1 min-w-0 lg:order-none">
                   <p className="flex items-center gap-2 truncate text-[13.5px] font-medium">
                     <span className="truncate">{task.name}</span>
                     {!task.enabled && (
@@ -362,7 +354,7 @@ export function ScheduledTasksPage() {
                 </div>
 
                 {/* 启用状态（仅开关，状态文案由开关本体与行首「已暂停」标签表达） */}
-                <div className="flex items-center gap-2">
+                <div className="order-2 flex items-center gap-2 lg:order-none">
                   <span className="text-[11px] text-muted-foreground lg:hidden">启用状态</span>
                   <Switch
                     checked={task.enabled}
@@ -371,52 +363,55 @@ export function ScheduledTasksPage() {
                   />
                 </div>
 
-                {/* 执行目录 */}
-                <div className="flex min-w-0 items-start gap-1.5">
-                  <span className="mt-0.5 text-[11px] text-muted-foreground lg:hidden">目录</span>
-                  <FolderOpen className="mt-px hidden size-3.5 shrink-0 text-muted-foreground lg:block" />
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="truncate font-mono text-[11.5px] text-muted-foreground">
-                        {task.directory}
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">{task.directory}</TooltipContent>
-                  </Tooltip>
-                </div>
+                {/* 目录 / 周期 / 子任务：窄于 lg 时合并为一行自动换行，避免每项独占一行、右侧大片留白 */}
+                <div className="order-4 col-span-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 lg:contents">
+                  {/* 执行目录 */}
+                  <div className="flex min-w-0 items-start gap-1.5">
+                    <span className="mt-0.5 text-[11px] text-muted-foreground lg:hidden">目录</span>
+                    <FolderOpen className="mt-px hidden size-3.5 shrink-0 text-muted-foreground lg:block" />
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="truncate font-mono text-[11.5px] text-muted-foreground">
+                          {task.directory}
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent side="top">{task.directory}</TooltipContent>
+                    </Tooltip>
+                  </div>
 
-                {/* 执行周期 */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-muted-foreground lg:hidden">周期</span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 text-[11.5px]">
-                    <Clock3 className="size-3" strokeWidth={2} />
-                    <span className="truncate">{describeSchedule(task.schedule)}</span>
-                  </span>
-                  <span className="font-mono text-[10.5px] text-muted-foreground/80">
-                    {scheduleToCron(task.schedule) || '自定义周期'}
-                  </span>
-                </div>
+                  {/* 执行周期 */}
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-muted-foreground lg:hidden">周期</span>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 text-[11.5px]">
+                      <Clock3 className="size-3" strokeWidth={2} />
+                      <span className="truncate">{describeSchedule(task.schedule)}</span>
+                    </span>
+                    <span className="font-mono text-[10.5px] text-muted-foreground/80">
+                      {scheduleToCron(task.schedule) || '自定义周期'}
+                    </span>
+                  </div>
 
-                {/* 子任务 */}
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="text-[11px] text-muted-foreground lg:hidden">子任务</span>
-                  {task.subtasks.map((type) => {
-                    const Icon = SUBTASK_ICONS[type]
-                    const label = subtaskLabel(type)
-                    return (
-                      <span
-                        key={type}
-                        className="inline-flex items-center gap-1 rounded-md border border-outline-variant/60 bg-surface-low px-1.5 py-0.5 text-[11px] text-foreground/85"
-                      >
-                        <Icon className="size-3 text-primary" strokeWidth={1.9} />
-                        <span>{label}</span>
-                      </span>
-                    )
-                  })}
+                  {/* 子任务 */}
+                  <div className="flex min-w-0 flex-wrap items-center gap-1">
+                    <span className="text-[11px] text-muted-foreground lg:hidden">子任务</span>
+                    {task.subtasks.map((type) => {
+                      const Icon = SUBTASK_ICONS[type]
+                      const label = subtaskLabel(type)
+                      return (
+                        <span
+                          key={type}
+                          className="inline-flex items-center gap-1 rounded-md border border-outline-variant/60 bg-surface-low px-1.5 py-0.5 text-[11px] text-foreground/85"
+                        >
+                          <Icon className="size-3 text-primary" strokeWidth={1.9} />
+                          <span>{label}</span>
+                        </span>
+                      )
+                    })}
+                  </div>
                 </div>
 
                 {/* 操作 */}
-                <div className="flex items-center justify-end gap-0.5">
+                <div className="order-3 flex items-center justify-end gap-0.5 lg:order-none">
                   {currentRun?.taskId === task.id ? (
                     <span
                       role="status"
@@ -481,10 +476,6 @@ export function ScheduledTasksPage() {
             ))
           )}
         </div>
-
-        <p className="px-1 text-[11px] text-muted-foreground">
-          共 5 种周期类型可选 · 任务配置由插件后端持久化，按周期由服务端自动调度执行
-        </p>
       </div>
 
       <TaskRunLogDialog task={logTask} onOpenChange={(open) => !open && setLogTask(null)} />
