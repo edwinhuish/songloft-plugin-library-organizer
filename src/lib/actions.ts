@@ -9,7 +9,7 @@ import { listMusicFilesRecursively } from './copy-files'
 import { folderItemsToActionPaths } from './folder-scope'
 import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
 import { recordLibraryChanges } from './library-sync'
-import { logActivity } from './logger'
+import { appendTaskRunEntries, appendTaskRunLog, finalizeTaskRunBatch, logActivity } from './logger'
 import {
   buildTrackPathVariants,
   commandPathError,
@@ -33,9 +33,9 @@ import { withRunLock } from './run-lock'
 import { enqueueJob, getCurrentRun, RunCancelledError, setCurrentRun } from './run-queue'
 import type { QueueJob } from './run-queue'
 import './scanner'
-import { genId } from './storage'
+import { appendRunSummary, genId } from './storage'
 import { SUBTASK_ADAPTERS } from './subtasks'
-import type { RunLogEntry, ScheduleTask } from './types'
+import type { RunLogEntry, ScheduleTask, TaskRunStatus } from './types'
 
 /** 批量操作类型（与前端 BatchActionKey 对齐；子任务映射见 ACTION_TO_SUBTASK） */
 export type BatchActionKey =
@@ -219,10 +219,11 @@ async function executeAction(
   const runId = genId('act')
   const startedAt = new Date()
   const trackCount = selectedPaths.length
+  const logTaskId = `action-${req.action}`
   const actionLabel =
     trackCount === 0 ? `${ACTION_LABELS[req.action]} · 目录操作` : label(req.action, trackCount)
   setCurrentRun({
-    taskId: `action-${req.action}`,
+    taskId: logTaskId,
     runId,
     demo,
     trigger: 'manual',
@@ -241,6 +242,41 @@ async function executeAction(
     level: 'info',
     message: `批量操作「${ACTION_LABELS[req.action]}」开始（${trackCount} 首${demo ? '，演练' : ''}）`,
   })
+
+  // 运行开始即落批次头（status 'running'）：队列弹窗轮询 /api/tasks/:id/runs
+  // 立即拿到执行中批次与实时日志（与 executor.executeTask 同构）。
+  try {
+    await appendTaskRunLog(logTaskId, entries, {
+      id: runId,
+      taskId: logTaskId,
+      startedAt: startedAt.toISOString(),
+      duration: '—',
+      status: 'running',
+      trigger: 'manual',
+      demo,
+    })
+  } catch {
+    // 日志写失败不影响批量操作执行
+  }
+
+  // 流式冲刷：1 秒节流 + 结束时强制；串行链保证追加顺序与 entries 一致。
+  let flushed = entries.length
+  let lastFlushAt = 0
+  let flushChain: Promise<void> = Promise.resolve()
+  const flush = (force = false): Promise<void> => {
+    if (flushed >= entries.length) return flushChain
+    if (!force && Date.now() - lastFlushAt < 1000) return flushChain
+    lastFlushAt = Date.now()
+    const delta = entries.slice(flushed)
+    flushed = entries.length
+    flushChain = flushChain.then(() => appendTaskRunEntries(logTaskId, runId, delta))
+    return flushChain
+  }
+  // 适配器逐条日志回调：实时收集并节流写入
+  const pushEntry = (logEntry: RunLogEntry) => {
+    entries.push(logEntry)
+    void flush()
+  }
 
   let failed = false
   let cancelled = false
@@ -273,7 +309,9 @@ async function executeAction(
             if (current.cancelRequested === true) throw new RunCancelledError()
             Object.assign(current, patch)
           }
+          void flush()
         },
+        log: pushEntry,
       })
       entries.push(...result.entries)
       if (result.failed) failed = true
@@ -285,8 +323,9 @@ async function executeAction(
         demo,
         runId,
         req.params ?? {},
+        pushEntry,
       )
-      entries.push(...result)
+      // 独立操作已通过 pushEntry 实时入 entries，这里只做失败判定，避免重复记录
       // 独立操作用日志表达逐曲失败；只要出现 error，整次运行就不能报「完成/成功」。
       if (result.some((entry) => entry.level === 'error')) failed = true
     }
@@ -320,6 +359,31 @@ async function executeAction(
   })
 
   setCurrentRun(null)
+
+  // 冲刷剩余日志 + 回填批次头 + 摘要（taskId 用 action-<key>，结束后 /api/tasks/:id/runs 仍可取）
+  const duration = humanDuration(finishedAt.getTime() - startedAt.getTime())
+  const status: TaskRunStatus = cancelled ? 'cancelled' : failed ? 'failed' : 'success'
+  try {
+    await flush(true)
+    await finalizeTaskRunBatch(logTaskId, runId, {
+      finishedAt: finishedAt.toISOString(),
+      duration,
+      status,
+    })
+    await appendRunSummary({
+      id: runId,
+      taskId: logTaskId,
+      startedAt: startedAt.toISOString(),
+      finishedAt: finishedAt.toISOString(),
+      duration,
+      status,
+      trigger: 'manual',
+      demo,
+      entryCount: entries.length,
+    })
+  } catch {
+    // 日志写失败不影响操作日志与结果
+  }
 
   // 操作可能改过磁盘/数据库：失效宿主歌曲缓存，保证前端紧随其后的刷新读到最新状态
   invalidateHostSongsCache()
@@ -356,6 +420,12 @@ async function executeAction(
 
 function label(action: BatchActionKey, count: number): string {
   return `${ACTION_LABELS[action]}（${count} 首）`
+}
+
+function humanDuration(ms: number): string {
+  const s = Math.round(ms / 1000)
+  if (s < 60) return `${s} 秒`
+  return `${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, '0')} 秒`
 }
 
 /* ============================================================
@@ -425,6 +495,7 @@ async function runStandaloneAction(
   demo: boolean,
   runId: string,
   params: Record<string, unknown>,
+  onEntry?: (entry: RunLogEntry) => void,
 ): Promise<RunLogEntry[]> {
   const entries: RunLogEntry[] = []
   const list = selectedPaths.map(normalizePath)
@@ -442,7 +513,9 @@ async function runStandaloneAction(
   }
 
   const log = (level: RunLogEntry['level'], message: string) => {
-    entries.push({ time: new Date().toISOString().slice(11, 19), level, message })
+    const item: RunLogEntry = { time: new Date().toISOString().slice(11, 19), level, message }
+    entries.push(item)
+    onEntry?.(item)
   }
 
   // 选中路径的匹配变体（绝对/相对/music://），用于过滤宿主歌曲
@@ -931,11 +1004,7 @@ async function runStandaloneAction(
     }
 
     default:
-      entries.push({
-        time: new Date().toISOString().slice(11, 19),
-        level: 'error',
-        message: `操作未实现：${action}`,
-      })
+      log('error', `操作未实现：${action}`)
   }
   return entries
 }

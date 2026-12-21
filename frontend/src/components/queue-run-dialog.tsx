@@ -94,9 +94,9 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
     return () => window.clearInterval(timer)
   }, [live])
 
-  // 实时日志：轮询运行历史并按 runId 对齐批次；批量操作没有运行历史，跳过
+  // 实时日志：轮询运行历史并按 runId 对齐批次（批量操作以 action-<key> 为 taskId 同样落盘）
   useEffect(() => {
-    if (!runTaskId || !runRunId || isAction) return
+    if (!runTaskId || !runRunId) return
     let cancelled = false
     const load = () => {
       fetchTaskRuns(runTaskId)
@@ -128,7 +128,7 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [runTaskId, runRunId, isAction])
+  }, [runTaskId, runRunId])
 
   // 任务名与子任务总数：打开时取一次任务清单即可，运行期间不会变
   useEffect(() => {
@@ -176,14 +176,7 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
   const stepLabel = run?.subtask ? subtaskLabel(run.subtask as SubtaskType) : '准备中'
   const demo = (run?.subtaskDemo ?? run?.demo) === true
 
-  const logHeader =
-    entries.length === 0
-      ? isAction
-        ? '批量操作不产生实时日志，完成后可在日志页查看结果'
-        : live
-          ? '等待日志输出…'
-          : '该批次没有日志条目'
-      : null
+  const logHeader = entries.length === 0 ? (live ? '等待日志输出…' : '该批次没有日志条目') : null
   /** 时间线最新在最上面（全站日志约定）：轮询返回的是旧→新，渲染前整体倒序 */
   const ordered = entries.slice().reverse()
 

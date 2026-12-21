@@ -1688,10 +1688,10 @@ const cleanDirsAdapter: SubtaskAdapter = async (ctx) => {
   // 兼容历史值「无音乐文件的文件夹」；未配置时默认「全空文件夹」
   const removeNonMusic = target === '没有音乐文件的文件夹' || target === '无音乐文件的文件夹'
   const logOnly = target === '仅输出日志'
+  // 逐条日志出口：任务/批量操作运行时实时流入批次；无 log 时回落本地收集
+  const emit = ctx.log ?? ((e: RunLogEntry) => entries.push(e))
   const log = (level: 'info' | 'success' | 'warn' | 'error', message: string) => {
-    const item = entry(level, 'clean-dirs', message)
-    entries.push(item)
-    ctx.log?.(item)
+    emit(entry(level, 'clean-dirs', message))
   }
   ctx.reportProgress({ subtask: 'clean-dirs', processed: 0, total: 1 })
   await runCleanDirs({
