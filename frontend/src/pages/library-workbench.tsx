@@ -344,7 +344,7 @@ export function LibraryWorkbenchPage() {
   const tracksLoading = includedDirs.length > 0 && tracks.key !== trackRequestKey
   // 目录树只在「重新扫描」或整队完成后重扫；勾选文件夹只影响曲目列表，
   // 右上角按钮的刷新动画只跟树加载走，不被曲目扫描触发
-  const treeLoading = treeState.key !== reloadKey
+  const treeLoading = treeState.status === 'loading' || treeState.key !== reloadKey
 
   useEffect(() => {
     if (includedDirs.length === 0) return
@@ -857,6 +857,7 @@ export function LibraryWorkbenchPage() {
         <aside className="flex max-h-[46vh] shrink-0 flex-col overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1 md:max-h-none md:w-[280px] lg:w-[320px]">
           <FolderTree
             root={tree}
+            initialLoading={treeState.status === 'loading'}
             selection={folderSelection}
             onToggle={toggleFolder}
             onSelectAll={selectAllFolders}

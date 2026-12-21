@@ -13,6 +13,7 @@ import {
   ListTree,
   Loader2,
   MoreVertical,
+  RefreshCw,
   Replace,
   Scissors,
   Sparkles,
@@ -84,6 +85,8 @@ type FolderTreeProps = {
   onExpand: (node: FolderNode) => void
   /** 正在加载子目录的节点 id */
   loadingIds: string[]
+  /** 首次扫描曲库目录中：内容区显示加载动画而不是空白 */
+  initialLoading?: boolean
   /** 目录级操作入口：clean=清理空文件夹，index=同步曲库，其余为对该目录内音乐执行；rel 为相对曲库根的目录路径 */
   onFolderAction: (action: BatchActionKey, rel: string, folderName: string) => void
 }
@@ -97,6 +100,7 @@ export function FolderTree({
   effectiveCount,
   onExpand,
   loadingIds,
+  initialLoading = false,
   onFolderAction,
 }: FolderTreeProps) {
   // 默认展开根节点与它的一级子目录：用户一眼能看到主要分类，深层目录按需展开
@@ -145,22 +149,29 @@ export function FolderTree({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-        {/* 不渲染「音乐」聚合根：根的一级子目录（downloads/favorite/music）直接作为顶层 */}
-        {(root.children ?? []).map((child) => (
-          <TreeNode
-            key={child.id}
-            root={root}
-            node={child}
-            depth={0}
-            selection={selection}
-            expanded={expanded}
-            onToggle={onToggle}
-            onToggleExpand={toggleExpand}
-            onExpand={onExpand}
-            loading={loading}
-            onFolderAction={onFolderAction}
-          />
-        ))}
+        {initialLoading ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+            <RefreshCw className="size-5 animate-spin text-muted-foreground" strokeWidth={1.6} />
+            <p className="text-[11.5px] text-muted-foreground">正在扫描曲库目录…</p>
+          </div>
+        ) : (
+          /* 不渲染「音乐」聚合根：根的一级子目录（downloads/favorite/music）直接作为顶层 */
+          (root.children ?? []).map((child) => (
+            <TreeNode
+              key={child.id}
+              root={root}
+              node={child}
+              depth={0}
+              selection={selection}
+              expanded={expanded}
+              onToggle={onToggle}
+              onToggleExpand={toggleExpand}
+              onExpand={onExpand}
+              loading={loading}
+              onFolderAction={onFolderAction}
+            />
+          ))
+        )}
       </div>
 
       <div className="border-t border-outline-variant/50 px-4 py-3">
