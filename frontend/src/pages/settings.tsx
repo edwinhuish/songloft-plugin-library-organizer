@@ -5,6 +5,8 @@ import {
   Database,
   Disc3,
   Fingerprint,
+  FolderSearch,
+  HardDrive,
   Info,
   KeyRound,
   Loader2,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { SettingsFields } from '@/components/settings-fields'
+import { StatChip } from '@/components/stat-chip'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { MultiSelect } from '@/components/ui/multi-select'
@@ -51,8 +54,8 @@ import type {
   SourceTestResult,
   SpotifyCustomOptions,
 } from '@/lib/api'
-import { useLibraryStats } from '@/lib/use-library-stats'
-import { cn } from '@/lib/utils'
+import { invalidateLibraryStats, useLibraryStats } from '@/lib/use-library-stats'
+import { cn, formatBytes } from '@/lib/utils'
 
 const STORAGE_KEY = 'media-library-settings'
 
@@ -249,7 +252,12 @@ export function SettingsPage() {
   const [acoustidKey, setAcoustidKey] = useState('')
   // 曲库统计独立拉取（模块缓存 + 操作完成后失效刷新）：bootstrap 只回配置与版本。
   // 磁盘概况（文件夹/待整理）延后拉取，不让整库遍历挤占首屏配置请求
-  const { stats: remoteStats, disk: remoteDisk, loaded: statsLoaded } = useLibraryStats()
+  const {
+    stats: remoteStats,
+    disk: remoteDisk,
+    loaded: statsLoaded,
+    refreshing: statsRefreshing,
+  } = useLibraryStats()
   const statsState = buildStats(remoteStats)
   /** AcoustID 密钥测试状态与最近一次结论 */
   const [acoustidTesting, setAcoustidTesting] = useState(false)
@@ -477,52 +485,76 @@ export function SettingsPage() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-[1600px] flex-col gap-5 p-3 pb-10 sm:p-4 sm:pb-16 md:p-6">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-[22px] leading-7 font-medium tracking-tight">设置</h1>
-            <p className="mt-1 text-[12.5px] text-muted-foreground">
-              网络检索源、声纹识别与曲库整体状况；改动即时生效
-              {MOCK_ENABLED ? '并保存在当前浏览器' : '并同步到插件后端'}
-            </p>
+        {/* 后台保存反馈：进行中/失败/重试（串行链，见 enqueueSave） */}
+        {saveStatus !== 'idle' && (
+          <div
+            className={cn(
+              'flex shrink-0 items-center gap-2 self-start rounded-full border px-3 py-1.5 text-[12px]',
+              saveStatus === 'saving'
+                ? 'border-outline-variant/60 bg-surface-lowest text-muted-foreground'
+                : 'border-destructive/30 bg-destructive/5 text-destructive',
+            )}
+          >
+            {saveStatus === 'saving' ? (
+              <>
+                <Loader2 className="size-3.5 animate-spin" />
+                <span>保存中…</span>
+              </>
+            ) : (
+              <>
+                <span>部分设置保存失败</span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-[12px]"
+                  onClick={() => {
+                    const retry = lastSaveRef.current
+                    if (retry) enqueueSave(retry)
+                  }}
+                >
+                  重试
+                </Button>
+              </>
+            )}
           </div>
-          {/* 后台保存反馈：进行中/失败/重试（串行链，见 enqueueSave） */}
-          {saveStatus !== 'idle' && (
-            <div
-              className={cn(
-                'flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-[12px]',
-                saveStatus === 'saving'
-                  ? 'border-outline-variant/60 bg-surface-lowest text-muted-foreground'
-                  : 'border-destructive/30 bg-destructive/5 text-destructive',
-              )}
-            >
-              {saveStatus === 'saving' ? (
-                <>
-                  <Loader2 className="size-3.5 animate-spin" />
-                  <span>保存中…</span>
-                </>
-              ) : (
-                <>
-                  <span>部分设置保存失败</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-[12px]"
-                    onClick={() => {
-                      const retry = lastSaveRef.current
-                      if (retry) enqueueSave(retry)
-                    }}
-                  >
-                    重试
-                  </Button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
+        )}
 
         {/* 曲库概况（首屏概览：轻量聚合，响应恒快） */}
         <section className="flex flex-col gap-2.5">
           <SectionTitle icon={Database} title="曲库统计" hint="由宿主歌曲表实时聚合" />
+          {/* 曲库汇总：沿用工作台原来的胶囊样式与「重新扫描」入口 */}
+          <div className="flex flex-wrap items-center gap-2">
+            <StatChip icon={Music2} label={stats ? `${stats.trackCount} 首歌曲` : '歌曲数统计中'} />
+            <StatChip
+              icon={FolderSearch}
+              label={
+                remoteDisk && remoteDisk.folderCount !== null
+                  ? `${remoteDisk.folderCount} 个文件夹`
+                  : '文件夹统计中'
+              }
+            />
+            <StatChip
+              icon={HardDrive}
+              label={
+                stats
+                  ? `${formatBytes(stats.totalSizeBytes)} / ${stats.albumCount} 张专辑`
+                  : '大小统计中'
+              }
+            />
+            <button
+              type="button"
+              onClick={() => invalidateLibraryStats({ refreshDisk: true })}
+              disabled={statsRefreshing}
+              title="重新扫描曲库"
+              className="inline-flex items-center gap-1.5 rounded-full border border-outline-variant/60 bg-surface-container px-3 py-1.5 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+            >
+              <RefreshCw
+                className={cn('size-3.5', statsRefreshing && 'animate-spin')}
+                strokeWidth={1.8}
+              />
+              {statsRefreshing ? '扫描中' : '重新扫描'}
+            </button>
+          </div>
           {stats ? (
             <>
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -1676,6 +1708,7 @@ function buildStats(remoteStats: LibraryStatsSummary | null) {
     albumCount: remoteStats.albumCount,
     artistCount: remoteStats.artistCount,
     formatBreakdown: Object.entries(remoteStats.formatCounts).sort((a, b) => b[1] - a[1]),
+    totalSizeBytes: remoteStats.totalSizeBytes,
     totalSize:
       remoteStats.totalSizeBytes > 0
         ? `${totalGb >= 1 ? totalGb.toFixed(2) : (totalGb * 1024).toFixed(0)}${totalGb >= 1 ? ' GB' : ' MB'}`

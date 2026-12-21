@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ChangeEvent, ComponentType, KeyboardEvent } from 'react'
+import type { ChangeEvent, KeyboardEvent } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import {
   Disc3,
   FileWarning,
   FolderMinus,
   FolderSearch,
-  HardDrive,
   Image,
   ListFilter,
   ListTree,
@@ -43,7 +42,7 @@ import type { FolderSelection } from '@/lib/folder-selection'
 import { findFolder, sumTrackSizeMb } from '@/lib/library'
 import { onQueueComplete, pokeQueue } from '@/lib/queue-store'
 import { invalidateFolderPaths } from '@/lib/use-folder-paths'
-import { invalidateLibraryStats, useLibraryStats } from '@/lib/use-library-stats'
+import { invalidateLibraryStats } from '@/lib/use-library-stats'
 import { cn } from '@/lib/utils'
 
 /** 曲库尚未加载时的空树，让渲染逻辑不必到处判空 */
@@ -56,13 +55,6 @@ const EMPTY_SELECTION = new Set<string>()
 /** music:// 路径 → 相对曲库根的路径（后端按相对路径扫描） */
 function relOf(path: string): string {
   return path.startsWith('music://') ? path.slice('music://'.length) : path
-}
-
-/** 字节数转可读大小（右上角整库统计用） */
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
-  return `${Math.max(Math.round(bytes / 1024), 0)} KB`
 }
 
 /**
@@ -342,9 +334,6 @@ export function LibraryWorkbenchPage() {
   }, [])
   const tracksLoaded = tracks.key === trackRequestKey && tracks.status === 'ready'
   const tracksLoading = includedDirs.length > 0 && tracks.key !== trackRequestKey
-  // 目录树只在「重新扫描」或整队完成后重扫；勾选文件夹只影响曲目列表，
-  // 右上角按钮的刷新动画只跟树加载走，不被曲目扫描触发
-  const treeLoading = treeState.status === 'loading' || treeState.key !== reloadKey
 
   useEffect(() => {
     if (includedDirs.length === 0) return
@@ -768,10 +757,6 @@ export function LibraryWorkbenchPage() {
 
   const selectedSize = useMemo(() => sumTrackSizeMb(selectedTracks), [selectedTracks])
   const formatSize = (mb: number | null) => (mb === null ? '—' : `${mb.toFixed(1)} MB`)
-  // 右上角固定展示整库概览，不随文件夹勾选变化；轻量统计立即拉取，
-  // 文件夹数需整库遍历（延后拉取、走模块级缓存 hook）
-  const { stats: libraryStats, disk: libraryDisk } = useLibraryStats()
-
   const headerTitle =
     selectedFolders.length === 0
       ? '尚未选择文件夹'
@@ -806,54 +791,6 @@ export function LibraryWorkbenchPage() {
         'flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-3 transition-[padding] duration-300 sm:p-4 md:overflow-y-auto md:p-6',
       )}
     >
-      {/* 页面标题 */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-[22px] leading-7 font-medium tracking-tight">曲库工作台</h1>
-          <p className="mt-1 text-[12.5px] text-muted-foreground">
-            按文件夹浏览音乐库，勾选曲目后使用批量工具处理
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <StatChip
-            icon={Music2}
-            label={libraryStats ? `${libraryStats.trackCount} 首歌曲` : '歌曲数统计中'}
-          />
-          <StatChip
-            icon={FolderSearch}
-            label={
-              libraryDisk && libraryDisk.folderCount !== null
-                ? `${libraryDisk.folderCount} 个文件夹`
-                : '文件夹统计中'
-            }
-          />
-          <StatChip
-            icon={HardDrive}
-            label={
-              libraryStats
-                ? `${formatBytes(libraryStats.totalSizeBytes)} / ${libraryStats.albumCount} 张专辑`
-                : '大小统计中'
-            }
-          />
-          <button
-            type="button"
-            onClick={() => {
-              invalidateLibraryStats({ refreshDisk: true })
-              setReloadKey((key) => key + 1)
-            }}
-            disabled={treeLoading}
-            title="重新扫描曲库"
-            className="inline-flex items-center gap-1.5 rounded-full border border-outline-variant/60 bg-surface-container px-3 py-1.5 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
-          >
-            <RefreshCw
-              className={cn('size-3.5', treeLoading && 'animate-spin')}
-              strokeWidth={1.8}
-            />
-            {treeLoading ? '扫描中' : '重新扫描'}
-          </button>
-        </div>
-      </div>
-
       {/* 桌面端也允许整页滚动：播放器客户端等矮视口下，两栏区保住 400px 最小高度，
           列表区表头/表脚不会被裁掉，放不下时页面出滚动条而不是静默截断 */}
       <div className="flex flex-col gap-4 md:min-h-[400px] md:flex-1 md:flex-row">
@@ -1172,21 +1109,6 @@ export function LibraryWorkbenchPage() {
           )
         })()}
     </div>
-  )
-}
-
-function StatChip({
-  icon: Icon,
-  label,
-}: {
-  icon: ComponentType<{ className?: string; strokeWidth?: number }>
-  label: string
-}) {
-  return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-outline-variant/60 bg-surface-container px-3 py-1.5 text-[11.5px] text-muted-foreground">
-      <Icon className="size-3.5" strokeWidth={1.8} />
-      <span className="tabular-nums">{label}</span>
-    </span>
   )
 }
 

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   CalendarClock,
   Download,
+  Ellipsis,
   FileWarning,
   RefreshCw,
   ScrollText,
@@ -21,7 +22,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { subtaskLabel } from '@/data/mock-data'
 import type { ActivityLogEntry, RunLogLevel } from '@/data/mock-data'
 import { clearActivityLogsApi, clearTaskLogs, fetchActivityLogs, fetchTaskLogs } from '@/lib/api'
@@ -202,37 +209,6 @@ export function ActivityLogPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col p-3 sm:p-4 md:p-6 lg:gap-3">
-      {/* 标题 */}
-      <div className="flex shrink-0 flex-wrap items-end justify-between gap-3 pb-4">
-        <div>
-          <h1 className="text-[22px] leading-7 font-medium tracking-tight">日志</h1>
-          <p className="mt-1 text-[12.5px] text-muted-foreground">
-            曲库工作台的操作记录，与定时任务每次执行的完整日志
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="outline" size="sm" onClick={exportLogs} disabled={exportDisabled}>
-                <Download className="size-4" />
-                导出
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">把当前筛选结果下载为文本文件</TooltipContent>
-          </Tooltip>
-          <Button
-            variant="outline"
-            size="sm"
-            className="text-destructive hover:text-destructive"
-            onClick={() => setPendingClear(section)}
-            disabled={totalRows.length === 0}
-          >
-            <Trash2 className="size-4" />
-            清空
-          </Button>
-        </div>
-      </div>
-
       {/* 分区切换 + 搜索 + 级别筛选 */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 pb-4">
         <div className="flex rounded-full bg-surface-container p-1">
@@ -326,11 +302,40 @@ export function ActivityLogPage() {
           )}
         >
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-outline-variant/50 bg-surface-lowest elevation-1">
-            <p className="shrink-0 border-b border-outline-variant/40 bg-surface-low px-4 py-2 text-[10.5px] font-medium tracking-wide text-muted-foreground uppercase">
-              {filtering
-                ? `筛选出 ${items.length} 次执行`
-                : `${SECTION_META[section].label} · ${items.length} 次执行`}
-            </p>
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-outline-variant/40 bg-surface-low px-4 py-1.5">
+              <p className="min-w-0 truncate text-[10.5px] font-medium tracking-wide text-muted-foreground uppercase">
+                {filtering
+                  ? `筛选出 ${items.length} 次执行`
+                  : `${SECTION_META[section].label} · ${items.length} 次执行`}
+              </p>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7 shrink-0 text-muted-foreground"
+                    aria-label="日志操作"
+                  >
+                    <Ellipsis className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={exportLogs} disabled={exportDisabled}>
+                    <Download className="size-4" />
+                    导出
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onSelect={() => setPendingClear(section)}
+                    disabled={totalRows.length === 0}
+                  >
+                    <Trash2 className="size-4" />
+                    清空
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
             <div className="min-h-0 w-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
               {loading ? (
                 <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
