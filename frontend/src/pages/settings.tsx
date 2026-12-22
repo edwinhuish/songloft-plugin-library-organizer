@@ -15,11 +15,20 @@ import {
   Server,
   Settings2,
   Sparkles,
+  Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { SettingsFields } from '@/components/settings-fields'
 import { StatChip } from '@/components/stat-chip'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { MultiSelect } from '@/components/ui/multi-select'
 import { Switch } from '@/components/ui/switch'
@@ -29,7 +38,9 @@ import type { ScrapeSource, SettingValue, SubtaskSettings } from '@/data/mock-da
 import {
   apiMode,
   fetchBootstrap,
+  fetchWashedSummaryApi,
   MOCK_ENABLED,
+  purgeWashedApi,
   saveAcoustIdKeyApi,
   saveCredentialsApi,
   saveSettingsApi,
@@ -53,6 +64,7 @@ import type {
   SourceOptions,
   SourceTestResult,
   SpotifyCustomOptions,
+  WashedSummary,
 } from '@/lib/api'
 import { invalidateLibraryStats, useLibraryStats } from '@/lib/use-library-stats'
 import { cn, formatBytes } from '@/lib/utils'
@@ -245,6 +257,11 @@ export function SettingsPage() {
   /** bootstrap 返回的真实数据（版本号/源清单/同步批次） */
   const [remote, setRemote] = useState<BootstrapResponse | null>(null)
   const [retryingSyncId, setRetryingSyncId] = useState<string | null>(null)
+  /** 洗版回收区（_washed）概况与清空状态 */
+  const [washed, setWashed] = useState<WashedSummary | null>(null)
+  const [washedLoading, setWashedLoading] = useState(false)
+  const [purgeOpen, setPurgeOpen] = useState(false)
+  const [purging, setPurging] = useState(false)
   /** 单源连通性测试状态（key=源 id） */
   const [testing, setTesting] = useState<Record<string, boolean>>({})
   const [testResults, setTestResults] = useState<Record<string, SourceTestResult>>({})
@@ -319,6 +336,22 @@ export function SettingsPage() {
         toast.error('无法连接插件后端', {
           description: err instanceof Error ? err.message : '检索源与设置暂不可用',
         })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // 洗版回收区（_washed）概况：仅宿主模式下拉取（mock/开发态无后端，跳过）
+  useEffect(() => {
+    if (apiMode !== 'host') return
+    let cancelled = false
+    fetchWashedSummaryApi()
+      .then((summary) => {
+        if (!cancelled) setWashed(summary)
+      })
+      .catch(() => {
+        // 后端不可用时不展示回收区数据，不打断设置页
       })
     return () => {
       cancelled = true
@@ -482,6 +515,40 @@ export function SettingsPage() {
 
   /** AcoustID 反查是否开启（关闭时 key 输入仅作留存，不影响运行） */
 
+  /** 重新统计 _washed 回收区概况 */
+  const loadWashed = async () => {
+    if (apiMode !== 'host') return
+    setWashedLoading(true)
+    try {
+      setWashed(await fetchWashedSummaryApi())
+    } catch {
+      // 保留上次统计，不打断设置页
+    } finally {
+      setWashedLoading(false)
+    }
+  }
+
+  /** 清空 _washed（二次确认后调用，不可恢复） */
+  const runPurgeWashed = async () => {
+    setPurging(true)
+    try {
+      const r = await purgeWashedApi()
+      toast.success('已清空 _washed 回收区', {
+        description: `删除 ${r.removedFiles} 个文件、${r.removedDirs} 个目录${
+          r.failed ? `，${r.failed} 项失败` : ''
+        }`,
+      })
+      setPurgeOpen(false)
+      await loadWashed()
+    } catch (err) {
+      toast.error('清空 _washed 失败', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setPurging(false)
+    }
+  }
+
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-[1600px] flex-col gap-5 p-3 pb-10 sm:p-4 sm:pb-16 md:p-6">
@@ -611,6 +678,89 @@ export function SettingsPage() {
             </div>
           )}
         </section>
+
+        {/* 洗版回收区（_washed） */}
+        {apiMode === 'host' && (
+          <section className="flex flex-col gap-2.5">
+            <SectionTitle
+              icon={Trash2}
+              title="洗版回收区（_washed）"
+              hint="音乐洗版默认把劣版移到这里，可随时恢复；确认无用后可手动清空"
+            />
+            <div className="rounded-2xl border border-outline-variant/50 bg-surface-lowest p-4 elevation-1">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatChip
+                    icon={FolderSearch}
+                    label={
+                      washedLoading
+                        ? '回收区统计中'
+                        : !washed || !washed.exists
+                          ? '回收区为空'
+                          : `${washed.files} 个文件`
+                    }
+                  />
+                  {washed?.exists && (
+                    <StatChip icon={HardDrive} label={formatBytes(washed.bytes)} />
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={washedLoading}
+                    onClick={() => void loadWashed()}
+                  >
+                    <RefreshCw className={cn('h-3.5 w-3.5', washedLoading && 'animate-spin')} />
+                    刷新
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={purging || !washed?.exists || washed.files === 0}
+                    onClick={() => setPurgeOpen(true)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    清空 _washed
+                  </Button>
+                </div>
+              </div>
+              <p className="mt-2 text-[11.5px] text-muted-foreground">
+                仅清理音乐库根目录下 <span className="font-mono text-foreground/80">_washed</span>{' '}
+                内的文件，不触及曲库其他位置；清空后不可恢复。
+              </p>
+            </div>
+
+            <Dialog open={purgeOpen} onOpenChange={setPurgeOpen}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>确认清空 _washed 回收区？</DialogTitle>
+                  <DialogDescription>
+                    将永久删除回收区内 {washed?.files ?? 0} 个文件（
+                    {formatBytes(washed?.bytes ?? 0)}），操作不可恢复。
+                  </DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setPurgeOpen(false)} disabled={purging}>
+                    取消
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    onClick={() => void runPurgeWashed()}
+                    disabled={purging}
+                  >
+                    {purging ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" />
+                    )}
+                    确认清空
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </section>
+        )}
 
         {/* 网络检索源（含声纹识别） */}
         <section className="flex flex-col gap-2.5">

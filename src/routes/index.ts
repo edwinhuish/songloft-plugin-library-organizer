@@ -78,6 +78,7 @@ import type {
   SourceOptionsMap,
   VoiceprintSettings,
 } from '../lib/types'
+import { purgeWashed, scanWashed } from '../lib/washed'
 
 /** 路由依赖（main.ts 注入探测函数与 provider 同步，避免循环依赖） */
 export type RouteDeps = {
@@ -1337,6 +1338,29 @@ route('POST', '/api/actions', async (req) => {
 
 route('GET', '/api/actions/current', async () => {
   return jsonResponse({ current: getActionCurrentRun() })
+})
+
+/* ---------- 洗版回收区（_washed） ---------- */
+
+route('GET', '/api/washed', async () => {
+  return jsonResponse(await scanWashed())
+})
+
+route('POST', '/api/washed/purge', async (req) => {
+  const body = parseBody(req) as { demo?: unknown }
+  const demo = body.demo === true
+  const result = await purgeWashed({ demo })
+  if (!demo) {
+    await logActivity({
+      level: result.failed > 0 ? 'warn' : 'success',
+      source: '系统',
+      message:
+        result.failed > 0
+          ? `清空 _washed 回收区：删除 ${result.removedFiles} 个文件、${result.removedDirs} 个目录，${result.failed} 项失败`
+          : `清空 _washed 回收区：删除 ${result.removedFiles} 个文件、${result.removedDirs} 个目录`,
+    })
+  }
+  return jsonResponse(result)
 })
 
 route('GET', '/api/logs', async (req) => {

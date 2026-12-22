@@ -196,6 +196,29 @@ export async function retryLibrarySyncApi(id: string): Promise<LibrarySyncBatch>
   return data.batch
 }
 
+/** 洗版回收区（_washed）概况 */
+export type WashedSummary = {
+  exists: boolean
+  files: number
+  dirs: number
+  bytes: number
+}
+
+export type WashedPurgeResult = {
+  removedFiles: number
+  removedDirs: number
+  failed: number
+}
+
+export async function fetchWashedSummaryApi(): Promise<WashedSummary> {
+  return await request<WashedSummary>('GET', '/api/washed')
+}
+
+/** 清空 _washed；demo=true 只统计不删除 */
+export async function purgeWashedApi(demo?: boolean): Promise<WashedPurgeResult> {
+  return await request<WashedPurgeResult>('POST', '/api/washed/purge', { demo: demo ?? false })
+}
+
 export type SourceCredentials = {
   cookie?: string
   clientId?: string
