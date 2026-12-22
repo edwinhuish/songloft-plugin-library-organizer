@@ -16,6 +16,7 @@ export type SongWashSettings = {
   bitrateRule?: string
   sampleRule?: string
   nameRule?: string
+  /** 劣版处置方式；缺省（或任何非「删除」值）按「移动」到 _washed 处理 */
   deleteStrategy?: string
 }
 

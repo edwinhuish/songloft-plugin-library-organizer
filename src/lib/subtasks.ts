@@ -366,7 +366,9 @@ async function washScopedSongs(
   }
 
   const settings = ctx.settings as SongWashSettings
-  const moveMode = settings.deleteStrategy === '移动'
+  // 默认策略为「移动」到 _washed（可恢复）；只有显式选择「删除」才真正删盘。
+  // 旧任务/旧快照没有 deleteStrategy 字段时，也按「移动」处理，避免升级后误删。
+  const moveMode = settings.deleteStrategy !== '删除'
   entries.push(
     entry(
       'info',

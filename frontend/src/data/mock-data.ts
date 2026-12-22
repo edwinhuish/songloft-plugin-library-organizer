@@ -928,7 +928,7 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
       hint: '劣版处置方式：「删除」直接移除文件，「移动」移入曲库根的 _washed 目录',
       group: '音乐洗版',
       options: ['删除', '移动'],
-      defaultValue: '删除',
+      defaultValue: '移动',
     },
   ],
   index: [
@@ -1211,7 +1211,7 @@ export const initialTasks: ScheduleTask[] = [
         bitrateRule: '删除较小比特率',
         sampleRule: '不判断',
         nameRule: '不判断',
-        deleteStrategy: '删除',
+        deleteStrategy: '移动',
       },
     },
     lastRun: '今天 02:00 成功',

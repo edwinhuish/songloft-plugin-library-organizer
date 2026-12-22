@@ -56,6 +56,7 @@ const LOSER = song({
 function makeHost(songs) {
   const storage = new Map()
   const removed = []
+  const renamed = []
   const organizeCalls = []
   const previewCalls = []
   let fetchCalls = 0
@@ -122,7 +123,9 @@ function makeHost(songs) {
       unlink: async (uri) => {
         removed.push(String(uri))
       },
-      rename: async () => {},
+      rename: async (from, to) => {
+        renamed.push([String(from), String(to)])
+      },
       readdir: async () => [],
     },
   }
@@ -135,6 +138,7 @@ function makeHost(songs) {
   return {
     host,
     removed,
+    renamed,
     organizeCalls,
     previewCalls,
     getFetchCalls: () => fetchCalls,
@@ -281,6 +285,26 @@ async function main() {
         /target conflicts with song/.test(text),
       { calls: h.previewCalls, text },
     )
+  }
+
+  // 5. 默认策略 = 移动：未显式指定 deleteStrategy 时，劣版应移入 _washed 而非删除
+  {
+    const h = makeHost([KEEP, LOSER])
+    currentHost = h.host
+    globalThis.songloft = h.host
+    const SUBTASK_ADAPTERS = loadAdapter()
+
+    const noStrategy = { ...baseSettings }
+    delete noStrategy.deleteStrategy
+    const result = await SUBTASK_ADAPTERS.organize(makeCtx({ demo: false, settings: noStrategy }))
+    const text = result.entries.map((e) => e.message).join('\n')
+    check('默认策略：不删除任何文件', h.removed.length === 0, h.removed)
+    check(
+      '默认策略：劣版被移动到 _washed',
+      h.renamed.length === 1 && /_washed/.test(h.renamed[0][1]),
+      h.renamed,
+    )
+    check('默认策略：日志显示移动劣版', /移动劣版到 _washed/.test(text), text)
   }
 
   Module._load = originalLoad
