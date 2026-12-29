@@ -336,6 +336,82 @@ async function main() {
     JSON.stringify(creds),
   )
 
+  /* ---------- 配置与刮削任务跨重装保留 ---------- */
+
+  // 写入后模拟「卸载重装」：普通 storage 全部清空，persistentStorage 保留
+  await storage.setGeneralSettings({ scrapeTimeout: 12, demoByDefault: true })
+  await storage.setSourceOptionsMap({ netease: { timeoutSec: 9, retries: 2, cache: true } })
+  await storage.setTasks([
+    {
+      id: 'task-1',
+      name: '夜间刮削',
+      enabled: true,
+      directory: '/music/华语',
+      demo: false,
+      subtasks: ['scrape'],
+      subtaskOrder: ['scrape'],
+      subtaskSettings: { scrape: { matchMode: '严格' } },
+      schedule: { kind: 'daily', time: '02:00' },
+      lastRunAt: null,
+    },
+  ])
+  data.clear()
+  const settingsAfterReinstall = await storage.getGeneralSettings()
+  check(
+    '通用设置重装后保留',
+    settingsAfterReinstall.scrapeTimeout === 12 && settingsAfterReinstall.demoByDefault === true,
+    JSON.stringify(settingsAfterReinstall),
+  )
+  const optionsAfterReinstall = await storage.getSourceOptionsMap()
+  check(
+    '每源选项重装后保留',
+    optionsAfterReinstall.netease?.timeoutSec === 9 && optionsAfterReinstall.netease?.retries === 2,
+    JSON.stringify(optionsAfterReinstall),
+  )
+  const tasksAfterReinstall = await storage.getTasksStrict()
+  check(
+    '刮削任务重装后原样保留',
+    tasksAfterReinstall.length === 1 &&
+      tasksAfterReinstall[0].id === 'task-1' &&
+      tasksAfterReinstall[0].name === '夜间刮削' &&
+      tasksAfterReinstall[0].directory === '/music/华语' &&
+      tasksAfterReinstall[0].schedule.time === '02:00' &&
+      JSON.stringify(tasksAfterReinstall[0].subtaskSettings) ===
+        JSON.stringify({ scrape: { matchMode: '严格' } }),
+    JSON.stringify(tasksAfterReinstall),
+  )
+
+  // 旧版本普通 storage 里的配置与任务：升级后首次读取迁入 persistent 并删旧键
+  persistentData.clear()
+  data.clear()
+  data.set('settings__general', { scrapeTimeout: 21 })
+  data.set('tasks__definitions', [
+    {
+      id: 'legacy-task',
+      name: '旧任务',
+      enabled: true,
+      directory: '',
+      subtasks: [],
+      subtaskOrder: [],
+      schedule: { kind: 'daily', time: '03:00' },
+    },
+  ])
+  const migratedGeneral = await storage.getGeneralSettings()
+  const migratedTasks = await storage.getTasks()
+  check(
+    '旧普通键的配置与任务迁入 persistent',
+    migratedGeneral.scrapeTimeout === 21 &&
+      migratedTasks.length === 1 &&
+      migratedTasks[0].id === 'legacy-task' &&
+      persistentData.get('settings__general')?.scrapeTimeout === 21 &&
+      Array.isArray(persistentData.get('tasks__definitions')),
+  )
+  check(
+    '迁移后普通旧键被删除',
+    !data.has('settings__general') && !data.has('tasks__definitions'),
+    [...data.keys()],
+  )
+
   if (fail > 0) process.exitCode = 1
   else console.log(`${pass} passed, 0 failed`)
 }

@@ -36,12 +36,16 @@ export const STORAGE_KEYS = {
 } as const
 
 /**
- * 宿主 persistentStorage 键（凭据类数据专用）。
- * 普通 songloft.storage 随插件重装被清空，凭据丢了只能手工重填；
- * persistentStorage 跨重装保留，只放这类高价值、需要长期复用的数据。
+ * 宿主 persistentStorage 键（跨插件重装保留的用户数据）。
+ * 普通 songloft.storage 随插件重装被清空；persistentStorage 跨重装保留，
+ * 存放凭据与用户配置（通用设置 / 检索源 / 每源选项 / 刮削任务定义）。
  * 键名沿用旧普通键名：两座存储是不同命名空间，同名不冲突且迁移心智最简单。
  */
 export const PERSISTENT_KEYS = {
+  general: 'settings__general',
+  sources: 'settings__sources',
+  sourceOptions: 'settings__source_options',
+  tasks: 'tasks__definitions',
   credentials: 'settings__credentials',
   acoustid: 'settings__acoustid_key',
 } as const
@@ -110,7 +114,7 @@ async function writeJson(key: string, value: unknown): Promise<void> {
   }
 }
 
-/** 读 persistentStorage（凭据类）；失败同 readJson 宽松回退，绝不让凭据读取拖垮整页 */
+/** 读 persistentStorage；失败同 readJson 宽松回退，绝不让读取拖垮整页 */
 async function readPersistentJson<T>(key: string, fallback: T): Promise<T> {
   try {
     const value = (await songloft.persistentStorage.get(key)) as T | null
@@ -120,13 +124,19 @@ async function readPersistentJson<T>(key: string, fallback: T): Promise<T> {
   }
 }
 
-/** 写 persistentStorage；失败转可读错误（同 writeJson），让路由以 500 告知「凭据保存失败」 */
+/** 严格读 persistentStorage：读取失败抛错，供读改写路径防整库覆盖 */
+async function readPersistentJsonStrict<T>(key: string, fallback: T): Promise<T> {
+  const value = (await songloft.persistentStorage.get(key)) as T | null
+  return value === null || value === undefined ? fallback : value
+}
+
+/** 写 persistentStorage；失败转可读错误（同 writeJson），让路由以 500 告知保存失败 */
 async function writePersistentJson(key: string, value: unknown): Promise<void> {
   try {
     await songloft.persistentStorage.set(key, value)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    throw new Error(`凭据写入失败（${key}）：${message}`)
+    throw new Error(`持久化写入失败（${key}）：${message}`)
   }
 }
 
@@ -140,23 +150,41 @@ async function deleteLegacyJson(key: string): Promise<void> {
 }
 
 /**
- * 凭据迁移读取：persistentStorage 优先；无值时回读普通 storage 旧键并迁入
+ * 迁移读取：persistentStorage 优先；无值时回读普通 storage 旧键并迁入
  * persistent（一次性、幂等），迁移成功后删除旧键避免双副本漂移。
- * 插件重装已把普通 storage 清空的场景无旧值可迁，只能重新填写。
+ * 插件重装已把普通 storage 清空的场景无旧值可迁（对凭据只能重新填写）。
+ * strict 为 true 时两座存储的读取失败都直接抛错（供读改写路径使用）。
  */
-async function migrateCredential<T>(persistentKey: string, legacyKey: string): Promise<T | null> {
-  const migrated = await readPersistentJson<T | null>(persistentKey, null)
+async function migratePersistent<T>(
+  persistentKey: string,
+  legacyKey: string,
+  fallback: T,
+  strict = false,
+): Promise<T> {
+  const readPersistent = strict ? readPersistentJsonStrict : readPersistentJson
+  const readLegacy = strict ? readJsonStrict : readJson
+  const migrated = await readPersistent<T | null>(persistentKey, null)
   if (migrated !== null) return migrated
-  const legacy = await readJson<T | null>(legacyKey, null)
-  if (legacy === null) return null
+  const legacy = await readLegacy<T | null>(legacyKey, null)
+  if (legacy === null) return fallback
   await writePersistentJson(persistentKey, legacy)
   await deleteLegacyJson(legacyKey)
   return legacy
 }
 
+/** 写跨重装数据：落 persistentStorage，并尽力清理普通 storage 旧键 */
+async function writePersistentWithLegacy(key: string, value: unknown): Promise<void> {
+  await writePersistentJson(key, value)
+  await deleteLegacyJson(key)
+}
+
 /** 读通用设置；缺失字段回退默认值（版本升级友好） */
 export async function getGeneralSettings(): Promise<GeneralSettings> {
-  const stored = await readJson<Partial<GeneralSettings>>(STORAGE_KEYS.general, {})
+  const stored = await migratePersistent<Partial<GeneralSettings>>(
+    PERSISTENT_KEYS.general,
+    STORAGE_KEYS.general,
+    {},
+  )
   // 旧版本存储的 logRetention（日志保留条数）已移除，读取时剔除避免残留键随响应回写
   if ('logRetention' in stored) delete (stored as Record<string, unknown>).logRetention
   return {
@@ -168,7 +196,7 @@ export async function getGeneralSettings(): Promise<GeneralSettings> {
 }
 
 export async function setGeneralSettings(value: GeneralSettings): Promise<void> {
-  await writeJson(STORAGE_KEYS.general, value)
+  await writePersistentWithLegacy(PERSISTENT_KEYS.general, value)
 }
 
 /** 默认检索源清单（id 顺序即「联网检索」的查询顺序；需凭据的源默认关闭） */
@@ -198,7 +226,11 @@ export function missingCredentialFields(
 
 /** 读检索源配置；免凭据源恒为启用，需凭据源在凭据补齐前落为停用（不出现「已启用但永远被跳过」） */
 export async function getSources(): Promise<ScrapeSource[]> {
-  const stored = await readJson<ScrapeSource[] | null>(STORAGE_KEYS.sources, null)
+  const stored = await migratePersistent<ScrapeSource[] | null>(
+    PERSISTENT_KEYS.sources,
+    STORAGE_KEYS.sources,
+    null,
+  )
   const base: ScrapeSource[] =
     !stored || !Array.isArray(stored)
       ? DEFAULT_SOURCES.map((s) => ({ ...s }))
@@ -220,14 +252,15 @@ export async function getSources(): Promise<ScrapeSource[]> {
 }
 
 export async function setSources(value: ScrapeSource[]): Promise<void> {
-  await writeJson(STORAGE_KEYS.sources, value)
+  await writePersistentWithLegacy(PERSISTENT_KEYS.sources, value)
 }
 
 /** 读检索源凭据（key=源 id；空 map 表示全部未配置）。存 persistentStorage，跨插件重装保留 */
 export async function getSourceCredentials(): Promise<SourceCredentialsMap> {
-  const stored = await migrateCredential<SourceCredentialsMap | null>(
+  const stored = await migratePersistent<SourceCredentialsMap | null>(
     PERSISTENT_KEYS.credentials,
     STORAGE_KEYS.credentials,
+    null,
   )
   if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {}
   return stored
@@ -240,7 +273,7 @@ export async function setSourceCredentials(value: SourceCredentialsMap): Promise
 
 /** AcoustID client key（声纹反查用；与检索源凭据分开存，key 不属于任何检索源） */
 export async function getAcoustIdKey(): Promise<string | null> {
-  return migrateCredential<string | null>(PERSISTENT_KEYS.acoustid, STORAGE_KEYS.acoustid)
+  return migratePersistent<string | null>(PERSISTENT_KEYS.acoustid, STORAGE_KEYS.acoustid, null)
 }
 
 export async function setAcoustIdKey(value: string): Promise<void> {
@@ -250,13 +283,17 @@ export async function setAcoustIdKey(value: string): Promise<void> {
 
 /** 读每源基础配置（key=源 id，声纹用 'voiceprint'）；缺项由 getSourceOptions 补默认 */
 export async function getSourceOptionsMap(): Promise<SourceOptionsMap> {
-  const stored = await readJson<SourceOptionsMap | null>(STORAGE_KEYS.sourceOptions, null)
+  const stored = await migratePersistent<SourceOptionsMap | null>(
+    PERSISTENT_KEYS.sourceOptions,
+    STORAGE_KEYS.sourceOptions,
+    null,
+  )
   if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {}
   return stored
 }
 
 export async function setSourceOptionsMap(value: SourceOptionsMap): Promise<void> {
-  await writeJson(STORAGE_KEYS.sourceOptions, value)
+  await writePersistentWithLegacy(PERSISTENT_KEYS.sourceOptions, value)
 }
 
 /** 取单个源的基础配置：逐项回退 DEFAULT_SOURCE_OPTIONS，再回退全局超时 */
@@ -275,7 +312,8 @@ export async function getSourceOptions(
 }
 
 export async function getTasks(): Promise<ScheduleTask[]> {
-  const raw = await readJson<(ScheduleTask | (Partial<ScheduleTask> & { id?: string }))[]>(
+  const raw = await migratePersistent<(ScheduleTask | (Partial<ScheduleTask> & { id?: string }))[]>(
+    PERSISTENT_KEYS.tasks,
     STORAGE_KEYS.tasks,
     [],
   )
@@ -284,9 +322,11 @@ export async function getTasks(): Promise<ScheduleTask[]> {
 
 /** 严格读任务清单：storage 读取失败抛错而非空列表，供读改写路径防整库覆盖 */
 export async function getTasksStrict(): Promise<ScheduleTask[]> {
-  const raw = await readJsonStrict<(ScheduleTask | (Partial<ScheduleTask> & { id?: string }))[]>(
+  const raw = await migratePersistent<(ScheduleTask | (Partial<ScheduleTask> & { id?: string }))[]>(
+    PERSISTENT_KEYS.tasks,
     STORAGE_KEYS.tasks,
     [],
+    true,
   )
   return normalizeTasks(raw)
 }
@@ -300,7 +340,7 @@ function normalizeTasks(
 }
 
 export async function setTasks(value: ScheduleTask[]): Promise<void> {
-  await writeJson(STORAGE_KEYS.tasks, value)
+  await writePersistentWithLegacy(PERSISTENT_KEYS.tasks, value)
 }
 
 /** 任务读改写串行链：调度器回写 lastRunAt、执行器结束回写与路由层编辑/删除共用，避免旧快照覆盖并发修改 */
