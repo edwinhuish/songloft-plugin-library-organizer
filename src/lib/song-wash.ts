@@ -128,20 +128,115 @@ export function pickLosers(
   return { keep, losers }
 }
 
-/** 同曲分组的键：归一化「标题|艺术家|专辑」，与重复检查的元数据比对一致 */
+/** 同曲分组的文本键：归一化「标题|艺术家|专辑」，与重复检查的元数据比对一致 */
 export function washGroupKey(song: Song): string {
   return [song.title, song.artist, song.album].map((v) => (v ?? '').trim().toLowerCase()).join('|')
 }
 
-/** 把宿主歌曲按同曲分组；键为空（无任何元数据）的 song 不参与洗版 */
-export function groupWashCandidates(songs: Song[]): Song[][] {
-  const byKey = new Map<string, Song[]>()
-  for (const song of songs) {
-    const key = washGroupKey(song)
-    if (key === '||') continue
-    const arr = byKey.get(key) ?? []
-    arr.push(song)
-    byKey.set(key, arr)
+/** 声纹时长容差（秒）：与宿主重复检测的 duplicateDurationTolerance 口径一致 */
+export const WASH_FINGERPRINT_DURATION_TOLERANCE = 30
+
+/** 两条同指纹记录的时长是否在容差内 */
+function withinFingerprintDuration(a: Song, b: Song): boolean {
+  const da = a.fingerprint_duration ?? 0
+  const db = b.fingerprint_duration ?? 0
+  if (!da || !db) return true
+  return Math.abs(da - db) <= WASH_FINGERPRINT_DURATION_TOLERANCE
+}
+
+/** 并查集：节点为歌曲下标，边为「任一依据判定为重复」 */
+function makeUnionFind(size: number): {
+  find: (x: number) => number
+  union: (a: number, b: number) => void
+} {
+  const parent = Array.from({ length: size }, (_, i) => i)
+  const find = (x: number): number => {
+    let root = x
+    while (parent[root] !== root) root = parent[root]
+    let cur = x
+    while (parent[cur] !== root) {
+      const next = parent[cur]
+      parent[cur] = root
+      cur = next
+    }
+    return root
   }
-  return [...byKey.values()].filter((group) => group.length > 1)
+  const union = (a: number, b: number): void => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent[ra] = rb
+  }
+  return { find, union }
+}
+
+/** 把「同键」的下标连成一组（同箱内两两相连） */
+function unionByKey<K>(buckets: Map<K, number[]>, union: (a: number, b: number) => void): void {
+  for (const bucket of buckets.values()) {
+    for (let i = 1; i < bucket.length; i++) union(bucket[0], bucket[i])
+  }
+}
+
+/**
+ * 把宿主歌曲按「重复关系」分组（任意一项判定一致即为重复）：
+ *  1. 文件内容 hash（内容完全相同的文件）；
+ *  2. 声纹指纹（同指纹且时长容差内，视为同一录音）；
+ *  3. title|artist|album 文本键（前三都未命中时的最软依据）。
+ * 三条边全部并入同一并查集，连通分量即洗版组（大小 ≥ 2）。
+ * 纯函数：hash/指纹需调用方提前补齐到 Song 上（见 subtasks.ts 的 washScopedSongs）。
+ */
+export function groupWashCandidates(songs: Song[], hashOf?: (song: Song) => string): Song[][] {
+  const uf = makeUnionFind(songs.length)
+
+  // 1) hash 边：内容字节级相同
+  if (hashOf) {
+    const byHash = new Map<string, number[]>()
+    for (let i = 0; i < songs.length; i++) {
+      const hash = hashOf(songs[i])
+      if (!hash) continue
+      const bucket = byHash.get(hash) ?? []
+      bucket.push(i)
+      byHash.set(hash, bucket)
+    }
+    unionByKey(byHash, uf.union)
+  }
+
+  // 2) 声纹边：同指纹 + 时长容差内
+  const byFp = new Map<string, number[]>()
+  for (let i = 0; i < songs.length; i++) {
+    const fp = songs[i].fingerprint?.trim()
+    if (!fp) continue
+    const bucket = byFp.get(fp) ?? []
+    bucket.push(i)
+    byFp.set(fp, bucket)
+  }
+  for (const bucket of byFp.values()) {
+    for (let i = 1; i < bucket.length; i++) {
+      for (let j = 0; j < i; j++) {
+        if (withinFingerprintDuration(songs[bucket[j]], songs[bucket[i]])) {
+          uf.union(bucket[0], bucket[i])
+          break
+        }
+      }
+    }
+  }
+
+  // 3) 文本键边：title|artist|album 全同；空键（无任何元数据）不参与
+  const byKey = new Map<string, number[]>()
+  for (let i = 0; i < songs.length; i++) {
+    const key = washGroupKey(songs[i])
+    if (key === '||') continue
+    const bucket = byKey.get(key) ?? []
+    bucket.push(i)
+    byKey.set(key, bucket)
+  }
+  unionByKey(byKey, uf.union)
+
+  const groups = new Map<number, Song[]>()
+  for (let i = 0; i < songs.length; i++) {
+    const root = uf.find(i)
+    const group = groups.get(root) ?? []
+    group.push(songs[i])
+    groups.set(root, group)
+  }
+  return [...groups.values()].filter((group) => group.length > 1)
 }

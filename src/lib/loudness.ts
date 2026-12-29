@@ -3,6 +3,7 @@
    子任务 loudness 与批量操作 /api/actions 共用本模块
    ============================================================ */
 
+import { dropHashCache, moveHashCache } from './hash-cache'
 import { pathDirname, removeMusicFile, renameMusicFile } from './music-root'
 
 /** 目标响度（LUFS）→ 前端选项文案的映射 */
@@ -52,6 +53,7 @@ function errorText(err: unknown): string {
 async function safeRemove(path: string, rootAbs: string | null): Promise<void> {
   try {
     await removeMusicFile(path, rootAbs)
+    await dropHashCache(path)
   } catch {
     // 调用方会在必要时报告原错误；这里不能再抛出第二个异常掩盖它。
   }
@@ -225,6 +227,7 @@ export async function normalizeFileLoudness(
   // 一旦中途失败，原路径可能已经变成新文件，无法判断旧文件是否还在。
   try {
     await renameMusicFile(absPath, backupPath, rootAbs)
+    await moveHashCache(absPath, backupPath)
   } catch (err) {
     await safeRemove(tmpPath, rootAbs)
     return {
@@ -235,11 +238,14 @@ export async function normalizeFileLoudness(
 
   try {
     await renameMusicFile(tmpPath, absPath, rootAbs)
+    await dropHashCache(absPath)
+    await moveHashCache(tmpPath, absPath)
   } catch (err) {
     // 优先把备份移回原路径；回退失败时保留备份供人工恢复。
     let rollbackError = ''
     try {
       await renameMusicFile(backupPath, absPath, rootAbs)
+      await moveHashCache(backupPath, absPath)
     } catch (rollbackErr) {
       rollbackError = `；原文件恢复失败，完整备份保留在 ${backupPath}（${errorText(rollbackErr)}）`
     }
@@ -253,6 +259,7 @@ export async function normalizeFileLoudness(
   let warning: string | undefined
   try {
     await removeMusicFile(backupPath, rootAbs)
+    await dropHashCache(backupPath)
   } catch (err) {
     // 新文件已经就位；备份残留不回滚整个成功操作，但必须明确告知路径。
     warning = `归一化已完成，但旧文件备份未能删除：${backupPath}（${errorText(err)}）`

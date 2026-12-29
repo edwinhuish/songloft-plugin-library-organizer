@@ -12,6 +12,7 @@ import {
   topLevelIncludedRels,
 } from './folder-scope'
 import { fsReadDir, FsTimeoutError } from './fs-guard'
+import { dropHashCache } from './hash-cache'
 import { recordLibraryChanges } from './library-sync'
 import {
   commandPathError,
@@ -228,6 +229,7 @@ export async function runCleanDirs(options: CleanDirsOptions): Promise<CleanDirs
         }
         try {
           await removeMusicFile(toAbsolutePath(file, rootAbs), rootAbs)
+          await dropHashCache(toAbsolutePath(file, rootAbs))
           counters.removedFiles++
         } catch (err) {
           counters.failedFiles++

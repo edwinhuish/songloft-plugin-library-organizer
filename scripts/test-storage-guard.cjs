@@ -236,6 +236,7 @@ async function main() {
       }
     }
     if (id === './run-lock') return { isRunLocked: () => false }
+    if (id === './hash-cache') return { dropHashCache: async () => {}, moveHashCache: async () => {} }
     throw new Error(`unexpected require ${id}`)
   })
 

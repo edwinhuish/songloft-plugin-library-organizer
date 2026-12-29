@@ -7,6 +7,7 @@
 import type { Song } from '@songloft/plugin-sdk'
 import { listMusicFilesRecursively } from './copy-files'
 import { folderItemsToActionPaths } from './folder-scope'
+import { dropHashCache, md5FileCached, moveHashCache, pruneHashCache } from './hash-cache'
 import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
 import { recordLibraryChanges } from './library-sync'
 import { appendTaskRunEntries, appendTaskRunLog, finalizeTaskRunBatch, logActivity } from './logger'
@@ -440,55 +441,6 @@ function dirOf(p: string): string {
   return pathDirname(p)
 }
 
-function isMissingCommandError(message: string): boolean {
-  return /not found|no such file|executable file|ENOENT|找不到|不是内部或外部命令/i.test(message)
-}
-
-/** 从 sha256sum/shasum/certutil 输出中提取 64 位十六进制摘要 */
-function parseSha256Output(stdout: string): string | null {
-  const direct = /\b([a-f0-9]{64})\b/i.exec(stdout)
-  if (direct) return direct[1].toLowerCase()
-  // 某些 Windows 版本的 certutil 会把摘要按两个十六进制字符分组并用空格分隔。
-  for (const line of stdout.split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (!/^[a-f0-9\s-]{32,}$/i.test(trimmed)) continue
-    const compact = trimmed.replace(/[^a-f0-9]/gi, '')
-    if (/^[a-f0-9]{64}$/i.test(compact)) return compact.toLowerCase()
-  }
-  return null
-}
-
-/** 计算文件 SHA-256；工具缺失或读取失败返回 null，不中断整批重复检查 */
-async function sha256File(absPath: string): Promise<string | null> {
-  const windows = /^[A-Za-z]:\//.test(absPath)
-  const attempts = windows
-    ? [
-        { program: 'certutil', args: ['-hashfile', absPath, 'SHA256'] },
-        { program: 'sha256sum', args: [absPath] },
-        { program: 'shasum', args: ['-a', '256', absPath] },
-      ]
-    : [
-        { program: 'sha256sum', args: [absPath] },
-        { program: 'shasum', args: ['-a', '256', absPath] },
-        { program: 'certutil', args: ['-hashfile', absPath, 'SHA256'] },
-      ]
-
-  for (const attempt of attempts) {
-    let run: { exitCode: number; stdout: string; stderr: string }
-    try {
-      run = await songloft.command.exec(attempt.program, attempt.args, { timeout: 300_000 })
-    } catch (err) {
-      if (isMissingCommandError(err instanceof Error ? err.message : String(err))) continue
-      return null
-    }
-    const digest = parseSha256Output(run.stdout)
-    if (run.exitCode === 0 && digest) return digest
-    // 命令存在但读取/权限失败时，换另一个实现通常也无济于事。
-    if (run.exitCode !== 127) return null
-  }
-  return null
-}
-
 async function runStandaloneAction(
   action: BatchActionKey,
   selectedPaths: string[],
@@ -612,9 +564,12 @@ async function runStandaloneAction(
                 .message,
             )
           } else {
+            await pruneHashCache(
+              selectedSongs.map((song) => toAbsolutePath(song.file_path, rootAbs)),
+            )
             for (const song of candidates) {
               const abs = toAbsolutePath(song.file_path, rootAbs)
-              const digest = await sha256File(abs)
+              const digest = await md5FileCached(abs, song.file_size, song.file_modified_at)
               if (digest) {
                 const arr = byHash.get(digest) ?? []
                 arr.push(song)
@@ -760,6 +715,7 @@ async function runStandaloneAction(
             if (await musicFileExists(absOut, rootAbs)) {
               try {
                 await removeMusicFile(absOut, rootAbs)
+                await dropHashCache(absOut)
               } catch (cleanupErr) {
                 log(
                   'warn',
@@ -925,6 +881,7 @@ async function runStandaloneAction(
                   results,
                   rootAbs,
                 )
+                await moveHashCache(absIn, absOut)
                 if (summary.ok > 0) renamed++
                 else {
                   renameFailed++
@@ -950,6 +907,7 @@ async function runStandaloneAction(
                   log('warn', `重命名跳过：目标已存在 ${newStem}${ext}`)
                 } else {
                   await renameMusicFile(absIn, absOut, rootAbs)
+                  await moveHashCache(absIn, absOut)
                   renamed++
                   await recordLibraryChanges({
                     directories: [pathDirname(absOut)],

@@ -3,6 +3,7 @@
    子任务 split-cue 与批量操作 /api/actions 共用本模块
    ============================================================ */
 
+import { dropHashCache } from './hash-cache'
 import { musicFileExists, readMusicTextFile, removeMusicFile } from './music-root'
 
 /** CUE 文件中的一条音轨 */
@@ -203,6 +204,7 @@ export async function splitCueFile(
     for (const created of createdAbsPaths) {
       try {
         await removeMusicFile(created, rootAbs)
+        await dropHashCache(created)
         removed++
       } catch {
         // 清理失败保留文件并由消息告知；不能因此删除源文件。

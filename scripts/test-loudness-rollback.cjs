@@ -71,6 +71,7 @@ async function runCase(name, options) {
   vm.createContext(sandbox)
   const musicRoot = load('src/lib/music-root.ts', sandbox, () => ({}))
   const loudness = load('src/lib/loudness.ts', sandbox, (id) => {
+    if (id === './hash-cache') return { dropHashCache: async () => {}, moveHashCache: async () => {} }
     if (id !== './music-root') throw new Error(`unexpected require ${id}`)
     return {
       pathDirname: (p) => (p.lastIndexOf('/') > 0 ? p.slice(0, p.lastIndexOf('/')) : p),

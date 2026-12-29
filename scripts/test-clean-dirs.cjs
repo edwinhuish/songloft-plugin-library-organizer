@@ -105,6 +105,7 @@ function loadCleanDirs(tree) {
         return items
       },
     },
+    './hash-cache': { async dropHashCache() {} },
     './library-sync': {
       async recordLibraryChanges(input) {
         synced.push(input)

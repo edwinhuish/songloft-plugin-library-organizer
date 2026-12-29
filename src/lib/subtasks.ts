@@ -10,6 +10,13 @@ import { runCleanDirs } from './clean-dirs'
 import { splitCueFile } from './cue'
 import { fsReadDir } from './fs-guard'
 import { repairGarbledText } from './garbled'
+import {
+  dropHashCache,
+  md5FileCached,
+  moveHashCache,
+  moveHashCacheForOrganize,
+  pruneHashCache,
+} from './hash-cache'
 import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
 import { recordLibraryChanges, requestDirectoryScan } from './library-sync'
 import { normalizeFileLoudness, parseLoudnessSettings } from './loudness'
@@ -297,6 +304,7 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
     invalidateHostSongsCache()
     const songsById = new Map(scopedLocals.map((song) => [song.id, song]))
     const summary = validateOrganizeResults(items, songsById, results, rootAbs)
+    await moveHashCacheForOrganize(items, results, songsById, rootAbs)
     entries.push(
       entry(
         summary.failed > 0 ? 'warn' : 'success',
@@ -343,6 +351,95 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
 }
 
 /**
+ * 洗版前置证据补齐：返回本次范围内可用的指纹与文件 hash（按 song id）。
+ * - hash：只对「大小相同」的候选文件算 md5（大小不同不可能是同一内容），保守降级；
+ * - 指纹：沿用宿主已有 fingerprint；缺失时调 ensureFingerprint（有则复用、没有则提取落库）；
+ *   提取失败只记 warn，不中断整批。
+ */
+async function enrichWashEvidence(
+  ctx: SubtaskContext,
+  locals: Song[],
+  rootAbs: string,
+  entries: RunLogEntry[],
+): Promise<{
+  fingerprintEvidence: Map<number, { fingerprint: string; duration: number }>
+  hashEvidence: Map<number, string>
+}> {
+  const fingerprintEvidence = new Map<number, { fingerprint: string; duration: number }>()
+  const hashEvidence = new Map<number, string>()
+
+  // 1) 指纹：缺的去宿主补齐（ensureFingerprint 有指纹直接复用）
+  let fpMissed = 0
+  for (const song of locals) {
+    if (song.fingerprint) continue
+    try {
+      const fp = await hostSongs().ensureFingerprint({ song_id: song.id })
+      if (fp?.fingerprint) {
+        fingerprintEvidence.set(song.id, {
+          fingerprint: fp.fingerprint,
+          duration: fp.fingerprint_duration ?? 0,
+        })
+      } else {
+        fpMissed++
+      }
+    } catch {
+      fpMissed++
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  }
+  if (fpMissed > 0) {
+    entries.push(entry('warn', 'organize', `音乐洗版：${fpMissed} 首无法取得声纹指纹`))
+  }
+
+  // 2) hash：只对大小相同的候选算 md5（同重复检查的剪枝口径）
+  const bySize = new Map<number, Song[]>()
+  for (const song of locals) {
+    if (!song.file_size || song.file_size <= 0) continue
+    const bucket = bySize.get(song.file_size) ?? []
+    bucket.push(song)
+    bySize.set(song.file_size, bucket)
+  }
+  // 先清理：缓存里已不存在于当前曲库的文件路径整条删除（纠正外部移动/删除留下的残留）
+  await pruneHashCache(locals.map((song) => toAbsolutePath(song.file_path, rootAbs)))
+  const candidates = [...bySize.values()].filter((songs) => songs.length > 1).flat()
+  if (candidates.length > 0) {
+    const firstAbs = toAbsolutePath(candidates[0].file_path, rootAbs)
+    if (!isPathUsableByCommand(firstAbs)) {
+      entries.push(
+        entry(
+          'warn',
+          'organize',
+          `音乐洗版：无法对文件计算 hash（${commandPathError(firstAbs, '音乐洗版').message}）`,
+        ),
+      )
+    } else {
+      let hashFailed = 0
+      for (const song of candidates) {
+        const digest = await md5FileCached(
+          toAbsolutePath(song.file_path, rootAbs),
+          song.file_size,
+          song.file_modified_at,
+        )
+        if (digest) hashEvidence.set(song.id, digest)
+        else hashFailed++
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      }
+      if (hashFailed > 0) {
+        entries.push(
+          entry(
+            'warn',
+            'organize',
+            `音乐洗版：${hashFailed} 个文件无法计算 hash（工具缺失或读取失败）`,
+          ),
+        )
+      }
+    }
+  }
+
+  return { fingerprintEvidence, hashEvidence }
+}
+
+/**
  * 音乐洗版执行：对范围内的同曲多版本分组择优，删除或移动劣版。
  * - 删除策略与库内文件操作一致走 removeMusicFile（fs.unlink，仅音乐根内）；
  * - 「移动」策略把劣版移入同级「_washed」目录并登记扫描，不删数据；
@@ -359,7 +456,28 @@ async function washScopedSongs(
     entries.push(entry('warn', 'organize', '音乐洗版：无法确认音乐根目录，跳过'))
     return { entries, disposedIds }
   }
-  const groups = groupWashCandidates(locals)
+
+  // 重复关系的三条依据：文件内容 hash → 声纹指纹 → 文本键（并查集取并集）。
+  // hash 只对「大小相同」的候选算（大小不同不可能是同一内容）；
+  // 缺指纹的歌用宿主 ensureFingerprint 补齐（有指纹直接复用，没有则 ffmpeg 提取落库）。
+  const { fingerprintEvidence, hashEvidence } = await enrichWashEvidence(
+    ctx,
+    locals,
+    rootAbs,
+    entries,
+  )
+  const enriched = locals.map((song) => {
+    const fp = song.fingerprint
+      ? { fingerprint: song.fingerprint, duration: song.fingerprint_duration ?? 0 }
+      : fingerprintEvidence.get(song.id)
+    if (!fp) return song
+    return {
+      ...song,
+      fingerprint: fp.fingerprint,
+      fingerprint_duration: song.fingerprint_duration ?? fp.duration,
+    }
+  })
+  const groups = groupWashCandidates(enriched, (song) => hashEvidence.get(song.id) ?? '')
   if (groups.length === 0) {
     entries.push(entry('info', 'organize', '音乐洗版：范围内没有同曲多版本，无需处理'))
     return { entries, disposedIds }
@@ -431,10 +549,12 @@ async function washScopedSongs(
             ? joinPath(toAbsolutePath('_washed', rootAbs), `${Date.now()}-${pathBasename(abs)}`)
             : target
           await renameMusicFile(abs, finalTarget, rootAbs)
+          await moveHashCache(abs, finalTarget)
           touchedDirs.add(toAbsolutePath('_washed', rootAbs))
           touchedDirs.add(dir)
         } else {
           await removeMusicFile(abs, rootAbs)
+          await dropHashCache(abs)
         }
         washed++
         washedBytes += loser.file_size || 0
@@ -1107,6 +1227,7 @@ const garbledAdapter: SubtaskAdapter = async (ctx) => {
         invalidateHostSongsCache()
         const songsById = new Map(locals.map((song) => [song.id, song]))
         const summary = validateOrganizeResults(requested, songsById, results, rootAbs)
+        await moveHashCacheForOrganize(requested, results, songsById, rootAbs)
         entries.push(
           entry(
             summary.failed > 0 ? 'warn' : 'success',
@@ -1237,6 +1358,7 @@ const zhConvertAdapter: SubtaskAdapter = async (ctx) => {
       invalidateHostSongsCache()
       const songsById = new Map(locals.map((song) => [song.id, song]))
       const summary = validateOrganizeResults(requested, songsById, results, rootAbs)
+      await moveHashCacheForOrganize(requested, results, songsById, rootAbs)
       entries.push(
         entry(
           summary.failed > 0 ? 'warn' : 'success',

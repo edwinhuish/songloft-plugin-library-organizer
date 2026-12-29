@@ -101,6 +101,13 @@ function makeSandbox() {
       invalidateHostSongsCache: () => {},
       listAllHostSongs: async () => [],
     },
+    './hash-digest': { md5File: async () => null, sha256File: async () => null },
+    './hash-cache': {
+      md5FileCached: async () => null,
+      dropHashCache: async () => {},
+      moveHashCache: async () => {},
+      pruneHashCache: async () => {},
+    },
     './library-sync': { recordLibraryChanges: async () => ({}) },
     './logger': logger,
     './music-root': musicRoot,

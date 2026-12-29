@@ -11,6 +11,7 @@
    - 所有未完成批次持久化，宿主重启后仍可重试。
    ============================================================ */
 
+import { dropHashCache } from './hash-cache'
 import { invalidateHostSongsCache, listAllHostSongsFresh } from './host-songs'
 import { normalizePath, removeMusicFile, resolveMusicRoot } from './music-root'
 import { isRunLocked } from './run-lock'
@@ -319,6 +320,7 @@ export async function verifyBatch(id: string, force = false): Promise<LibrarySyn
       }
       try {
         await removeMusicFile(item.oldPath, rootAbs)
+        await dropHashCache(item.oldPath)
         confirmed++
       } catch (err) {
         // 新文件已入库，但旧文件删除失败：保留待删除项，下次只重试删除。

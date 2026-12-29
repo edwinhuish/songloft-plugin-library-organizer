@@ -108,6 +108,7 @@ async function main() {
   const librarySync = loadModule('src/lib/library-sync.ts', sandbox, (id) => {
     if (id === './music-root') return musicRoot
     if (id === './host-songs') return hostSongsModule
+    if (id === './hash-cache') return { dropHashCache: async () => {}, moveHashCache: async () => {} }
     if (id === './run-lock') return { isRunLocked: () => false }
     if (id === './storage') return storageStub
     throw new Error(`unexpected require ${id}`)
