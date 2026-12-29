@@ -12,7 +12,7 @@ import { fsReadDir } from './fs-guard'
 import { repairGarbledText } from './garbled'
 import {
   dropHashCache,
-  md5FileCached,
+  md5MusicFileCached,
   moveHashCache,
   moveHashCacheForOrganize,
   pruneHashCache,
@@ -415,8 +415,9 @@ async function enrichWashEvidence(
     } else {
       let hashFailed = 0
       for (const song of candidates) {
-        const digest = await md5FileCached(
+        const digest = await md5MusicFileCached(
           toAbsolutePath(song.file_path, rootAbs),
+          rootAbs,
           song.file_size,
           song.file_modified_at,
         )

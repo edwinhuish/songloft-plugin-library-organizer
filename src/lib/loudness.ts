@@ -3,8 +3,9 @@
    子任务 loudness 与批量操作 /api/actions 共用本模块
    ============================================================ */
 
-import { dropHashCache, moveHashCache } from './hash-cache'
-import { pathDirname, removeMusicFile, renameMusicFile } from './music-root'
+import { dropHashCache, moveHashCache, setHashCache } from './hash-cache'
+import { md5File } from './hash-digest'
+import { pathDirname, removeMusicFile, renameMusicFile, statMusicFile } from './music-root'
 
 /** 目标响度（LUFS）→ 前端选项文案的映射 */
 const TARGET_LUFS: Record<string, number> = {
@@ -239,7 +240,6 @@ export async function normalizeFileLoudness(
   try {
     await renameMusicFile(tmpPath, absPath, rootAbs)
     await dropHashCache(absPath)
-    await moveHashCache(tmpPath, absPath)
   } catch (err) {
     // 优先把备份移回原路径；回退失败时保留备份供人工恢复。
     let rollbackError = ''
@@ -263,6 +263,17 @@ export async function normalizeFileLoudness(
   } catch (err) {
     // 新文件已经就位；备份残留不回滚整个成功操作，但必须明确告知路径。
     warning = `归一化已完成，但旧文件备份未能删除：${backupPath}（${errorText(err)}）`
+  }
+
+  // 响度归一化会改写音频流（有损格式重编码、无损格式重写 PCM），文件 md5 必然改变。
+  // 旧摘要已在替换时删除；这里立即按新文件的实际大小 / mtime 重算并写入缓存，
+  // 后续重复检查、音乐洗版直接拿到新 hash，不会继续沿用旧值。
+  try {
+    const stat = await statMusicFile(absPath, rootAbs)
+    const digest = stat ? await md5File(absPath) : null
+    if (stat && digest) await setHashCache(absPath, stat.size, String(stat.modTime), digest)
+  } catch {
+    // 摘要刷新失败不影响归一化结果；缓存缺失时后续会按需重算
   }
 
   const fromLufs = Number.parseFloat(measured.input_i)

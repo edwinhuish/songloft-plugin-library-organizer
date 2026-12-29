@@ -36,6 +36,7 @@ async function runCase(name, options) {
   const renames = []
   const removes = []
   const execCalls = []
+  const hashOps = []
   let renameCall = 0
   const measure = JSON.stringify({
     input_i: '-20.0',
@@ -71,10 +72,18 @@ async function runCase(name, options) {
   vm.createContext(sandbox)
   const musicRoot = load('src/lib/music-root.ts', sandbox, () => ({}))
   const loudness = load('src/lib/loudness.ts', sandbox, (id) => {
-    if (id === './hash-cache') return { dropHashCache: async () => {}, moveHashCache: async () => {} }
+    if (id === './hash-cache')
+      return {
+        dropHashCache: async (p) => hashOps.push(['drop', p]),
+        moveHashCache: async (from, to) => hashOps.push(['move', from, to]),
+        setHashCache: async (p, size, mtime, digest) =>
+          hashOps.push(['set', p, size, mtime, digest]),
+      }
+    if (id === './hash-digest') return { md5File: async () => 'new-md5' }
     if (id !== './music-root') throw new Error(`unexpected require ${id}`)
     return {
       pathDirname: (p) => (p.lastIndexOf('/') > 0 ? p.slice(0, p.lastIndexOf('/')) : p),
+      statMusicFile: async () => ({ size: 4321, modTime: 1700000000000 }),
       renameMusicFile: async (from, to) => {
         renames.push({ from, to })
         renameCall++
@@ -101,7 +110,7 @@ async function runCase(name, options) {
     { target: '-14 LUFS', skipLossy: false },
     '/music',
   )
-  return { name, outcome, renames, removes, execCalls }
+  return { name, outcome, renames, removes, execCalls, hashOps }
 }
 
 async function main() {
@@ -173,6 +182,29 @@ async function main() {
     '备份文件以非音频后缀（.bak）收尾',
     success.renames[0].to.endsWith('.bak') && !success.renames[0].to.includes('.bak.flac'),
     success.renames,
+  )
+  // 响度归一化后文件 md5 改变：原路径旧摘要必须删除，并按新文件 stat 立即写入新摘要
+  check(
+    '成功后删除原路径旧 hash 缓存',
+    success.hashOps.some((op) => op[0] === 'drop' && op[1] === '/music/Album/01.flac'),
+    success.hashOps,
+  )
+  check(
+    '成功后按新文件大小/mtime 写入新 hash',
+    success.hashOps.some(
+      (op) =>
+        op[0] === 'set' &&
+        op[1] === '/music/Album/01.flac' &&
+        op[2] === 4321 &&
+        op[3] === '1700000000000' &&
+        op[4] === 'new-md5',
+    ),
+    success.hashOps,
+  )
+  check(
+    '失败回滚后恢复原文件 hash 缓存',
+    rollbackOk.hashOps.some((op) => op[0] === 'move' && op[2] === '/music/Album/01.flac'),
+    rollbackOk.hashOps,
   )
 
   if (fail > 0) process.exitCode = 1

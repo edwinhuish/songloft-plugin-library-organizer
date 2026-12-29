@@ -7,7 +7,7 @@
 import type { Song } from '@songloft/plugin-sdk'
 import { listMusicFilesRecursively } from './copy-files'
 import { folderItemsToActionPaths } from './folder-scope'
-import { dropHashCache, md5FileCached, moveHashCache, pruneHashCache } from './hash-cache'
+import { dropHashCache, md5MusicFileCached, moveHashCache, pruneHashCache } from './hash-cache'
 import { invalidateHostSongsCache, listAllHostSongs } from './host-songs'
 import { recordLibraryChanges } from './library-sync'
 import { appendTaskRunEntries, appendTaskRunLog, finalizeTaskRunBatch, logActivity } from './logger'
@@ -569,7 +569,12 @@ async function runStandaloneAction(
             )
             for (const song of candidates) {
               const abs = toAbsolutePath(song.file_path, rootAbs)
-              const digest = await md5FileCached(abs, song.file_size, song.file_modified_at)
+              const digest = await md5MusicFileCached(
+                abs,
+                rootAbs,
+                song.file_size,
+                song.file_modified_at,
+              )
               if (digest) {
                 const arr = byHash.get(digest) ?? []
                 arr.push(song)

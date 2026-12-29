@@ -505,6 +505,7 @@ src/
 5. **任务运行日志是「每运行一文件」JSONL**——每次运行在 `logs/runs/<taskId>/` 写一个 `<startedMs>-<runId>.jsonl`（首行 `run-header` + N 条 `run-entry`；executor 流式逐批 `appendTaskRunEntries` 追加，单运行写入量逼近 8MB 时整批丢弃 + 一条 warn 留痕），结束 `finalizeTaskRunBatch` 回填批次头；旧布局 `logs/task-{id}.jsonl` 仅兼容读/裁剪/清空，**不要**回写。运行文件按「startedAt 天数（logRetentionDays）」在启动与写入时清扫，无条数护栏。
 6. **调度防重复**——scheduler tick 命中到期任务时**先写 lastRunAt 再入队**（QuickJS 只在 await 交错，30s tick 窗口内重复入队会双跑）；interval 按槽位对齐（分钟/小时对齐 N 倍数、天按 1970 锚点），timed 在心跳窗口命中时:分且 lastRunAt 早于槽位起点才触发，once 成功后自动 `enabled=false`。
 7. **执行器串行**——`drainQueue` 一次只跑一个任务，失败即停该任务后续子任务；`getCurrentRun()` 暴露进度（subtaskIndex/processed/total），子任务适配器通过 `reportProgress` 上报。
+8. **文件 md5 缓存（hash-cache）**——`md5FileCached` 的 size/mtime 校验以磁盘实际 stat 为准（`md5MusicFileCached` → `statMusicFile`，宿主歌曲记录的 file_size/file_modified_at 在插件改文件后要等扫描才刷新），取不到 stat 才回退歌曲记录值；音量均衡会改写音频流（有损重编码、无损重写 PCM），文件 md5 必然改变，替换成功后会 `dropHashCache` 旧摘要并按新文件 stat 立即 `setHashCache` 新摘要（回滚恢复旧文件时把旧摘要迁回），失败刷新不影响归一化结果；新增任何原地改写音频内容的操作都必须同样处理，避免重复检查 / 音乐洗版沿用旧 hash。
 
 ### 4.20.1 P2 子任务实装约束（scrape / garbled / zh-convert）
 

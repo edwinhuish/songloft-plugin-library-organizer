@@ -7,7 +7,7 @@
    ============================================================ */
 
 import { md5File } from './hash-digest'
-import { normalizePath, toAbsolutePath } from './music-root'
+import { normalizePath, statMusicFile, toAbsolutePath } from './music-root'
 
 /** storage 里的缓存表键名（宿主 storage 只接受 [a-zA-Z0-9_-]，用 __ 分层） */
 export const HASH_CACHE_KEY = 'cache__file_hash'
@@ -61,6 +61,38 @@ export async function md5FileCached(
   cache[key] = { size, mtime: mtime ?? '', digest }
   await writeCache(cache)
   return digest
+}
+
+/**
+ * 直接写入一条摘要记录（已知内容变化后的主动刷新，如音量均衡替换文件）。
+ * 调用方必须提供与后续 md5FileCached 读取一致的大小与 mtime。
+ */
+export async function setHashCache(
+  absPath: string,
+  size: number,
+  mtime: string | undefined,
+  digest: string,
+): Promise<void> {
+  const cache = await readCache()
+  cache[cacheKey(absPath)] = { size, mtime: mtime ?? '', digest }
+  await writeCache(cache)
+}
+
+/**
+ * 歌曲文件摘要：缓存有效性以磁盘实际 stat 为准（宿主歌曲记录的
+ * file_size / file_modified_at 在本插件改文件后要等扫描才刷新）。
+ * 取不到 stat 时回退调用方给的歌曲记录值。
+ */
+export async function md5MusicFileCached(
+  absPath: string,
+  rootAbs: string | null,
+  fallbackSize: number,
+  fallbackMtime: string | undefined,
+): Promise<string | null> {
+  const stat = await statMusicFile(absPath, rootAbs)
+  const size = stat ? stat.size : fallbackSize
+  const mtime = stat ? String(stat.modTime) : fallbackMtime
+  return md5FileCached(absPath, size, mtime)
 }
 
 /** 删除某条缓存记录（文件被删除时调用） */

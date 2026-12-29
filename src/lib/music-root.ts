@@ -13,7 +13,7 @@
    ============================================================ */
 
 import type { Song } from '@songloft/plugin-sdk'
-import { fsExists, fsReadFile, fsRename, fsUnlink, FsTimeoutError } from './fs-guard'
+import { fsExists, fsReadFile, fsRename, fsStat, fsUnlink, FsTimeoutError } from './fs-guard'
 import { getHostMusicPath, invalidateHostScanExcludes } from './host-scan-config'
 
 let cachedRoot: string | null = null
@@ -400,6 +400,24 @@ export function invalidateMusicRoot(): void {
 function toMusicUri(absPath: string, rootAbs: string | null): string | null {
   const rel = toLibraryRelative(absPath, rootAbs)
   return isSafeLibraryRelative(rel) ? `music://${rel}` : null
+}
+
+/**
+ * 读取音乐目录内文件的大小与修改时间（Unix 毫秒）。
+ * 不在音乐根内或读取失败返回 null，调用方自行决定回退。
+ */
+export async function statMusicFile(
+  absPath: string,
+  rootAbs: string | null,
+): Promise<{ size: number; modTime: number } | null> {
+  const uri = toMusicUri(absPath, rootAbs)
+  if (!uri) return null
+  try {
+    const stat = await fsStat(uri)
+    return { size: stat.size, modTime: stat.modTime }
+  } catch {
+    return null
+  }
 }
 
 /** 读取音乐目录内的文本文件（CUE/索引等），最大 10MB 由宿主保证 */

@@ -57,6 +57,8 @@ async function main() {
   vm.createContext(sandbox)
 
   const musicRoot = load('src/lib/music-root.ts', sandbox, () => ({}))
+  let statResult = { size: 1000, modTime: 1700000000000 }
+  musicRoot.statMusicFile = async () => statResult
   const hashDigest = {
     md5File: async () => {
       md5Calls++
@@ -109,6 +111,24 @@ async function main() {
   check('计算 c 摘要', d6.startsWith('digest-') && md5Calls === callsBeforeC + 1)
   await hashCache.dropHashCache('/music/c.flac')
   check('drop 后键不存在', !('/music/c.flac' in (storageData[hashCache.HASH_CACHE_KEY] || {})))
+
+  // 7. setHashCache：内容改变后主动写入新摘要；md5MusicFileCached 以磁盘 stat 校验
+  await hashCache.setHashCache('/music/d.flac', 3000, '1700000000000', 'digest-new')
+  statResult = { size: 3000, modTime: 1700000000000 }
+  const callsBeforeD = md5Calls
+  const d7 = await hashCache.md5MusicFileCached('/music/d.flac', '/music', 999, 'old-mtime')
+  check(
+    '磁盘 stat 与写入的摘要匹配时命中缓存',
+    d7 === 'digest-new' && md5Calls === callsBeforeD,
+    { d7, md5Calls, cache: storageData[hashCache.HASH_CACHE_KEY] },
+  )
+  statResult = { size: 3001, modTime: 1700000000000 }
+  const d8 = await hashCache.md5MusicFileCached('/music/d.flac', '/music', 3000, '1700000000000')
+  check(
+    '磁盘 stat 变化后旧摘要失效重算',
+    d8 === `digest-${callsBeforeD + 1}` && md5Calls === callsBeforeD + 1,
+    { d8, md5Calls },
+  )
 
   console.log(`\n${pass} passed, ${fail} failed`)
   if (fail > 0) process.exit(1)
