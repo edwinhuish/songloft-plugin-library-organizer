@@ -186,7 +186,7 @@ export function QueueRunDialog({ run, live, onOpenChange }: QueueRunDialogProps)
         aria-describedby={undefined}
         className="flex h-[min(72vh,600px)] w-[calc(100%-2rem)] max-w-[560px] flex-col gap-0 overflow-hidden p-0"
       >
-        <DialogHeader className="flex-row items-start justify-between gap-3 space-y-0 border-b border-outline-variant/50 px-6 py-4">
+        <DialogHeader className="flex-row items-start justify-between gap-3 space-y-0 border-b border-outline-variant/50 px-6 py-4 pr-12">
           <div className="min-w-0">
             <DialogTitle className="text-[17px] leading-6">队列进度</DialogTitle>
             <DialogDescription className="truncate text-[12px]">
