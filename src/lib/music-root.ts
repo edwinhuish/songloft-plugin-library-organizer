@@ -14,7 +14,11 @@
 
 import type { Song } from '@songloft/plugin-sdk'
 import { fsExists, fsReadFile, fsRename, fsStat, fsUnlink, FsTimeoutError } from './fs-guard'
-import { getHostMusicPath, invalidateHostScanExcludes } from './host-scan-config'
+import {
+  getHostMusicPath,
+  invalidateHostScanExcludes,
+  resolveHostMusicRootPath,
+} from './host-scan-config'
 
 let cachedRoot: string | null = null
 
@@ -221,7 +225,11 @@ export async function resolveCommandRoot(rootAbs: string | null): Promise<string
   if (isAbsolutePath(root)) return root
   const cwd = await detectHostCwd()
   if (!cwd) return null
-  const candidate = `${cwd}/${root}`
+  const hostPath = await getHostMusicPath().catch(() => null)
+  const musicRoot = hostPath ? resolveHostMusicRootPath(hostPath, root) : root
+  if (!musicRoot || musicRoot === '.' || musicRoot === '..' || musicRoot.startsWith('../'))
+    return null
+  const candidate = `${cwd}/${musicRoot}`
   try {
     const probe = await songloft.command.exec('test', ['-d', candidate], { timeout: 5_000 })
     if (probe.exitCode !== 0) return null

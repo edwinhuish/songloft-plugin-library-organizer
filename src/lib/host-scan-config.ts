@@ -110,6 +110,26 @@ export async function getHostMusicPath(): Promise<string | null> {
   return (await loadHostMusicPath()).path
 }
 
+/**
+ * 把宿主 music_path 配置解析成真正的音乐根（相对宿主 cwd）。
+ * 老配置直接写 "music"；新配置为了排除它时可能写成 "music/downloads"，
+ * 此时 /api/v1/settings/music-path 返回的 `music/downloads` 是子目录，
+ * 不能直接当成 music:// 的根，需要从另一处推导出的根 "music" 中剥离后缀。
+ */
+export function resolveHostMusicRootPath(hostPath: string, knownRoot: string): string {
+  const configPath = normalizeRootPath(hostPath)
+  const root = normalizeRootPath(knownRoot)
+  if (!configPath) return root
+  if (!root || configPath === root) return configPath
+  const suffix = `/${configPath}`
+  if (root.endsWith(suffix)) return root.slice(0, -suffix.length)
+  return root
+}
+
+function normalizeRootPath(path: string): string {
+  return path.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/+/, '')
+}
+
 export async function getHostScanExcludes(): Promise<HostScanExcludes> {
   return (await loadHostMusicPath()).excludes
 }

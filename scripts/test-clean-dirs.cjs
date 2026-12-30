@@ -43,7 +43,7 @@ function makeTree() {
   return { dirs, files }
 }
 
-function loadCleanDirs(tree) {
+function loadCleanDirs(tree, options = {}) {
   const removedFiles = []
   const removedDirs = []
   const synced = []
@@ -82,7 +82,10 @@ function loadCleanDirs(tree) {
       },
       topLevelIncludedRels(included) {
         return included.filter(
-          (rel) => !included.some((other) => other !== rel && (rel === other || rel.startsWith(`${other}/`))),
+          (rel) =>
+            !included.some(
+              (other) => other !== rel && (rel === other || rel.startsWith(`${other}/`)),
+            ),
         )
       },
     },
@@ -113,9 +116,12 @@ function loadCleanDirs(tree) {
       },
     },
     './music-root': {
-      commandPathError: (_p, purpose) => new Error(`${purpose}不可用`),
-      isPathUsableByCommand: () => true,
-      isSafeLibraryRelative: (rel) => typeof rel === 'string' && !rel.startsWith('/') && !rel.split('/').includes('..'),
+      commandPathError: (p, purpose) => new Error(`${purpose}需要绝对路径，当前为「${p}」`),
+      isPathUsableByCommand: (p) => /^\/|^[A-Za-z]:\//.test(String(p)),
+      isSafeLibraryRelative: (rel) =>
+        typeof rel === 'string' && !rel.startsWith('/') && !rel.split('/').includes('..'),
+      isAbsolutePath: (p) => /^\/|^[A-Za-z]:\//.test(String(p)),
+      normalizePath: (p) => String(p).replace(/\\/g, '/'),
       joinPath: (dir, name) => (dir ? `${dir}/${name}` : name),
       pathBasename: (p) => String(p).split('/').pop() || String(p),
       pathDirname: (p) => {
@@ -146,10 +152,14 @@ function loadCleanDirs(tree) {
         removedDirs.push(rel)
         return { status: 'removed' }
       },
-      toAbsolutePath: (rel) => (rel ? `/music/${normalizeRel(rel)}` : '/music'),
+      toAbsolutePath: (rel, rootAbs) => {
+        const root = String(rootAbs || '/music').replace(/\/+$/, '')
+        return normalizeRel(rel) ? `${root}/${normalizeRel(rel)}` : root
+      },
       toLibraryRelative: (p) => {
         const rel = normalizeRel(String(p))
-        if (!rel || rel.startsWith('/') || rel.split('/').includes('..')) return rel === '' ? '' : null
+        if (!rel || rel.startsWith('/') || rel.split('/').includes('..'))
+          return rel === '' ? '' : null
         return rel
       },
     },
@@ -220,8 +230,14 @@ async function main() {
       log: (level, message) => mod.logs.push([level, message]),
     })
     check('无音乐模式：删除非音频文件计数', result.removedFiles === 2, result)
-    check('无音乐模式：删除无音乐目录', !tree.dirs.has('NonMusic') && !tree.dirs.has('NonMusic/SubEmpty'))
-    check('无音乐模式：音频目录及其非音频文件保留', tree.dirs.has('Audio') && tree.files.get('Audio')?.includes('cover.jpg'))
+    check(
+      '无音乐模式：删除无音乐目录',
+      !tree.dirs.has('NonMusic') && !tree.dirs.has('NonMusic/SubEmpty'),
+    )
+    check(
+      '无音乐模式：音频目录及其非音频文件保留',
+      tree.dirs.has('Audio') && tree.files.get('Audio')?.includes('cover.jpg'),
+    )
     check('无音乐模式：触发宿主扫描', mod.synced.length === 1)
   }
 
@@ -240,11 +256,24 @@ async function main() {
       log: (level, message) => mod.logs.push([level, message]),
     })
     check('仅输出日志：不删除任何目录', mod.removedDirs.length === 0 && tree.dirs.has('EmptyA'))
-    check('仅输出日志：不删除任何文件', mod.removedFiles.length === 0 && tree.files.get('NonMusic')?.length === 2)
-    check('仅输出日志：报告候选目录与非音频文件数', result.removedDirs === 7 && result.removedFiles === 2, result)
+    check(
+      '仅输出日志：不删除任何文件',
+      mod.removedFiles.length === 0 && tree.files.get('NonMusic')?.length === 2,
+    )
+    check(
+      '仅输出日志：报告候选目录与非音频文件数',
+      result.removedDirs === 7 && result.removedFiles === 2,
+      result,
+    )
     check('仅输出日志：不触发宿主扫描', mod.synced.length === 0)
-    check('仅输出日志：输出候选目录日志', mod.logs.some(([, message]) => message.includes('仅输出日志：将清理')))
-    check('仅输出日志：汇总说明未删除', mod.logs.some(([, message]) => message.includes('未删除任何文件或目录')))
+    check(
+      '仅输出日志：输出候选目录日志',
+      mod.logs.some(([, message]) => message.includes('仅输出日志：将清理')),
+    )
+    check(
+      '仅输出日志：汇总说明未删除',
+      mod.logs.some(([, message]) => message.includes('未删除任何文件或目录')),
+    )
   }
 
   // 4. 演练模式：不写盘，只统计将删除的内容
@@ -280,6 +309,48 @@ async function main() {
     })
     check('排除目录保留', tree.dirs.has('Excluded'))
     check('排除目录不计入删除', result.removedDirs === 4, result)
+  }
+
+  // 6. 音乐根是绝对路径时正常清理，且不会尝试删除音乐根本身
+  {
+    const tree = makeTree()
+    const mod = loadCleanDirs(tree)
+    const result = await mod.runCleanDirs({
+      includedDirs: [''],
+      excludedDirs: [],
+      folderExcludedDirs: [],
+      removeNonMusic: false,
+      rootAbs: '/music',
+      demo: false,
+      log: (level, message) => mod.logs.push([level, message]),
+    })
+    check(
+      '绝对根：只删除根内空目录',
+      mod.removedDirs.length === 6 && !mod.removedDirs.includes(''),
+      mod.removedDirs,
+    )
+    check('绝对根：不尝试删除音乐根本身', result.removedDirs === 6, result)
+  }
+
+  // 8. 根目录本身即使配置错误为相对路径，也不删除任何目录且保留原有提示
+  {
+    const tree = makeTree()
+    const mod = loadCleanDirs(tree)
+    const result = await mod.runCleanDirs({
+      includedDirs: [''],
+      excludedDirs: [],
+      folderExcludedDirs: [],
+      removeNonMusic: false,
+      rootAbs: 'music',
+      demo: false,
+      log: (level, message) => mod.logs.push([level, message]),
+    })
+    check('相对根：跳过空目录删除', result.removedDirs === 0 && tree.dirs.has('EmptyA'), result)
+    check(
+      '相对根：输出绝对路径提示',
+      mod.logs.some(([level, message]) => level === 'warn' && message.includes('需要绝对路径')),
+      mod.logs,
+    )
   }
 
   console.log(`\n${pass} passed, ${fail} failed`)

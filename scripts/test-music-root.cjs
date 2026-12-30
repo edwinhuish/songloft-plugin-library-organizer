@@ -39,14 +39,20 @@ Module._load = function (request) {
   }
   return originalLoad.apply(this, arguments)
 }
+let configuredMusicPath = 'music'
 globalThis.songloft = {
   fetch: async () => ({
     ok: true,
-    json: async () => ({ path: 'music', exclude_dirs: [], exclude_paths: [] }),
+    json: async () => ({
+      path: configuredMusicPath,
+      exclude_dirs: [],
+      exclude_paths: [],
+    }),
   }),
 }
 
 const musicRoot = require(path.join(root, 'src/lib/music-root.ts'))
+const hostScanConfig = require(path.join(root, 'src/lib/host-scan-config.ts'))
 const ROOT = '/music'
 
 async function main() {
@@ -118,6 +124,7 @@ async function main() {
   // 命令用绝对根推导（resolveCommandRoot）：宿主把 music_path 配成相对目录名时，
   // pwd 给出插件数据目录绝对路径，剥 data/jsplugins_data/{entryPath} 后缀得宿主
   // cwd，拼相对根名并 test -d 校验；推导失败返回 null，调用方走 commandPathError
+  configuredMusicPath = 'music'
   globalThis.songloft.command = {
     exec: async () => ({ exitCode: 0, stdout: '/srv/somewhere\n' }),
   }
@@ -133,6 +140,27 @@ async function main() {
     },
   }
   check('相对根推导出命令可用绝对根', (await musicRoot.resolveCommandRoot('music')) === '/app/music')
+  check(
+    '宿主配置为根下子目录时仍推导真实音乐根',
+    hostScanConfig.resolveHostMusicRootPath('music/downloads', 'music') === 'music',
+  )
+  configuredMusicPath = 'music/downloads'
+  let probedPath = ''
+  globalThis.songloft.command = {
+    exec: async (program, args) => {
+      if (program === 'pwd') return { exitCode: 0, stdout: '/app/data/jsplugins_data/library-organizer\n' }
+      if (program === 'test') {
+        probedPath = args[1]
+        return { exitCode: args[1] === '/app/music' ? 0 : 1, stdout: '', stderr: '' }
+      }
+      throw new Error(`unexpected program ${program}`)
+    },
+  }
+  check(
+    'music/downloads 配置使用真实音乐根而不是子目录根',
+    (await musicRoot.resolveCommandRoot('music')) === '/app/music' && probedPath === '/app/music',
+  )
+  configuredMusicPath = 'music'
   globalThis.songloft.command = {
     exec: async () => ({ exitCode: 1, stdout: '', stderr: '' }),
   }
