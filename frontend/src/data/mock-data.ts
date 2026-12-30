@@ -964,9 +964,10 @@ export const SUBTASK_SETTINGS: Record<SubtaskType, SettingField[]> = {
     },
     {
       kind: 'switch',
-      key: 'skipLossy',
-      label: '跳过高压缩格式',
-      hint: 'MP3 / OGG 二次增益会放大底噪',
+      key: 'processLossy',
+      label: '处理高压缩格式',
+      hint: 'MP3 / OGG 二次增益会放大底噪，默认关闭',
+      defaultValue: false,
     },
   ],
   'clean-dirs': [

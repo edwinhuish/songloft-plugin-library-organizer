@@ -44,6 +44,9 @@ function codecForFormat(format: string): { codec: string[]; muxer: string } | nu
       return null
   }
 }
+/** 实测响度与目标值的容差（LUFS）：差值在此范围内且峰值合规即视为已达标，跳过重写 */
+const LOUDNESS_TOLERANCE_LU = 0.5
+
 const LOSSY_FORMATS = new Set(['MP3', 'OGG', 'AAC', 'WMA', 'M4A'])
 
 function errorText(err: unknown): string {
@@ -65,8 +68,8 @@ export type LoudnessOptions = {
   target: string
   /** 峰值上限 dBTP；未设置时用 -1 */
   peak?: number
-  /** 是否跳过有损格式 */
-  skipLossy: boolean
+  /** 是否处理高压缩（有损）格式；默认 false，即默认跳过 */
+  processLossy: boolean
 }
 
 export type LoudnessOutcome =
@@ -86,7 +89,11 @@ export function parseLoudnessSettings(settings: Record<string, unknown>): Loudne
   const target = typeof settings.target === 'string' ? settings.target : '-14 LUFS'
   const peakRaw = settings.peak
   const peak = typeof peakRaw === 'number' && Number.isFinite(peakRaw) ? peakRaw : undefined
-  return { target, peak, skipLossy: settings.skipLossy === true }
+  // 旧数据里的 skipLossy 语义相反：true（跳过）→ processLossy: false；false → true
+  const legacySkip = typeof settings.skipLossy === 'boolean' ? !settings.skipLossy : undefined
+  const processLossy =
+    typeof settings.processLossy === 'boolean' ? settings.processLossy : (legacySkip ?? false)
+  return { target, peak, processLossy }
 }
 
 /** ffmpeg 第一遍 loudnorm 输出的 JSON（I/TP 为测量值） */
@@ -143,8 +150,8 @@ export async function normalizeFileLoudness(
   options: LoudnessOptions,
   rootAbs: string | null,
 ): Promise<LoudnessOutcome> {
-  if (options.skipLossy && LOSSY_FORMATS.has(format.toUpperCase())) {
-    return { status: 'skipped', reason: `${format} 为有损格式，按设置跳过` }
+  if (!options.processLossy && LOSSY_FORMATS.has(format.toUpperCase())) {
+    return { status: 'skipped', reason: `${format} 为高压缩格式，按设置跳过` }
   }
   const codecInfo = codecForFormat(format)
   if (!codecInfo) {
@@ -184,6 +191,21 @@ export async function normalizeFileLoudness(
   if (!measured) {
     const hint = measure.stderr.trim().split('\n').slice(-2).join(' ').slice(0, 200)
     return { status: 'error', message: `响度测量失败${hint ? `：${hint}` : ''}` }
+  }
+
+  // 已达标（响度在目标值容差内且峰值未超上限）时无需重写音频：
+  // 再跑一遍 loudnorm 既浪费两次编解码，也会因编码/重采样带来轻微漂移。
+  const measuredI = Number.parseFloat(measured.input_i)
+  const measuredTp = Number.parseFloat(measured.input_tp)
+  if (
+    Number.isFinite(measuredI) &&
+    Math.abs(measuredI - lufs) <= LOUDNESS_TOLERANCE_LU &&
+    (!Number.isFinite(measuredTp) || measuredTp <= peak)
+  ) {
+    return {
+      status: 'skipped',
+      reason: `响度 ${measuredI.toFixed(1)} LUFS 已符合目标 ${lufs} LUFS`,
+    }
   }
 
   // 第二遍：用实测值锁定线性归一化，避免动态压缩

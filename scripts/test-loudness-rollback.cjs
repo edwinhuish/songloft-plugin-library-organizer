@@ -39,8 +39,8 @@ async function runCase(name, options) {
   const hashOps = []
   let renameCall = 0
   const measure = JSON.stringify({
-    input_i: '-20.0',
-    input_tp: '-3.0',
+    input_i: options.measureI ?? '-20.0',
+    input_tp: options.measureTp ?? '-3.0',
     input_lra: '5.0',
     input_thresh: '-30.0',
     target_offset: '0.5',
@@ -78,6 +78,9 @@ async function runCase(name, options) {
         moveHashCache: async (from, to) => hashOps.push(['move', from, to]),
         setHashCache: async (p, size, mtime, digest) =>
           hashOps.push(['set', p, size, mtime, digest]),
+        md5FileCached: async () => 'digest',
+        getCachedLoudnessMeasure: async () => null,
+        putCachedLoudnessMeasure: async (...args) => hashOps.push(['loudness-set', ...args]),
       }
     if (id === './hash-digest') return { md5File: async () => 'new-md5' }
     if (id !== './music-root') throw new Error(`unexpected require ${id}`)
@@ -106,11 +109,14 @@ async function runCase(name, options) {
 
   const outcome = await loudness.normalizeFileLoudness(
     '/music/Album/01.flac',
-    'FLAC',
-    { target: '-14 LUFS', skipLossy: false },
+    options.format ?? 'FLAC',
+    {
+      target: '-14 LUFS',
+      processLossy: options.processLossy ?? false,
+    },
     '/music',
   )
-  return { name, outcome, renames, removes, execCalls, hashOps }
+  return { name, outcome, renames, removes, execCalls, hashOps, loudness }
 }
 
 async function main() {
@@ -206,6 +212,49 @@ async function main() {
     rollbackOk.hashOps.some((op) => op[0] === 'move' && op[2] === '/music/Album/01.flac'),
     rollbackOk.hashOps,
   )
+
+  // 已达标跳过：实测响度在目标容差内且峰值不超上限时不再重写音频
+  const matched = await runCase('matched', { measureI: '-14.2', measureTp: '-7.0' })
+  check('响度已在目标容差内时返回 skipped', matched.outcome.status === 'skipped', matched.outcome)
+  check('跳过时只跑了一遍测量', matched.execCalls.length === 1, matched.execCalls)
+  check('跳过时不替换文件', matched.renames.length === 0, matched.renames)
+  check('跳过原因包含实测响度', /-14\.2 LUFS/.test(matched.outcome.reason ?? ''), matched.outcome)
+
+  const peakExceeded = await runCase('peak', { measureI: '-14.0', measureTp: '-0.2' })
+  check(
+    '响度达标但峰值超上限时仍执行归一化',
+    peakExceeded.outcome.status === 'ok' && peakExceeded.execCalls.length === 2,
+    peakExceeded.outcome,
+  )
+
+  const offTarget = await runCase('off', { measureI: '-16.0' })
+  check(
+    '响度超出容差时仍执行归一化',
+    offTarget.outcome.status === 'ok' && offTarget.execCalls.length === 2,
+    offTarget.outcome,
+  )
+
+  // 高压缩格式开关：processLossy 默认 false 时跳过；显式开启才处理
+  const lossySkipped = await runCase('lossy-skip', { format: 'MP3', processLossy: false })
+  check(
+    '高压缩格式在 processLossy 关闭时跳过',
+    lossySkipped.outcome.status === 'skipped',
+    lossySkipped.outcome,
+  )
+  const lossyProcessed = await runCase('lossy-process', { format: 'MP3', processLossy: true })
+  check(
+    '显式开启 processLossy 时处理高压缩格式',
+    lossyProcessed.outcome.status === 'ok' && lossyProcessed.execCalls.length === 2,
+    lossyProcessed.outcome,
+  )
+
+  // 旧数据兼容：skipLossy 语义相反，true（旧「跳过」）→ 不处理；false → 处理
+  const legacyTrue = offTarget.loudness.parseLoudnessSettings({ skipLossy: true })
+  check('旧 skipLossy=true 映射为不处理高压缩格式', legacyTrue.processLossy === false, legacyTrue)
+  const legacyFalse = offTarget.loudness.parseLoudnessSettings({ skipLossy: false })
+  check('旧 skipLossy=false 映射为处理高压缩格式', legacyFalse.processLossy === true, legacyFalse)
+  const newDefault = offTarget.loudness.parseLoudnessSettings({})
+  check('缺省时 processLossy 为 false', newDefault.processLossy === false, newDefault)
 
   if (fail > 0) process.exitCode = 1
   else console.log(`${pass} passed, 0 failed`)
