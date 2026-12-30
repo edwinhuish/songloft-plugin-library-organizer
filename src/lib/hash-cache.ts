@@ -12,6 +12,9 @@ import { normalizePath, statMusicFile, toAbsolutePath } from './music-root'
 /** storage 里的缓存表键名（宿主 storage 只接受 [a-zA-Z0-9_-]，用 __ 分层） */
 export const HASH_CACHE_KEY = 'cache__file_hash'
 
+/** 响度测量缓存：键为文件内容 md5（与路径无关，移动/改名后仍可命中） */
+export const LOUDNESS_CACHE_KEY = 'cache__loudness'
+
 /** 单文件摘要记录：size/mtime 任一变化即视为失效 */
 export type HashCacheEntry = {
   size: number
@@ -152,5 +155,93 @@ export async function moveHashCacheForOrganize(
     const fromAbs = toAbsolutePath(song.file_path, rootAbs)
     const toAbs = toAbsolutePath(item.target_path, rootAbs)
     await moveHashCache(fromAbs, toAbs)
+  }
+}
+
+/* ============================================================
+   响度测量缓存（loudnorm 第一遍的测量结果）
+   - 键 = 文件内容 md5：内容不变则测得的响度不变，路径移动/改名也照样命中；
+   - 记录测量时用的目标响度与峰值上限，参数变了即视为未命中（不同参数下的
+     input_* 不能混用）；
+   - 整表驻留内存、由 flushLoudnessCache 在子任务结束时落盘一次，
+     避免每首文件都整表读改写。
+   ============================================================ */
+
+/** loudnorm 第一遍输出的输入参数（第二遍线性归一化要用） */
+export type LoudnessMeasure = {
+  input_i: string
+  input_tp: string
+  input_lra: string
+  input_thresh: string
+  target_offset: string
+}
+
+/** 缓存记录：附带测量参数，参数不一致时不复用 */
+export type LoudnessCacheEntry = {
+  lufs: number
+  peak: number
+  measured: LoudnessMeasure
+  updatedAt: string
+}
+
+type LoudnessCacheMap = Record<string, LoudnessCacheEntry>
+
+/** 缓存条数上限：超出时按 updatedAt 淘汰最旧记录，避免 storage 无界增长 */
+const LOUDNESS_CACHE_MAX = 2000
+
+let loudnessCache: LoudnessCacheMap | null = null
+let loudnessDirty = false
+
+async function ensureLoudnessCache(): Promise<LoudnessCacheMap> {
+  if (loudnessCache) return loudnessCache
+  try {
+    const raw = (await songloft.storage.get(LOUDNESS_CACHE_KEY)) as LoudnessCacheMap | null
+    loudnessCache = raw && typeof raw === 'object' ? raw : {}
+  } catch {
+    loudnessCache = {}
+  }
+  return loudnessCache
+}
+
+/** 按内容摘要取缓存的测量值；目标响度/峰值参数不一致时视为未命中 */
+export async function getCachedLoudnessMeasure(
+  digest: string,
+  lufs: number,
+  peak: number,
+): Promise<LoudnessMeasure | null> {
+  const cache = await ensureLoudnessCache()
+  const entry = cache[digest]
+  if (!entry || entry.lufs !== lufs || entry.peak !== peak) return null
+  return entry.measured
+}
+
+/** 记录一次测量结果（只写内存，落盘由 flushLoudnessCache 完成） */
+export async function putCachedLoudnessMeasure(
+  digest: string,
+  lufs: number,
+  peak: number,
+  measured: LoudnessMeasure,
+): Promise<void> {
+  const cache = await ensureLoudnessCache()
+  cache[digest] = { lufs, peak, measured, updatedAt: new Date().toISOString() }
+  loudnessDirty = true
+}
+
+/** 把响度测量缓存写回 storage（子任务结束时调一次即可；无变更时不写） */
+export async function flushLoudnessCache(): Promise<void> {
+  const cache = loudnessCache
+  if (!cache || !loudnessDirty) return
+  const keys = Object.keys(cache)
+  if (keys.length > LOUDNESS_CACHE_MAX) {
+    keys
+      .sort((a, b) => (cache[a].updatedAt < cache[b].updatedAt ? -1 : 1))
+      .slice(0, keys.length - LOUDNESS_CACHE_MAX)
+      .forEach((key) => delete cache[key])
+  }
+  try {
+    await songloft.storage.set(LOUDNESS_CACHE_KEY, cache)
+    loudnessDirty = false
+  } catch {
+    // 缓存写失败不影响主流程
   }
 }

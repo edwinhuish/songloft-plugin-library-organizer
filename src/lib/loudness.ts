@@ -3,7 +3,14 @@
    子任务 loudness 与批量操作 /api/actions 共用本模块
    ============================================================ */
 
-import { dropHashCache, moveHashCache, setHashCache } from './hash-cache'
+import {
+  dropHashCache,
+  getCachedLoudnessMeasure,
+  md5FileCached,
+  moveHashCache,
+  putCachedLoudnessMeasure,
+  setHashCache,
+} from './hash-cache'
 import { md5File } from './hash-digest'
 import { pathDirname, removeMusicFile, renameMusicFile, statMusicFile } from './music-root'
 
@@ -140,6 +147,16 @@ function extractMeasure(stderr: string): LoudnormMeasure | null {
 }
 
 /**
+ * 文件内容摘要（md5），作为响度测量缓存的键。
+ * 取不到 stat 时返回 null：调用方退回每次都测量，不用不可信的大小/mtime 冒险命中。
+ */
+async function loudnessDigest(absPath: string, rootAbs: string | null): Promise<string | null> {
+  const stat = await statMusicFile(absPath, rootAbs)
+  if (!stat) return null
+  return md5FileCached(absPath, stat.size, String(stat.modTime))
+}
+
+/**
  * 对单个文件做两遍 loudnorm。
  * 先以「只测量不输出」跑一遍拿到实测响度，再用实测值作为第二遍参数，
  * 这是 ffmpeg 官方推荐的做法——一遍式动态归一化会改变动态范围。
@@ -171,26 +188,33 @@ export async function normalizeFileLoudness(
   const tmpPath = `${stem}${suffix}.tmp`
   const backupPath = `${stem}${suffix}.bak`
 
-  // 第一遍：-f null 只测量，输出丢弃
-  const measure = await songloft.command.exec(
-    'ffmpeg',
-    [
-      '-hide_banner',
-      '-nostats',
-      '-i',
-      absPath,
-      '-af',
-      `loudnorm=I=${lufs}:TP=${peak}:LRA=11:print_format=json`,
-      '-f',
-      'null',
-      '-',
-    ],
-    { timeout: 300_000 },
-  )
-  const measured = extractMeasure(measure.stderr)
+  // 第一遍：-f null 只测量，输出丢弃。
+  // 先按文件内容 md5 查测量缓存：内容没变且目标参数一致时直接复用上次的
+  // 测量值，省掉整首解码——这是重复跑同一目录时的主要开销。
+  const digest = await loudnessDigest(absPath, rootAbs)
+  let measured = digest ? await getCachedLoudnessMeasure(digest, lufs, peak) : null
   if (!measured) {
-    const hint = measure.stderr.trim().split('\n').slice(-2).join(' ').slice(0, 200)
-    return { status: 'error', message: `响度测量失败${hint ? `：${hint}` : ''}` }
+    const measure = await songloft.command.exec(
+      'ffmpeg',
+      [
+        '-hide_banner',
+        '-nostats',
+        '-i',
+        absPath,
+        '-af',
+        `loudnorm=I=${lufs}:TP=${peak}:LRA=11:print_format=json`,
+        '-f',
+        'null',
+        '-',
+      ],
+      { timeout: 300_000 },
+    )
+    measured = extractMeasure(measure.stderr)
+    if (!measured) {
+      const hint = measure.stderr.trim().split('\n').slice(-2).join(' ').slice(0, 200)
+      return { status: 'error', message: `响度测量失败${hint ? `：${hint}` : ''}` }
+    }
+    if (digest) await putCachedLoudnessMeasure(digest, lufs, peak, measured)
   }
 
   // 已达标（响度在目标值容差内且峰值未超上限）时无需重写音频：

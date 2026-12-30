@@ -12,6 +12,7 @@ import { fsReadDir } from './fs-guard'
 import { repairGarbledText } from './garbled'
 import {
   dropHashCache,
+  flushLoudnessCache,
   md5MusicFileCached,
   moveHashCache,
   moveHashCacheForOrganize,
@@ -878,6 +879,17 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
         })
     : []
 
+  // 定时任务的扫描范围：只扫「执行目录」（与其它子任务同一口径），
+  // 不再无条件推音乐根做全库扫描；「删除物理路径文件缺失的曲库记录」是宿主
+  // 全库级动作，仍需音乐根（两项同勾时以音乐根一次扫描覆盖）。解析失败返回
+  // null —— 调用方报错跳过，绝不退回全库。
+  const scheduledScanDir = (): string | null => {
+    if (pruneMissing) return rootAbs
+    const directoryRel = resolveTaskDirectory(ctx.task.directory, rootAbs)
+    if (directoryRel === null) return null
+    return directoryRel === '' ? rootAbs : toAbsolutePath(directoryRel, rootAbs)
+  }
+
   if (ctx.demo) {
     if (scopedDirs.length > 0) {
       entries.push(
@@ -889,8 +901,15 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
       )
     } else {
       if (importMissing) {
+        const scanDir = scheduledScanDir()
         entries.push(
-          entry('info', 'index', '演练：将扫描本地存在但未录入宿主曲库的音乐文件并请求批量入库'),
+          entry(
+            'info',
+            'index',
+            scanDir
+              ? `演练：将请求宿主扫描 ${scanDir}，把其中未入库的音乐文件加入曲库`
+              : `演练：执行目录「${ctx.task.directory}」不在音乐根内或无法解析，实际执行时会跳过`,
+          ),
         )
       }
       if (pruneMissing) {
@@ -975,16 +994,21 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
     return { entries }
   }
 
-  const scanDirs: string[] = []
-  if (importMissing) {
-    // 入库：把宿主曲库尚未收录的文件所在目录交给宿主目录级扫描。
-    // 直接按音乐根发起扫描即可——宿主扫描本身会对比磁盘文件与数据库记录，
-    // 扫描范围内的缺失文件也会顺带清理，无需插件侧再逐个 stat。
-    scanDirs.push(rootAbs)
-  } else if (pruneMissing) {
-    // 只清理：无法只发「清理」请求，仍需一次全库扫描触发宿主的过期记录清理
-    scanDirs.push(rootAbs)
+  // 扫描目录只算一次、只提交一次：无论范围内有多少文件，这里都只有一条扫描起点，
+  // recordLibraryChanges 内部还会去重并合并互为父子的目录，最终只发一次宿主扫描请求。
+  const scanDir = scheduledScanDir()
+  if (!scanDir) {
+    entries.push(
+      entry(
+        'error',
+        'index',
+        `执行目录「${ctx.task.directory}」不在音乐根内或无法解析；为避免误扫全库，本次未执行，请选择音乐目录内的文件夹`,
+      ),
+    )
+    ctx.reportProgress({ processed: 1 })
+    return { entries, failed: true }
   }
+  const scanDirs = [scanDir]
 
   try {
     const batch = await recordLibraryChanges({
@@ -994,7 +1018,7 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
         ? importMissing
           ? '同步曲库：全库扫描入库未录入文件并清理缺失记录'
           : '同步曲库：全库扫描清理物理文件缺失的曲库记录'
-        : '同步曲库：全库扫描入库未录入文件',
+        : `同步曲库：扫描 ${scanDir} 入库未录入文件`,
     })
     if (batch.status === 'error') {
       entries.push(entry('error', 'index', `宿主扫描通知失败：${batch.lastError ?? batch.message}`))
@@ -1012,7 +1036,7 @@ const indexAdapter: SubtaskAdapter = async (ctx) => {
       entry(
         'info',
         'index',
-        `已请求宿主全库扫描（${actions}）${deferred ? '，宿主已有扫描在运行，稍后自动重试' : '，等待数据库确认'}`,
+        `已请求宿主扫描 ${scanDir}（${actions}）${deferred ? '，宿主已有扫描在运行，稍后自动重试' : '，等待数据库确认'}`,
       ),
     )
   } catch (err) {
@@ -1052,7 +1076,8 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
         `演练：将对 ${locals.length} 首歌曲做两遍 loudnorm（目标 ${options.target}）`,
       ),
     )
-    if (options.skipLossy) entries.push(entry('info', 'loudness', '演练：有损格式将按设置跳过'))
+    if (!options.processLossy)
+      entries.push(entry('info', 'loudness', '演练：高压缩格式将按设置跳过'))
     ctx.reportProgress({ processed: locals.length })
     return { entries }
   }
@@ -1099,6 +1124,7 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
       }
     } else if (outcome.status === 'skipped') {
       skipped += 1
+      emit(entry('info', 'loudness', `${displayName}：${outcome.reason}`))
     } else {
       failed += 1
       emit(entry('error', 'loudness', `${displayName}：${outcome.message}`))
@@ -1106,6 +1132,9 @@ const loudnessAdapter: SubtaskAdapter = async (ctx) => {
     ctx.reportProgress({ processed: i + 1 })
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
   }
+
+  // 响度测量缓存整表写回一次（循环内只写内存，避免每首文件整表读改写）
+  await flushLoudnessCache()
 
   // 替换完成即请求宿主增量扫描受影响目录：刷新被替换文件的元数据，
   // 并清掉扫描器可能已索引的旧记录。尽力而为，未受理只写 warn。

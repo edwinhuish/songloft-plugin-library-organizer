@@ -850,6 +850,9 @@ async function runStandaloneAction(
       let renamed = 0
       let tagUpdated = 0
       let renameFailed = 0
+      // 本轮变更涉及的目录：循环内只收集，循环结束后一次性提交宿主扫描
+      // （避免 N 个文件提交 N 次扫描请求）
+      const syncDirs = new Set<string>()
       const hostSongs = await listAllHostSongs()
       // 绝对路径为键，同时保留 music:// 形式的键以兼容相对路径选择
       const byPath = new Map<string, Song>()
@@ -891,13 +894,7 @@ async function runStandaloneAction(
                 else {
                   renameFailed++
                   log('error', `重命名失败：${filename}（${summary.errors[0] ?? '未知原因'}）`)
-                  if (summary.verifyDirectories.length > 0) {
-                    await recordLibraryChanges({
-                      directories: summary.verifyDirectories,
-                      musicRoot: rootAbs,
-                      message: '文本替换重命名异常，等待扫描核对',
-                    })
-                  }
+                  for (const dir of summary.verifyDirectories) syncDirs.add(dir)
                 }
               } catch (err) {
                 log(
@@ -914,11 +911,7 @@ async function runStandaloneAction(
                   await renameMusicFile(absIn, absOut, rootAbs)
                   await moveHashCache(absIn, absOut)
                   renamed++
-                  await recordLibraryChanges({
-                    directories: [pathDirname(absOut)],
-                    musicRoot: rootAbs,
-                    message: '未入库文件已重命名，等待宿主扫描',
-                  })
+                  syncDirs.add(pathDirname(absOut))
                   log('info', `已重命名（未入库文件）：${filename} → ${newStem}${ext}`)
                 }
               } catch (err) {
@@ -958,6 +951,24 @@ async function runStandaloneAction(
         }
         progress(i + 1)
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      }
+      // 整批只提交一次扫描：目录去重与父子合并由 recordLibraryChanges 统一完成
+      if (!demo && syncDirs.size > 0) {
+        try {
+          const batch = await recordLibraryChanges({
+            directories: [...syncDirs],
+            musicRoot: rootAbs,
+            message: '文本替换已变更文件，等待宿主扫描同步',
+          })
+          log(
+            batch.status === 'error' ? 'warn' : 'info',
+            batch.status === 'error'
+              ? `扫描同步登记失败：${batch.lastError ?? batch.message}`
+              : `已请求宿主扫描 ${syncDirs.size} 个目录`,
+          )
+        } catch (err) {
+          log('warn', `扫描同步登记失败：${err instanceof Error ? err.message : String(err)}`)
+        }
       }
       log(
         renameFailed > 0 ? 'warn' : 'success',
