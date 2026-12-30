@@ -48,7 +48,7 @@ import {
   resolveTemplateText,
   sanitizeSegment,
 } from './organize-name'
-import { validateOrganizeResults } from './organize-result'
+import { collectOrganizeTargetConflicts, validateOrganizeResults } from './organize-result'
 import { runScrapeSubtask } from './scrape-task'
 import type { PerSourceOptionsMap } from './scrape-task'
 import { groupWashCandidates, pickLosers } from './song-wash'
@@ -225,7 +225,13 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
   // 导致整理冲突；演练模式同样按预测劣版过滤，保证预览与实际执行口径一致。
   let scopedLocals = locals
   if (ctx.settings.songWash === true) {
-    const wash = await washScopedSongs(ctx, locals, rootAbs)
+    // 洗版范围 = 执行目录内歌曲 + 全库同曲版本：已整理入库的同内容副本（位于其它目录）
+    // 也必须参与分组，否则新下载副本会被判为「范围内无重复」而再次整理撞上目标
+    const scopedIds = new Set(locals.map((song) => song.id))
+    const washPool = ctx.trackPaths
+      ? locals
+      : [...locals, ...hostSongs.filter((song) => !scopedIds.has(song.id))]
+    const wash = await washScopedSongs(ctx, washPool, rootAbs, scopedIds)
     entries.push(...wash.entries)
     if (wash.disposedIds.size > 0) {
       scopedLocals = locals.filter((song) => !wash.disposedIds.has(song.id))
@@ -305,6 +311,11 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
     invalidateHostSongsCache()
     const songsById = new Map(scopedLocals.map((song) => [song.id, song]))
     const summary = validateOrganizeResults(items, songsById, results, rootAbs)
+    const targetConflicts = collectOrganizeTargetConflicts(
+      items,
+      new Map(hostSongs.map((song) => [song.id, song])),
+      results,
+    )
     await moveHashCacheForOrganize(items, results, songsById, rootAbs)
     entries.push(
       entry(
@@ -322,6 +333,18 @@ const organizeAdapter: SubtaskAdapter = async (ctx) => {
       emit(entry('info', 'organize', `${from.split('/').pop()} → ${item.target_path}`))
     }
     for (const e of summary.errors) entries.push(entry('warn', 'organize', e))
+    for (const conflict of targetConflicts) {
+      const owner = conflict.existing_ids.join('、')
+      entries.push(
+        entry(
+          'warn',
+          'organize',
+          conflict.same_content
+            ? `歌曲 ${conflict.id} 目标已存在，且与歌曲 ${owner} 内容相同（重复记录）；未覆盖目标文件，请先处理重复记录`
+            : `歌曲 ${conflict.id} 目标已存在，当前由歌曲 ${owner} 占用；未移动或覆盖目标文件，请核对目标文件`,
+        ),
+      )
+    }
     if (summary.verifyDirectories.length > 0) {
       const batch = await recordLibraryChanges({
         directories: summary.verifyDirectories,
@@ -451,6 +474,8 @@ async function washScopedSongs(
   ctx: SubtaskContext,
   locals: Song[],
   rootAbs: string | null,
+  /** 仅这些歌曲可被处置；清单外的同曲版本（如已整理入库的保留版）只参与比较 */
+  disposableIds?: Set<number>,
 ): Promise<{ entries: RunLogEntry[]; disposedIds: Set<number> }> {
   const entries: RunLogEntry[] = []
   const disposedIds = new Set<number>()
@@ -506,33 +531,47 @@ async function washScopedSongs(
 
   for (const group of groups) {
     ctx.reportProgress({ subtask: 'organize', processed, total: groups.length })
-    const { keep, losers } = pickLosers(group, settings)
+    const { keep, losers } = pickLosers(group, settings, (song) => hashEvidence.get(song.id) ?? '')
     const label = `${keep.title || '未知标题'} — ${keep.artist || '未知艺术家'}`
     if (losers.length === 0) {
-      entries.push(entry('info', 'organize', `音乐洗版：${label} 规则并列，整组保留`))
+      entries.push(
+        entry(
+          'info',
+          'organize',
+          `音乐洗版：${label} 规则并列且内容不同，整组保留（同曲版本需人工比对）`,
+        ),
+      )
       processed++
       await new Promise<void>((resolve) => setTimeout(resolve, 0))
       continue
     }
     // 判定为劣版的歌曲不再参与整理（演练按预测、实际即使处置失败也排除，
-    // 避免再次触发批内目标撞名；失败项留在原位等待下次重试）
-    for (const loser of losers) disposedIds.add(loser.id)
+    // 避免再次触发批内目标撞名；失败项留在原位等待下次重试）。
+    // 执行目录之外的成员只参与比较、绝不处置（保留版在别处时优先保留它）
+    const disposable = disposableIds ? losers.filter((song) => disposableIds.has(song.id)) : losers
+    if (disposable.length === 0 && losers.length > 0) {
+      entries.push(entry('info', 'organize', `音乐洗版：${label} 劣版均在执行目录外，本次不处置`))
+      processed++
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      continue
+    }
+    for (const loser of disposable) disposedIds.add(loser.id)
     if (ctx.demo) {
       entries.push(
         entry(
           'info',
           'organize',
-          `音乐洗版（演练）：${label} 保留 ${pathBasename(keep.file_path)}，将处置 ${losers.length} 个劣版`,
+          `音乐洗版（演练）：${label} 保留 ${pathBasename(keep.file_path)}，将处置 ${disposable.length} 个劣版`,
         ),
       )
-      for (const loser of losers.slice(0, 5)) {
+      for (const loser of disposable.slice(0, 5)) {
         entries.push(
           entry('info', 'organize', `音乐洗版（演练）：劣版 ${pathBasename(loser.file_path)}`),
         )
       }
-      if (losers.length > 5) {
+      if (disposable.length > 5) {
         entries.push(
-          entry('info', 'organize', `音乐洗版（演练）：… 其余 ${losers.length - 5} 项省略`),
+          entry('info', 'organize', `音乐洗版（演练）：… 其余 ${disposable.length - 5} 项省略`),
         )
       }
       processed++
@@ -540,7 +579,7 @@ async function washScopedSongs(
       continue
     }
 
-    for (const loser of losers) {
+    for (const loser of disposable) {
       const abs = toAbsolutePath(loser.file_path, rootAbs)
       try {
         if (moveMode) {
@@ -576,7 +615,7 @@ async function washScopedSongs(
       entry(
         'info',
         'organize',
-        `音乐洗版：${label} 保留 ${pathBasename(keep.file_path)}，处置 ${losers.length} 个劣版`,
+        `音乐洗版：${label} 保留 ${pathBasename(keep.file_path)}，处置 ${disposable.length} 个劣版`,
       ),
     )
     processed++
@@ -1806,6 +1845,8 @@ const voiceprintAdapter: SubtaskAdapter = async (ctx) => {
 const cleanDirsAdapter: SubtaskAdapter = async (ctx) => {
   const entries: RunLogEntry[] = []
   const rootAbs = await resolveMusicRoot().catch(() => null)
+  const commandRoot = await resolveCommandRoot(rootAbs).catch(() => null)
+  const effectiveRoot = commandRoot ?? rootAbs
   // 批量操作（fakeTask.directory 为空）：范围由 params.folderPaths 携带；
   // 定时任务：范围 = 执行目录（根目录本身归一为 ''，表示音乐根）。
   const requestedDirs = Array.isArray(ctx.settings.folderPaths)
@@ -1815,7 +1856,7 @@ const cleanDirsAdapter: SubtaskAdapter = async (ctx) => {
   if (requestedDirs.length > 0) {
     includedDirs = requestedDirs
   } else {
-    const directoryRel = resolveTaskDirectory(ctx.task.directory, rootAbs)
+    const directoryRel = resolveTaskDirectory(ctx.task.directory, effectiveRoot)
     if (directoryRel === null) {
       throw new Error(
         `执行目录「${ctx.task.directory}」不在音乐根内或无法解析；为避免误清理全库，本次未执行，请在任务设置中选择音乐目录内的文件夹`,
@@ -1854,7 +1895,7 @@ const cleanDirsAdapter: SubtaskAdapter = async (ctx) => {
     folderExcludedDirs,
     removeNonMusic,
     logOnly,
-    rootAbs,
+    rootAbs: effectiveRoot,
     demo: ctx.demo,
     log,
   })

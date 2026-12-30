@@ -104,6 +104,11 @@ function makeHost(songs) {
     songs: {
       localLibrary: async () => ({ root: '/music' }),
       list: async ({ limit = 1000, offset = 0 } = {}) => songs.slice(offset, offset + limit),
+      ensureFingerprint: async ({ song_id }) => {
+        const row = songs.find((s) => s.id === song_id)
+        if (!row || !row.fingerprint) return { fingerprint: '' }
+        return { fingerprint: row.fingerprint, fingerprint_duration: row.fingerprint_duration ?? 0 }
+      },
       organizePreview: async (items) => {
         previewCalls.push(items.map((i) => i.id))
         return preview(items)
@@ -120,6 +125,10 @@ function makeHost(songs) {
     },
     fs: {
       exists: async () => false,
+      // 洗版 hash 证据依赖 stat；测试宿主无可读文件，按无法 stat 处理
+      stat: async () => {
+        throw new Error('no file')
+      },
       unlink: async (uri) => {
         removed.push(String(uri))
       },
@@ -145,9 +154,9 @@ function makeHost(songs) {
   }
 }
 
-function makeCtx({ demo, settings, log }) {
+function makeCtx({ demo, settings, log, taskDirectory = '/music/downloads' }) {
   return {
-    task: { id: 't1', name: '整理', directory: '/music/downloads' },
+    task: { id: 't1', name: '整理', directory: taskDirectory },
     demo,
     settings,
     reportProgress: () => {},
@@ -277,7 +286,7 @@ async function main() {
 
     const result = await SUBTASK_ADAPTERS.organize(makeCtx({ demo: true, settings: baseSettings }))
     const text = result.entries.map((e) => e.message).join('\n')
-    check('并列：洗版整组保留', /规则并列，整组保留/.test(text), text)
+    check('并列：洗版整组保留', /规则并列且内容不同，整组保留/.test(text), text)
     check(
       '并列：两条歌曲仍进入预览并保留冲突警告',
       h.previewCalls.length === 1 &&
@@ -305,6 +314,103 @@ async function main() {
       h.renamed,
     )
     check('默认策略：日志显示移动劣版', /移动劣版到 _washed/.test(text), text)
+  }
+
+  // 6. 同内容重复记录（规则全平局、同指纹）：洗版按规则择一保留并处置其余，
+  //    新下载的副本不得因「规则并列」而再次进入整理并撞上已整理的目标
+  {
+    const EXISTING = song({
+      id: 4382,
+      file_path: '/music/favorite/巫小七/飞到巴黎铁塔/飞到巴黎铁塔 - 巫小七.m4a',
+      title: '飞到巴黎铁塔',
+      artist: '巫小七',
+      album: '飞到巴黎铁塔',
+      file_size: 6792091,
+      format: 'M4A',
+      bit_rate: 263,
+      sample_rate: 44100,
+      added_at: '2026-10-13T14:27:15Z',
+      fingerprint: 'FP-SAME',
+      fingerprint_duration: 206.08,
+    })
+    const DOWNLOADED = song({
+      id: 21214,
+      file_path: '/music/downloads/music/飞到巴黎铁塔 - 巫小七.m4a',
+      title: '飞到巴黎铁塔',
+      artist: '巫小七',
+      album: '飞到巴黎铁塔',
+      file_size: 6792091,
+      format: 'M4A',
+      bit_rate: 263,
+      sample_rate: 44100,
+      added_at: '2026-12-30T04:01:01Z',
+      fingerprint: 'FP-SAME',
+      fingerprint_duration: 206.08,
+    })
+    const h = makeHost([EXISTING, DOWNLOADED])
+    // 宿主全库列表含两条记录；执行目录只命中新下载副本
+    currentHost = h.host
+    globalThis.songloft = h.host
+    const SUBTASK_ADAPTERS = loadAdapter()
+
+    const result = await SUBTASK_ADAPTERS.organize(
+      makeCtx({
+        demo: false,
+        // 执行目录只含新下载副本；已整理版本位于 favorite/，通过全库同曲版本参与比较
+        taskDirectory: '/music/downloads',
+        settings: {
+          ...baseSettings,
+          pathTemplate: 'favorite/{albumartist}/{album}/{title} - {albumartist}',
+        },
+      }),
+    )
+    const text = result.entries.map((e) => e.message).join('\n')
+    // 任务设置为「删除」策略（baseSettings.deleteStrategy），劣版应被删除而非移动
+    check(
+      '同内容重复：洗版保留已整理版本并按删除策略处置新下载副本',
+      h.removed.length === 1 && h.removed[0].includes('downloads/music/飞到巴黎铁塔 - 巫小七.m4a'),
+      { removed: h.removed, text },
+    )
+    check('同内容重复：不再出现目标已存在错误', !/target already exists/.test(text), text)
+    check(
+      '同内容重复：执行目录内无待整理歌曲且无待核对失败',
+      h.organizeCalls.length === 0 && result.failed !== true,
+      { calls: h.organizeCalls, text },
+    )
+  }
+
+  // 7. 规则并列但内容不同（无指纹、大小相同）：仍整组保留，不处置
+  {
+    const A = song({
+      id: 501,
+      file_path: '/music/downloads/a/歌 - 甲.flac',
+      title: '歌',
+      artist: '甲',
+      album: '专辑',
+      fingerprint: 'FP-A',
+      fingerprint_duration: 200,
+    })
+    const B = song({
+      id: 502,
+      file_path: '/music/downloads/b/歌 - 甲.flac',
+      title: '歌',
+      artist: '甲',
+      album: '专辑',
+      fingerprint: 'FP-B',
+      fingerprint_duration: 200,
+    })
+    const h = makeHost([A, B])
+    currentHost = h.host
+    globalThis.songloft = h.host
+    const SUBTASK_ADAPTERS = loadAdapter()
+
+    const result = await SUBTASK_ADAPTERS.organize(makeCtx({ demo: false, settings: baseSettings }))
+    const text = result.entries.map((e) => e.message).join('\n')
+    check('内容不同并列：不处置任何文件', h.renamed.length === 0 && h.removed.length === 0, {
+      renamed: h.renamed,
+      removed: h.removed,
+    })
+    check('内容不同并列：日志说明整组保留', /规则并列且内容不同，整组保留/.test(text), text)
   }
 
   Module._load = originalLoad

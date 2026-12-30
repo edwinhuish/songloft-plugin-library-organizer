@@ -88,15 +88,22 @@ function compareName(a: Song, b: Song, rule: string): WashComparison {
   return aMarked ? 1 : -1
 }
 
+/** 洗版保留版平局时的兜底排序键：先入库（added_at 更早）者优先，缺省时间排最后 */
+function keepTieBreakKey(song: Song): string {
+  return song.added_at || '9999'
+}
+
 /**
  * 对一组同曲版本按规则择优：
  * - 逐维度累加比较分（格式优先级 → 大小 → 比特率 → 采样率 → 文件名）；
- * - 总分胜出者为保留版；并列（含全平局）时整组保留，不做任何删除；
+ * - 总分胜出者为保留版；并列时按「已整理入库更早」兜底择一保留，其余按劣版处置
+ *   （内容完全相同的重复记录不适用「整组保留」，否则整理永远撞名）；
  * - 返回劣版清单（可能为空）。
  */
 export function pickLosers(
   group: Song[],
   settings: SongWashSettings,
+  hashOf?: (song: Song) => string,
 ): { keep: Song; losers: Song[] } {
   const priority = Array.isArray(settings.formatPriority) ? settings.formatPriority : []
   const score = (song: Song): number => {
@@ -113,19 +120,32 @@ export function pickLosers(
     return total
   }
 
-  let keep = group[0]
-  let keepScore = score(keep)
-  for (const candidate of group.slice(1)) {
-    const s = score(candidate)
-    if (s > keepScore) {
-      keep = candidate
-      keepScore = s
-    }
-  }
+  const scored = group.map((song) => ({ song, score: score(song) }))
+  const best = Math.max(...scored.map((item) => item.score))
+  const tied = scored.filter((item) => item.score === best)
+  const outranked = scored.filter((item) => item.score < best).map((item) => item.song)
+  if (tied.length === 1) return { keep: tied[0].song, losers: outranked }
+  // 并列：只在全部内容等价（同 hash 或同指纹）时兜底择一保留，其余按劣版处置；
+  // 内容不同则整组保留不处置（保守策略，等待人工比对）
+  const [keepCandidate, ...rest] = [...tied]
+    .sort((a, b) => keepTieBreakKey(a.song).localeCompare(keepTieBreakKey(b.song)))
+    .map((item) => item.song)
+  const allEquivalent = rest.every((song) => isContentEquivalent(song, keepCandidate, hashOf))
+  if (!allEquivalent) return { keep: keepCandidate, losers: [] }
+  return { keep: keepCandidate, losers: [...outranked, ...rest] }
+}
 
-  // 与保留版同分者视为并列：并入保留清单，不处置
-  const losers = group.filter((song) => song !== keep && score(song) < keepScore)
-  return { keep, losers }
+/** 两条记录是否为同一内容：同 hash（调用方经 settings 之外的证据补齐）或同指纹且时长接近 */
+function isContentEquivalent(a: Song, b: Song, hashOf?: (song: Song) => string): boolean {
+  if (hashOf) {
+    const ha = hashOf(a)
+    const hb = hashOf(b)
+    if (ha && hb) return ha === hb
+  }
+  const fa = a.fingerprint?.trim()
+  const fb = b.fingerprint?.trim()
+  if (fa && fb && fa === fb) return withinFingerprintDuration(a, b)
+  return false
 }
 
 /** 同曲分组的文本键：归一化「标题|艺术家|专辑」，与重复检查的元数据比对一致 */

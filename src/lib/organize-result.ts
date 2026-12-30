@@ -18,6 +18,9 @@ import type { PendingSourceDeletion } from './storage'
 export type OrganizeSongInput = {
   id: number
   file_path: string
+  file_size?: number
+  fingerprint?: string
+  fingerprint_duration?: number
 }
 
 export type OrganizeRequestItem = {
@@ -32,6 +35,13 @@ export type OrganizeHostResult = {
   error?: string
 }
 
+export type OrganizeTargetConflict = {
+  id: number
+  target_path: string
+  existing_ids: number[]
+  same_content: boolean
+}
+
 export type OrganizeSummary = {
   ok: number
   skipped: number
@@ -41,6 +51,59 @@ export type OrganizeSummary = {
   verifyDirectories: string[]
   /** 保留给后续扩展；organize 不做延迟删源 */
   deferredDeletes: PendingSourceDeletion[]
+}
+
+function sameContentSong(a: OrganizeSongInput, b: OrganizeSongInput): boolean {
+  if (a.file_size && b.file_size && a.file_size !== b.file_size) return false
+  if (a.fingerprint && b.fingerprint) {
+    if (a.fingerprint !== b.fingerprint) return false
+    if (
+      a.fingerprint_duration &&
+      b.fingerprint_duration &&
+      Math.abs(a.fingerprint_duration - b.fingerprint_duration) > 30
+    ) {
+      return false
+    }
+    return true
+  }
+  return Boolean(a.file_size && a.file_size === b.file_size)
+}
+
+/** 目标已被其他歌曲记录占用时的核对结果；同内容指歌曲记录的大小与指纹一致 */
+export function collectOrganizeTargetConflicts(
+  requested: OrganizeRequestItem[],
+  songsById: Map<number, OrganizeSongInput>,
+  results: OrganizeHostResult[],
+): OrganizeTargetConflict[] {
+  const resultById = new Map<number, OrganizeHostResult>()
+  for (const result of results) resultById.set(result.id, result)
+  const songByTarget = new Map<string, OrganizeSongInput[]>()
+  for (const song of songsById.values()) {
+    const key = normalizePath(song.file_path)
+    const bucket = songByTarget.get(key) ?? []
+    bucket.push(song)
+    songByTarget.set(key, bucket)
+  }
+
+  const conflicts: OrganizeTargetConflict[] = []
+  for (const item of requested) {
+    const result = resultById.get(item.id)
+    if (!result || result.status === 'ok' || result.status === 'skip') continue
+    if (!result.error || result.error.toLowerCase() !== 'target already exists') continue
+    const requestSong = songsById.get(item.id)
+    const target = normalizePath(item.target_path)
+    if (!requestSong || !target) continue
+    const existing = (songByTarget.get(target) ?? []).filter((song) => song.id !== item.id)
+    if (existing.length === 0) continue
+    const sameContent = existing.some((song) => sameContentSong(song, requestSong))
+    conflicts.push({
+      id: item.id,
+      target_path: item.target_path,
+      existing_ids: existing.map((song) => song.id),
+      same_content: sameContent,
+    })
+  }
+  return conflicts
 }
 
 /**
