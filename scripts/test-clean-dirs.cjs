@@ -93,6 +93,8 @@ function loadCleanDirs(tree, options = {}) {
       FsTimeoutError: class FsTimeoutError extends Error {},
       async fsReadDir(uri) {
         const rel = normalizeRel(String(uri).replace(/^music:\/\//, ''))
+        // 宿主 fs 桥按「完整路径子串含 ..」拒绝请求（与真实宿主一致）
+        if (String(uri).includes('..')) throw new Error("fs.readdir: path cannot contain '..'")
         if (!tree.dirs.has(rel)) throw new Error(`missing dir ${rel}`)
         const prefix = rel ? `${rel}/` : ''
         const items = []
@@ -330,6 +332,42 @@ async function main() {
       mod.removedDirs,
     )
     check('绝对根：不尝试删除音乐根本身', result.removedDirs === 6, result)
+  }
+
+  // 7. 目录名含 ..（如 "And Then...Along Comes"）：宿主 fs 拒绝读取，
+  //    目录被当作受保护内容跳过，父目录不得被误判为空而删除
+  {
+    const tree = makeTree()
+    tree.dirs.add('favorite/The Association')
+    tree.dirs.add('favorite/The Association/And Then...Along Comes')
+    tree.files.set('favorite/The Association/And Then...Along Comes', ['01.mp3'])
+    const mod = loadCleanDirs(tree)
+    const result = await mod.runCleanDirs({
+      includedDirs: ['favorite'],
+      excludedDirs: [],
+      folderExcludedDirs: [],
+      removeNonMusic: true,
+      rootAbs: '/music',
+      demo: false,
+      log: (level, message) => mod.logs.push([level, message]),
+    })
+    check(
+      '含 .. 的目录不会被读取',
+      !mod.logs.some(([, message]) => message.includes("path cannot contain '..'")),
+      mod.logs,
+    )
+    check(
+      '含 .. 目录的父目录保留（不误判为空）',
+      tree.dirs.has('favorite/The Association') &&
+        tree.dirs.has('favorite/The Association/And Then...Along Comes') &&
+        !mod.removedDirs.includes('favorite/The Association'),
+      { dirs: [...tree.dirs], removed: mod.removedDirs },
+    )
+    check(
+      '含 .. 目录不计数为删除或失败',
+      result.removedDirs === 0 && result.failedDirs === 0,
+      result,
+    )
   }
 
   // 8. 根目录本身即使配置错误为相对路径，也不删除任何目录且保留原有提示

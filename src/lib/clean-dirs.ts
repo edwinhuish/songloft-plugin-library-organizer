@@ -180,10 +180,21 @@ export async function runCleanDirs(options: CleanDirsOptions): Promise<CleanDirs
       ...(allowedHere ? {} : { excluded: true }),
     }
     for (const item of items) {
-      if (!item.name || item.name === '.' || item.name === '..' || item.name.includes('/')) {
+      // 宿主 fs 按「完整路径子串含 ..」拒绝请求（只校验路径子串，不校验路径段），
+      // 目录名里任何位置出现 ..（如 "And Then...Along Comes"）都无法 readdir。
+      // 无法读取的目录必须标记为「受保护内容」，否则父目录会把它当作空目录误删；
+      // 与 scanner.isSafeEntryName 同口径，但只跳过读取、保留其内容证据。
+      if (!item.name || item.name === '.' || item.name === '..') {
         continue
       }
       const childRel = joinPath(rel, item.name)
+      if (item.name.includes('/') || item.name.includes('..')) {
+        if (item.isDir) {
+          node.dirs.push({ rel: childRel, files: [], dirs: [], hasAudio: true, excluded: true })
+          node.hasAudio = true
+        }
+        continue
+      }
       if (item.isDir) {
         if (!folderScopeShouldTraverse(scope, childRel)) {
           node.dirs.push({ rel: childRel, files: [], dirs: [], hasAudio: true, excluded: true })
